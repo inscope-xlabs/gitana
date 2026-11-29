@@ -11,7 +11,7 @@ Kotlin type in the same change.
 | `schemas/error.v1.json` | Error contract (§11.1) |
 | `schemas/lifecycle.v1.json` | Request states, allowed transitions, request status |
 | `schemas/authorization.v1.json` | Policy decision |
-| `schemas/credential.v1.json` | Credential classes, local-client token format, non-secret metadata |
+| `schemas/credential.v1.json` | Credential classes, per-session local bearer and `TASK_SESSION` capability formats, non-secret metadata |
 | `schemas/audit-event.v1.json` | Audit event (no content, credentials or bodies) |
 | `schemas/local-transport.v1.json` | Loopback listener config, headers, response model, transport error, accepted-request and capabilities bodies |
 | `schemas/relay-envelope.v1.json` | Trusted-relay envelope (`seq` window 64, 5-minute max expiry) |
@@ -35,5 +35,7 @@ Schemas reference each other by `urn:gitbridge:schema:<name>` `$id`, not by rela
 
 ## Not yet defined
 
+- `nav_command` and `nav_reply` payload fields in `relay-envelope.v1.json`, and the per-message MAC (`RTB-D22`, `RTB-D23`).
+- Session Plan, grant, map response and command schemas.
 - Policy configuration persistence records (Phase B B11, backed by `PolicyDataStore`).
 - A test that fails when a schema enum drifts from its Kotlin enum (needs a JSON library in the catalog).

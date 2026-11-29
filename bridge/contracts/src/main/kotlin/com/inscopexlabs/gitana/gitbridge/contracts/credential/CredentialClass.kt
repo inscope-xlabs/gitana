@@ -7,4 +7,5 @@ enum class CredentialClass {
     RELAY_DEVICE,
     REMOTE_AGENT,
     SESSION_KEY,
+    TASK_SESSION,
 }

@@ -138,7 +138,7 @@ components:
       type: http
       scheme: bearer
       description: |
-        Local-client credential: 32 random bytes, base64url without padding. Sent only in the
+        Per-session local-client credential (RTB-D20), issued after bootstrap: 32 random bytes, base64url without padding. Sent only in the
         Authorization header, never in a URL or query string. Independent of relay and GitHub credentials (RTB-04).
   parameters:
     RequestId:
