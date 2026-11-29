@@ -22,6 +22,8 @@ import kotlinx.serialization.json.put
  *                       the ref is created, so a missing base branch and an
  *                       already existing branch are reported distinctly, and
  *                       a non-successful response is mapped to a typed error.
+ * Standard 2 – Stage 4: Requests run sequentially in the caller's scope,
+ *                       so cancellation stops the remaining requests.
  *
  * Spec 7, 7.1, RTB-T17, RTB-T18.
  */

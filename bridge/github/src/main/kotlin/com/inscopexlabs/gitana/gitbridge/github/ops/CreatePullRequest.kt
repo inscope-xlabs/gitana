@@ -22,6 +22,8 @@ import kotlinx.serialization.json.put
  *                       idempotently instead of creating a duplicate, the
  *                       head syntax is validated, and a non-successful
  *                       response is mapped to a typed error.
+ * Standard 2 – Stage 4: Requests run sequentially in the caller's scope,
+ *                       so cancellation stops the remaining requests.
  *
  * Spec 7, 7.1, RTB-D12, RTB-T18.
  */

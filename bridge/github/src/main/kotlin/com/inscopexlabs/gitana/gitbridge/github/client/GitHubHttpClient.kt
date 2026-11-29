@@ -14,7 +14,15 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -79,6 +87,14 @@ interface GitHubTransport {
  *                       and post-dispatch failures are all mapped to typed
  *                       errors. The response body and the credential are
  *                       never logged.
+ * Standard 2 – Stage 4: Blocking I/O runs on the IO dispatcher inside the
+ *                       caller's scope, and cancelling the caller disconnects
+ *                       the in-flight connection instead of waiting for a
+ *                       timeout. A cancelled call ends in cancellation, never
+ *                       in a mapped transport failure. Request bodies use
+ *                       fixed-length streaming so the platform cannot replay
+ *                       a write on its own (RTB-43). No ViewModel, Flow or
+ *                       WorkManager applies to this module.
  *
  * Spec 7.1, 9.4, 10, RTB-15, RTB-43, RTB-54, RTB-58, `DV-RTB-TIMEOUT-CONNECT-S`,
  * `DV-RTB-TIMEOUT-GITHUB-S`, `DV-RTB-RESPONSE-MAX-BYTES`.
@@ -93,15 +109,30 @@ class GitHubHttpClient(
 
     override suspend fun send(request: GitHubRequest): GitHubResponse =
         withContext(Dispatchers.IO) {
-            credentials.withGitHubToken { token ->
+            val call = coroutineContext.job
+            val inFlight = AtomicReference<HttpURLConnection?>()
+            // Blocking socket reads ignore coroutine cancellation, so this
+            // child aborts the connection as soon as the call is cancelled.
+            val canceller = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
                 try {
-                    execute(request, token)
+                    awaitCancellation()
                 } finally {
-                    // The credential is only valid inside the vault's scope
-                    // (CredentialStorePort), so the buffer is cleared as soon
-                    // as the call returns (RTB-55).
-                    token.fill('\u0000')
+                    inFlight.getAndSet(null)?.disconnect()
                 }
+            }
+            try {
+                credentials.withGitHubToken { token ->
+                    try {
+                        execute(request, token, call, inFlight)
+                    } finally {
+                        // The credential is only valid inside the vault's
+                        // scope (CredentialStorePort), so the buffer is
+                        // cleared as soon as the call returns (RTB-55).
+                        token.fill('\u0000')
+                    }
+                }
+            } finally {
+                canceller.cancel()
             }
         }
 
@@ -109,13 +140,22 @@ class GitHubHttpClient(
      * Performs one request. Blocking by design: it runs on the IO
      * dispatcher, which is what lets the credential scope stay synchronous.
      */
-    private fun execute(request: GitHubRequest, token: CharArray): GitHubResponse {
-        val connection = openConnection(request, token)
+    private fun execute(
+        request: GitHubRequest,
+        token: CharArray,
+        call: Job,
+        inFlight: AtomicReference<HttpURLConnection?>,
+    ): GitHubResponse {
+        val body = request.body?.toByteArray(StandardCharsets.UTF_8)
+        val connection = openConnection(request, token, body?.size)
+        inFlight.set(connection)
         var dispatched = false
         return try {
-            if (request.body != null) {
+            // Nothing is sent for a call that is already cancelled.
+            call.ensureActive()
+            if (body != null) {
                 // Writing the body is what puts the request on the wire.
-                writeBody(connection, request.body)
+                writeBody(connection, body)
             }
             dispatched = true
             val status = connection.responseCode
@@ -125,6 +165,8 @@ class GitHubHttpClient(
                 body = readBoundedBody(connection, status),
             )
         } catch (e: IOException) {
+            // An abort caused by cancellation is not a transport failure.
+            call.ensureActive()
             throw transportFailure(e, dispatched, request.mutating)
         } finally {
             connection.disconnect()
@@ -132,7 +174,11 @@ class GitHubHttpClient(
     }
 
     /** Opens a connection that is pinned to the GitHub host. */
-    private fun openConnection(request: GitHubRequest, token: CharArray): HttpURLConnection {
+    private fun openConnection(
+        request: GitHubRequest,
+        token: CharArray,
+        bodyLength: Int?,
+    ): HttpURLConnection {
         val connection = URL(baseUrl + request.path + queryString(request.query))
             .openConnection() as HttpURLConnection
         connection.requestMethod = request.method.name
@@ -148,17 +194,19 @@ class GitHubHttpClient(
         // copied into an immutable String here. It cannot be zeroized; the
         // copy is therefore never logged and never retained (RTB-54, RTB-55).
         connection.setRequestProperty("Authorization", "Bearer " + String(token))
-        if (request.body != null) {
+        if (bodyLength != null) {
             connection.doOutput = true
+            // Streaming mode stops the platform from silently re-sending.
+            connection.setFixedLengthStreamingMode(bodyLength)
             connection.setRequestProperty("Content-Type", "application/json")
         }
         return connection
     }
 
     /** Writes the request body. */
-    private fun writeBody(connection: HttpURLConnection, body: String) {
+    private fun writeBody(connection: HttpURLConnection, body: ByteArray) {
         connection.outputStream.use { stream ->
-            stream.write(body.toByteArray(StandardCharsets.UTF_8))
+            stream.write(body)
         }
     }
 

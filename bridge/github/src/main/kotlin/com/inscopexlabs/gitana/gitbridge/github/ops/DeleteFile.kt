@@ -22,6 +22,8 @@ import kotlinx.serialization.json.put
  *                       a missing file is reported as not found, and a
  *                       conflict is reported as a conflict rather than
  *                       retried.
+ * Standard 2 – Stage 4: Requests run sequentially in the caller's scope,
+ *                       so cancellation stops the remaining requests.
  *
  * Spec 7, 7.1, RTB-T17, RTB-T18, RTB-48.
  */

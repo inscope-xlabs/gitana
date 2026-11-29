@@ -11,6 +11,8 @@ package com.inscopexlabs.gitana.gitbridge.github
  * Standard 1 – Stage 3: The pin is validated so a malformed value fails
  *                       loudly here instead of producing opaque 4xx responses
  *                       upstream.
+ * Standard 2 – Stage 4: Immutable constants with no coroutine or
+ *                       lifecycle concern.
  *
  * Spec 7.1, RTB-58, RTB-D09, `DV-RTB-GITHUB-API-VERSION`.
  */

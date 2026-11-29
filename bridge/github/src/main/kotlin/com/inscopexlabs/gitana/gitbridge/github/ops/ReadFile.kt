@@ -22,6 +22,8 @@ import java.nio.charset.StandardCharsets
  *                       oversized payload each produce their documented
  *                       outcome, and a non-successful response is mapped to a
  *                       typed error.
+ * Standard 2 – Stage 4: Requests run sequentially in the caller's scope,
+ *                       so cancellation stops the remaining requests.
  *
  * Spec 7, 7.1, RTB-T19, `DV-RTB-RESPONSE-MAX-BYTES`.
  */

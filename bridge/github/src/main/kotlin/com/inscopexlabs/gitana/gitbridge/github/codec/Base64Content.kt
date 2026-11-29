@@ -21,6 +21,8 @@ import java.util.Base64
  *                       payloads that are not valid UTF-8 are reported as
  *                       unsupported content instead of being silently
  *                       replaced with replacement characters.
+ * Standard 2 – Stage 4: Pure, synchronous functions with no scope, state
+ *                       or lifecycle to manage.
  *
  * Spec 7.1, RTB-18, RTB-D18.
  */

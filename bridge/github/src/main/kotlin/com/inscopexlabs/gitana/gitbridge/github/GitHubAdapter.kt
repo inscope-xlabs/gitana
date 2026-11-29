@@ -38,6 +38,10 @@ import kotlinx.coroutines.delay
  *                       failures are retried inside the recorded backoff
  *                       bounds and the request deadline, and a write whose
  *                       outcome is unknown is never replayed.
+ * Standard 2 – Stage 4: Every operation is a suspending call in the
+ *                       caller's scope with no scope of its own. Backoff
+ *                       waits are cancellable and cancellation is never
+ *                       caught or converted into a failure.
  *
  * Spec 7, 7.1, 11.1, RTB-15, RTB-43, RTB-44, RTB-48, RTB-58.
  */
