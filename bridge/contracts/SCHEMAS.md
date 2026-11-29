@@ -35,7 +35,7 @@ Schemas reference each other by `urn:gitbridge:schema:<name>` `$id`, not by rela
 
 ## Not yet defined
 
-- Navigation command and reply frames and the per-message MAC fields in `relay-envelope.v1.json` (`RTB-D22`, `RTB-D23`).
+- `nav_command` and `nav_reply` payload fields in `relay-envelope.v1.json`, and the per-message MAC (`RTB-D22`, `RTB-D23`).
 - Session Plan, grant, map response and command schemas.
 - Policy configuration persistence records (Phase B B11, backed by `PolicyDataStore`).
 - A test that fails when a schema enum drifts from its Kotlin enum (needs a JSON library in the catalog).

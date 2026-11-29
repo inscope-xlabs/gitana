@@ -44,10 +44,11 @@ task below is complete. Source references point to sections of the specification
 - [x] Navigation error codes in the catalog (`RTB-D22`).
 - [x] Relay service location and deployment method (`RTB-D24`).
 - [x] Persistence boundary and duplicate window (`RTB-D26`).
-- [ ] Set the local-path approval window and execution-time allowance; update `DV-RTB-TIMEOUT-E2E-S` (`RTB-D21`).
-- [ ] Name the device-connect and health routes, and the navigation frame types and payloads.
+- [x] Set the local-path approval window and execution-time allowance; update `DV-RTB-TIMEOUT-E2E-S` (`RTB-D21`).
+- [x] Name the device-connect and health routes and the navigation frame types (`RTB-D22`).
+- [ ] Approve and record the navigation frame payload fields.
 - [ ] Define the per-message MAC and have it reviewed (`RTB-D23`).
-- [ ] Define the entry syntax for Session Plan read paths and whether a protected path may be listed (`RTB-D19`).
+- [x] Define Session Plan read-path entries and the protected-path rule (`RTB-D19`).
 
 ## 4. Validation required by release gates (spec §13, §13.1)
 

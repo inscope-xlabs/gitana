@@ -8,7 +8,7 @@
 
 > **Use under the v2 plan (owner decisions of 28 November 2026).** `docs/x31/merged-plan.md` uses this document as a v2 companion, departing from the status note above by owner decision. Where this section differs from the text below, this section applies (v2 §8.5, `RTB-D19`–`RTB-D23`):
 >
-> - **Scope (§4):** writes in the task directory only; reads only on paths listed in the Session Plan, task branch only; exact branch name; no widening.
+> - **Scope (§4):** writes in the task directory only; reads only on files or folders listed in the Session Plan (never protected paths), task branch only; exact branch name; no widening.
 > - **Session (§5, §8):** pairing confirmation replaces the PIN step (`AWAITING_PIN` means awaiting pairing); turn gates and `WAITING_FOR_TURN` are deferred; every mutation needs device approval.
 > - **Pairing (§7):** a six-digit challenge shown only on the device and never sent to the agent replaces the chat PIN.
 > - **Links (§6):** `cap_` plus 22 base64url characters; single use; 10 minute lifetime; a byte-identical retry within 90 seconds gets the reply cached on the phone; any other reuse suspends the session.

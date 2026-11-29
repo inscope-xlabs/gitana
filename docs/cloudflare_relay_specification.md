@@ -61,7 +61,7 @@ Requirements:
 
 Only the declared routes are allowed; there is no generic proxying.
 
-**Current scope (`RTB-D22`, `RTB-D23`).** The relay serves three routes: device connect, health, and `GET /gitana/nav/v1/s` (Navigation Transport). The agent POST, poll, cancel, status and admin-agent routes in the table below are **deferred**; if enabled later they MUST pass the session access gate and agent authentication is decided then. The plan places routes under `/gitana/`. **Open:** the exact device-connect and health paths. The navigation route checks form only (route, method, parameter names and order, sizes, rate), forwards one delivery at a time per session, and responds `no-store`. An unknown capability is refused without contacting a device.
+**Current scope (`RTB-D22`, `RTB-D23`).** The relay serves three routes: device connect, health, and `GET /gitana/nav/v1/s` (Navigation Transport). The agent POST, poll, cancel, status and admin-agent routes in the table below are **deferred**; if enabled later they MUST pass the session access gate and agent authentication is decided then. They are `GET /gitana/device/v1/connect` (upgrade, device credential), `GET /gitana/health` (non-sensitive liveness) and `GET /gitana/nav/v1/s`. The navigation route checks form only (route, method, parameter names and order, sizes, rate), forwards one delivery at a time per session, and responds `no-store`. An unknown capability is refused without contacting a device.
 
 The `/relay/v1/` table:
 
@@ -115,7 +115,7 @@ The relay envelope wraps the canonical Tool Contract request from v2 §8.2 witho
 
 Message types: `request`, `response`, `ack`, `status`, `cancel`, `ping`/`pong` (if not using protocol-level ping), `error`, `session_hello`.
 
-Navigation command and reply frames are added under `RTB-D22`. They carry no principal assertion: the phone derives principal, session, request ID and timestamps from its own session record. The `seq` window and 300 second expiry apply. **Open:** the frame type names and payload fields; the schema is unchanged until they are recorded.
+Navigation frames use the types `nav_command` (relay to phone) and `nav_reply` (phone to relay), under `RTB-D22`. Both require `correlation_id` and `payload` and carry no principal assertion: the phone derives principal, session, request ID and timestamps from its own session record. The `seq` window and 300 second expiry apply. **Open:** the payload fields ([draft](x31/proposals-o5-o6.md), not approved).
 
 ### 6.3 Rules
 
@@ -166,7 +166,7 @@ Default is the **trusted relay profile** (v2 §6.4): the relay can read and alte
 
 v2 requires phone-side authentication of requests and responses under the trusted-relay profile. Proposed minimum: a per-session MAC over each envelope using a session key derived from the device credential exchange, so a network attacker or confused deputy cannot inject frames, while acknowledging the relay itself is still trusted. This MUST NOT be described as end-to-end protection. A true E2E profile (key agreement between agent and phone, opaque payloads through the relay) requires its own design and independent cryptographic review before production.
 
-**Decided (`RTB-D23`):** the per-message MAC is adopted and is to be reviewed before production. **Open:** key derivation, covered fields, encoding and failure behaviour. These must be recorded before the MAC is implemented.
+**Decided (`RTB-D23`):** the per-message MAC is adopted and is to be reviewed before production. **Open:** key derivation, covered fields, encoding and failure behaviour. These must be approved and recorded before the MAC is implemented ([draft](x31/proposals-o5-o6.md)).
 
 ### 9.3 Other requirements
 

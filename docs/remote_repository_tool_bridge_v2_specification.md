@@ -432,7 +432,7 @@ No agent access exists on any transport before a Session Plan is approved, boots
 
 **Scope (`RTB-D19`).**
 - Writes: the task directory only.
-- Reads: only the read paths listed in the Session Plan, on the task branch. No path is readable unless listed. No other ref is readable. `list_branches` returns only the task branch.
+- Reads: only the read paths listed in the Session Plan, on the task branch. An entry is a canonical (RTB-49) file or folder path and covers that path and anything beneath it, matched on segment boundaries. The task directory is pre-filled and the operator may remove it. A protected path is refused as an entry and is not readable even beneath a listed folder. No path is readable unless listed. No other ref is readable. `list_branches` returns only the task branch.
 
 **Bootstrap.** Plan approval authorizes exactly two writes: creating the task branch from the base head, and committing `<task-dir>/TASK.md` (task ID, revision, title, objective; never credentials). `TASK.md` stays in the pull request. A failed bootstrap creates no session and issues no credential.
 
@@ -447,7 +447,7 @@ No agent access exists on any transport before a Session Plan is approved, boots
 - Session, draft and capability state is held in memory. A phone or service restart ends the session; the branch and pull request remain.
 - Completion, expiry, suspension and revocation take effect immediately: credentials stop working, drafts are dropped and undispatched requests are cancelled. A dispatched request is reconciled, never recalled.
 
-**Approval and deadlines (`RTB-D21`).** On the relay path the approval window is within the request lifetime `DV-RTB-RELAY-EXPIRY-S`; a lapsed request expires and the agent submits again. Mutating operations return `202` as soon as the request is accepted, and processing continues in the service's own scope. The end-to-end deadline is to equal the approval window plus execution time. **Open:** the local-path approval window and the execution-time allowance are not yet set, so `DV-RTB-TIMEOUT-E2E-S` is unchanged until they are.
+**Approval and deadlines (`RTB-D21`).** On the relay path the approval window is within the request lifetime `DV-RTB-RELAY-EXPIRY-S`. On the local path it is `DV-RTB-APPROVAL-LOCAL-S`, counted from acceptance, and the request's `expires_at` still applies if earlier. A lapsed request expires and the agent submits again. Mutating operations return `202` as soon as the request is accepted, and processing continues in the service's own scope. The end-to-end deadline is the approval window plus `DV-RTB-TIMEOUT-EXEC-S` (`DV-RTB-TIMEOUT-E2E-S`).
 
 ## 9. Android runtime and lifecycle
 
@@ -595,7 +595,7 @@ Credential rotation MUST support replacing a PAT, a local-client credential and 
 
 ## 14. Resolved owner decisions
 
-All items previously listed as open decisions have been resolved. The final choices are recorded in the Decision Log ([Appendix E](#appendix-e-decision-log)). Corresponding "open decision" and "to be finalized" language has been removed from this document. Some details under `RTB-D19` and `RTB-D21` to `RTB-D24` remain open; they are listed in the [exit tasks](remote_repository_tool_bridge_v2_draft_exit_tasks.md) and the [implementation plan](x31/merged-plan.md#open-items).
+All items previously listed as open decisions have been resolved. The final choices are recorded in the Decision Log ([Appendix E](#appendix-e-decision-log)). Corresponding "open decision" and "to be finalized" language has been removed from this document. Some details under `RTB-D22` to `RTB-D24` remain open; they are listed in the [exit tasks](remote_repository_tool_bridge_v2_draft_exit_tasks.md) and the [implementation plan](x31/merged-plan.md#open-items).
 
 ## 15. Summary
 
@@ -666,7 +666,8 @@ An unknown major contract version MUST fail closed (RTB-08).
 | 2.0-draft | 25 November 2026 | Restructured to the house format: metadata header, terms glossary, identifier-bearing architecture rules, conformance tests, and named defaults. No technical decision changed. Owner decisions are recorded in Appendix E. |
 | 2.0-draft | 26 November 2026 | Closed Phase A contract decisions (`RTB-D10`–`RTB-D17`): RTB-49 canonical path algorithm and test vectors, Local Transport response model and `::1` alignment, lifecycle edges and delivery table, full 18-code error catalog, `create_pull_request` head/idempotency rules, allow-list lowercase canonicalization and default protected lists, relay window/expiry defaults, and §4.3/§15 consistency cleanup. |
 | 2.0-draft | 26 November 2026 | Reconciled Android SDK & C1 Base64 codec decisions (`RTB-D08`, `RTB-D18`): aligned Gradle `minSdk` to `26`, updated `DV-RTB-TARGET-SDK` / `RTB-D08` `targetSdk` to `36`, and selected native `java.util.Base64` for `Base64Content`. |
-| 2.0-draft | 29 November 2026 | Recorded owner decisions of 28 November 2026 (`RTB-D19`–`RTB-D26`): Session Plan, scope and bootstrap (§8.5), session and grant, per-session local bearer (amends RTB-22/23 and `RTB-D02`), `TASK_SESSION` credential, ten added error codes, `RTB-07` metadata clarification, platform and dependency choices. The local approval window and execution-time allowance remain open. |
+| 2.0-draft | 29 November 2026 | Recorded owner decisions of 28 November 2026 (`RTB-D19`–`RTB-D26`): Session Plan, scope and bootstrap (§8.5), session and grant, per-session local bearer (amends RTB-22/23 and `RTB-D02`), `TASK_SESSION` credential, ten added error codes, `RTB-07` metadata clarification, platform and dependency choices. |
+| 2.0-draft | 29 November 2026 | Recorded approval of open items O1 to O4: local approval window, execution allowance and end-to-end deadline, read-path entries and relay routes; and the navigation frame type names. |
 
 ## Appendix A: Canonical request envelope
 
@@ -735,7 +736,9 @@ No default value is stated anywhere else in this specification. Each default is 
 | `DV-RTB-TIMEOUT-CONNECT-S` | Outbound connect timeout | **15** seconds. |
 | `DV-RTB-TIMEOUT-GITHUB-S` | GitHub request timeout | **45** seconds. |
 | `DV-RTB-TIMEOUT-LOCAL-S` | Local HTTP request timeout | **60** seconds. |
-| `DV-RTB-TIMEOUT-E2E-S` | End-to-end deadline (accepted → terminal) | **120** seconds (or earlier cancellation). To be raised to the approval window plus execution time (`RTB-D21`); values open, so this value stands until they are recorded. |
+| `DV-RTB-TIMEOUT-E2E-S` | End-to-end deadline (accepted → terminal) | Approval window plus `DV-RTB-TIMEOUT-EXEC-S` (or earlier cancellation): **420** seconds on the relay path, **720** seconds on the local path (`RTB-D21`). |
+| `DV-RTB-TIMEOUT-EXEC-S` | Execution-time allowance | **120** seconds (`RTB-D21`). |
+| `DV-RTB-APPROVAL-LOCAL-S` | Local-path approval window | **600** seconds from acceptance (`RTB-D21`). |
 | `DV-RTB-RATE-LOCAL` | Local path rate limit | **30** requests per minute per principal (token-bucket or equivalent); modest global ceiling of the same order. |
 | `DV-RTB-BACKOFF` | Retry backoff | Exponential with full jitter. Initial interval **1** s, multiplier **2**, maximum interval **60** s, maximum attempts **5** (or until deadline). |
 | `DV-RTB-AUDIT-RETENTION-DAYS` | Audit retention | **14** days of metadata only; no credentials, content, or full request/response bodies. |
@@ -794,10 +797,10 @@ Owner decisions recorded on 25 November 2026 (`RTB-D01`–`RTB-D09`) and 26 Nove
 | `RTB-D16` | Error catalog & retry bounds | Full 18-code catalog in `schemas/error.v1.json` and `ErrorCode.kt`; backoff `1 s` initial, `60 s` max, exponential with full jitter (`DV-RTB-BACKOFF`); `OUTCOME_UNKNOWN` stays `retryable: false`. Extended by ten codes under `RTB-D22`. |
 | `RTB-D17` | Relay transport parameters | Trusted-relay profile only (E2E deferred); `seq` window `64` (`DV-RTB-RELAY-SEQ-WINDOW`); max request expiry `5 minutes` / `300 s` (`DV-RTB-RELAY-EXPIRY-S`); replay detection mandatory; expired requests never execute after reconnect. |
 | `RTB-D18` | Base64 codec selection (`C1`) | Reconciled with `minSdk = 26` (`RTB-D08`): `Base64Content` uses standard `java.util.Base64` (`getDecoder()` after stripping ASCII whitespace for strict RFC 4648 decode; `getEncoder()` for single-line outgoing payloads per §7.1), without core library desugaring or a custom codec. |
-| `RTB-D19` | Session Plan, scope and bootstrap | Plan separate from `TaskContract`, bound to a SHA-256 digest; writes limited to the task directory; reads limited to paths listed in the plan; `agent/<slug>` and `tasks/<slug>/`; `TASK.md` stays in the pull request; two bootstrap writes. Session code lives in a `session` package in `bridge/core`. |
+| `RTB-D19` | Session Plan, scope and bootstrap | Plan separate from `TaskContract`, bound to a SHA-256 digest; writes limited to the task directory; reads limited to files or folders listed in the plan, never protected paths, task directory pre-filled and removable; `agent/<slug>` and `tasks/<slug>/`; `TASK.md` stays in the pull request; two bootstrap writes. Session code lives in a `session` package in `bridge/core`. |
 | `RTB-D20` | Session and grant | Per-session local bearer; 2 h lifetime, extensions of up to 2 h, 8 h maximum; one active session, 20 mutations; in-memory state; Navigation Transport states with pairing and without turn gates; approval for every mutation; no mid-session widening; no reads of other refs. |
-| `RTB-D21` | Approval timing and responses | `202` on acceptance for mutating operations. Relay request lifetime stays 300 s. The local path uses its own approval window (**value open**). End-to-end deadline equals approval window plus execution time (**value open**). |
-| `RTB-D22` | Navigation surface | Phase E rules: device-only six-digit challenge, single-use `cap_` links, command set and limits; agent-written content off by default with per-session opt-in; `TASK_SESSION` URL exception; ten added error codes, without `TURN_NOT_CLEARED`. |
+| `RTB-D21` | Approval timing and responses | `202` on acceptance for mutating operations. Relay request lifetime stays 300 s, including approval. Local approval window 600 s. Execution allowance 120 s; end-to-end deadline 420 s on the relay path and 720 s on the local path. |
+| `RTB-D22` | Navigation surface | Phase E rules: device-only six-digit challenge, single-use `cap_` links, command set and limits; agent-written content off by default with per-session opt-in; `TASK_SESSION` URL exception; ten added error codes, without `TURN_NOT_CLEARED`. Frame types `nav_command` and `nav_reply`; payload fields await approval. |
 | `RTB-D23` | Relay transport | Agent POST routes deferred; device credential in the `Authorization` header; no queue and no relay retention; 30 s ping, 90 s timeout; per-message MAC adopted (definition open, reviewed before production); paths treated as sensitive in logs. |
 | `RTB-D24` | Relay service and deployment | `relay/worker/`, TypeScript, Wrangler, local Workers-runtime tests and a CI test job. Deployment from CI using a secret the owner stores in GitHub. |
 | `RTB-D25` | Dependencies and platform | Ktor 3.6.1 CIO; OkHttp WebSocket; Room and DataStore; 8 concurrent local HTTP requests with TCP connections uncapped; foreground service `specialUse`; API version `2022-11-28`. |

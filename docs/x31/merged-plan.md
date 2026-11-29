@@ -28,6 +28,8 @@ session surface map URL); the operator approves each mutation; the session close
 ## Owner decisions and clearance (28 November 2026)
 
 The signed answers are in [`owner-decisions-2026-11-28.md`](owner-decisions-2026-11-28.md) (baseline `3b413f1`).
+The owner approved the defaults for open items O1 to O6 on 29 November 2026
+([`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)).
 
 **Clearance: A, CLEARED**, on the form's terms: for the work authorized, once every blocking question is answered and
 recorded. A task with an open item below is not cleared.
@@ -47,12 +49,8 @@ recorded. A task with an open item below is not cleared.
 
 | ID | Open item | Blocks | Proposed default (not decided) |
 |---|---|---|---|
-| O1 | Local-path approval window (Q14 chose a separate value without stating it) | B6, B10 | 600 seconds |
-| O2 | Execution-time allowance in the end-to-end deadline (Q15) | B1, B6, B10 | 120 seconds, giving 420 seconds on the relay path and O1 plus 120 locally |
-| O3 | Entry syntax for Session Plan read paths, and whether protected paths may be listed (Q02) | S2, S5, E7 | Canonical file paths or directory prefixes matched on segment boundaries; protected paths refused; task directory pre-filled and removable |
-| O4 | Relay device-connect and health paths | E1, E3 | `/gitana/device/v1/connect` and `/gitana/health` |
-| O5 | Navigation frame type names and payload fields | E1, E3, E4 | `nav_command` and `nav_reply`, with payload fields drafted for approval |
-| O6 | Per-message MAC definition (Q24) | E3, E4 | Draft key derivation, covered fields and failure behaviour for approval |
+| O5 | Approve the `nav_command` and `nav_reply` payload fields ([draft](proposals-o5-o6.md)); type names are decided | E1, E3, E4 | The draft |
+| O6 | Approve the per-message MAC definition ([draft](proposals-o5-o6.md)) | E3, E4 | The draft |
 | O7 | CI deployment trigger and account topology (Q27) | G5 | Manual dispatch only, protected environment, dedicated account |
 | O8 | Test repository, phone, chat apps, account owner and hostname (Q40, Q27) | G5 | Owner provides before the G5 run |
 
@@ -106,7 +104,7 @@ The plans were written without sight of the current repository. Reconciled here:
 
 ## Phase A: Close the open decisions (blocking)
 
-> **Status: COMPLETED & CLOSED (26 November 2026).** All Phase A decisions (`A1`–`A8`) are recorded in `remote_repository_tool_bridge_v2_specification.md` (`RTB-D10`–`RTB-D17`), `cloudflare_relay_specification.md`, `bridge/contracts/SCHEMAS.md`, `bridge/contracts/src/main/resources/schemas/*.json` (including `path-normalization-test-vectors.v1.json`), `bridge/contracts/src/main/resources/openapi/bridge.v1.yaml`, and synced Kotlin contract twins (`RequestState.kt`, `ErrorCode.kt`, `ToolResult.kt`). Phases B–D are unblocked. **A9–A12 were decided on 28 November 2026** (`RTB-D19` to `RTB-D24`); open items O1 to O7 remain. A11 amends A4 and A7.
+> **Status: COMPLETED & CLOSED (26 November 2026).** All Phase A decisions (`A1`–`A8`) are recorded in `remote_repository_tool_bridge_v2_specification.md` (`RTB-D10`–`RTB-D17`), `cloudflare_relay_specification.md`, `bridge/contracts/SCHEMAS.md`, `bridge/contracts/src/main/resources/schemas/*.json` (including `path-normalization-test-vectors.v1.json`), `bridge/contracts/src/main/resources/openapi/bridge.v1.yaml`, and synced Kotlin contract twins (`RequestState.kt`, `ErrorCode.kt`, `ToolResult.kt`). Phases B–D are unblocked. **A9–A12 were decided on 28 and 29 November 2026** (`RTB-D19` to `RTB-D24`); open items O5 to O7 remain. A11 amends A4 and A7.
 
 No code dependencies. A1 to A7 may run in parallel. Each ends with the spec, schema, OpenAPI, `SCHEMAS.md` and
 exit-tasks checkboxes updated together.
@@ -166,7 +164,7 @@ exit-tasks checkboxes updated together.
 
 ### Added decisions (recorded; see open items)
 
-**A9. Session Plan and bootstrap.** *(Recorded: v2 §8.5, `RTB-D19`; O3 open.)*
+**A9. Session Plan and bootstrap.** *(Recorded: v2 §8.5, `RTB-D19`.)*
 - The Session Plan is a record separate from `TaskContract` that refers to `taskId` and `revision`. A task is all that
   is needed to start; the plan is derived from it and the operator approves it.
 - Fields: repository, base branch, task branch (default `agent/<task-id>`), task directory (default
@@ -189,7 +187,7 @@ rules (recorded under A8): under this plan the sample task requires a Session Pl
 paths. Session,
 draft and capability state stays in memory (RTB-07); a restart ends the session.
 
-**A11. Navigation surface over the relay.** *(Recorded: `RTB-D21` to `RTB-D23`; O1, O2, O4, O5, O6 open.)* Record the Phase E rules: pairing, capability format, commands, relay frame
+**A11. Navigation surface over the relay.** *(Recorded: `RTB-D21` to `RTB-D23`; O5 and O6 open.)* Record the Phase E rules: pairing, capability format, commands, relay frame
 types, routes under `/gitana/`, capability routing, limits and the added error codes. Update both relay documents,
 `relay-envelope.v1.json`, `error.v1.json`, `ErrorCode.kt` and `SCHEMAS.md`.
 
@@ -230,7 +228,7 @@ Acceptance: reconcile `ConfirmationRules` operation names with `ToolOperation` w
 with no GitHub call. Defaults: `delete_file` and `create_pull_request` require approval (DV-RTB-CONFIRM-*);
 `write_file` and `create_branch` follow policy.
 Inside a session every agent mutation requires approval (S5). Relay approval falls within the 300 second lifetime; the
-local window is open (O1, O2).
+local window is 600 seconds from acceptance (`RTB-D21`).
 
 **B7. Write serialization** (6b#13) `WriteCoordinator.kt`, `WriteCoordinatorTest.kt` *(Standard 1 pre-scaffolds in place — `InMemoryWriteCoordinator` wired into `RequestPipeline.kt` and `BridgeGraph.kt`, with `WriteCoordinatorTest.kt` passing)*. Per-repo, per-path serialization (RTB-48).
 Acceptance: a test asserts ordering of two concurrent writes.
@@ -244,8 +242,8 @@ PR and compare by hash without storing content. Maps to `SUCCEEDED`, `FAILED`, o
 replay (RTB-43, RTB-44). Depends on C1.
 
 **B10. Resource limits** (6a#9) `core:limits/ResourceLimits.kt`. Enforce the Appendix D values (2 MiB request, 4 MiB
-response, 1 MiB frame, 2 in-flight, timeouts, backoff). Replace the placeholder values. The end-to-end deadline waits on
-O1 and O2.
+response, 1 MiB frame, 2 in-flight, timeouts, backoff). Replace the placeholder values. The end-to-end deadline is 420 seconds on the relay path
+and 720 seconds locally (approval window plus 120 seconds).
 
 **B11. Persistence wiring** (gap in both plans). Confirm `RequestStorePort` has a working implementation over
 `storage:request/RequestRecordDao`, and that `PolicyDataStore` backs `PolicyConfig`. Duplicate detection (B8) and
@@ -321,7 +319,8 @@ New code in the `session` package of `bridge/core` (`core:session/`); screens st
 plan. Acceptance: an invalid task produces no plan.
 
 **S2. Session Plan and approval.** Build the plan from the task. Operations are a subset of
-`TaskAuthority.effectiveOperations`; `forbiddenOperations` always wins. List the readable paths (O3). Reject an unapproved repository, a public
+`TaskAuthority.effectiveOperations`; `forbiddenOperations` always wins. List the readable files or folders: pre-fill the task
+directory (removable) and refuse protected paths. Reject an unapproved repository, a public
 repository, a protected task branch or a protected task directory. The operator approves on the device; record a
 digest of the plan. Acceptance: a changed plan or task revision cannot use an earlier approval.
 
@@ -342,7 +341,7 @@ base branch, operations, steps and limits. Issue the URL or bearer to the operat
 **S5. Access gate and grant policy.** Every agent request, on every transport, resolves to one `ACTIVE` session or is
 denied before any GitHub call. Added to `PolicyEngine` ahead of the B5 order, and rechecked before dispatch:
 - repository equals the grant; reads and writes target the task branch; writes fall inside the task directory and reads
-  only on paths listed in the plan (segment boundary, after RTB-49 normalization);
+  only on files or folders listed in the plan, never protected paths (segment boundary, after RTB-49 normalization);
 - `list_branches` returns only the task branch;
 - `create_branch` and `delete_file` are denied to the agent (bootstrap already created the branch);
 - `TASK.md` is read-only to the agent;
@@ -368,7 +367,8 @@ navigation adapter. XGN module references show the source of each rule.
 Agent --HTTPS GET--> Worker --> Durable Object (device) <--outbound WSS-- Phone: navigation adapter --> BridgeService
 ```
 
-**E1. Relay service** (A12) (XGN-20). Worker plus one Durable Object per device. Routes: device connect, health, and
+**E1. Relay service** (A12) (XGN-20). Worker plus one Durable Object per device. Routes:
+`GET /gitana/device/v1/connect`, `GET /gitana/health` and
 `GET /gitana/nav/v1/s`. It checks form only (route, method, parameter names and order, sizes, rate) and never judges
 operations, paths or branches. It persists no content, arguments or replies and logs no query string. One delivery in
 flight per session. Code lives in `relay/worker/`; the device authenticates in the `Authorization` header; ping 30 s,
@@ -379,11 +379,11 @@ its hash, device and expiry with the relay. The relay uses the hash to route; th
 unknown capability is refused without contacting a device.
 
 **E3. Client and connection** (6a#8, 6b#22) `RelayClient.kt`, `RelayConnectionManager.kt`, `RelayConfig.kt`,
-`FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`). Add the per-message MAC (O6). Outbound WSS only, no inbound listener,
+`FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`). Add the per-message MAC (O6, awaiting approval). Outbound WSS only, no inbound listener,
 reconnect with backoff, relay-device credential only. Relay failure does not affect local operation (RTB-29, RTB-53).
 
-**E4. Frames and replay guard** (6b#23, 6b#25) `RelayEnvelopeMapper.kt`, `ReplayGuard.kt`. Add navigation command and
-reply frames that carry no principal assertion. Keep the device frame `seq` window (64) and 300 second expiry;
+**E4. Frames and replay guard** (6b#23, 6b#25) `RelayEnvelopeMapper.kt`, `ReplayGuard.kt`. Add `nav_command` and `nav_reply`
+frames that carry no principal assertion (payload fields: O5). Keep the device frame `seq` window (64) and 300 second expiry;
 duplicates and expired frames are dropped. Verify the per-message MAC (O6) and review it before production. Malformed frames never reach the adapter. Depends on A11.
 
 **E5. Principal** (6b#24) `RelayPrincipalMapper.kt` (XGN-02 §4.2). On the navigation path the phone derives principal,
@@ -422,7 +422,7 @@ before enabling agent-written content for it.
 | Steps and gates | Ordered steps; per-commit approval; pause and revoke | Configurable turn gates | Deferred |
 | `batch` | Not provided | XGN-28 | Deferred |
 | Existing pull request | v2 idempotent success (RTB-D12) | `CONFLICT` | Core behaviour |
-| Request expiry | At most 300 seconds on the relay (RTB-D17), including approval wait | 1 hour; approval 10 minutes | v2 limit |
+| Request expiry | At most 300 seconds on the relay (RTB-D17), including approval wait; local approval 600 seconds (RTB-D21) | 1 hour; approval 10 minutes | v2 limit |
 | Audit retention | v2 values | 400 days | v2 limit |
 | v2 relay agent POST routes | Deferred; not needed for the sample task. If enabled, they pass S5 | No equivalent route | Predates XGN |
 
@@ -514,6 +514,6 @@ can start immediately.
 
 ## Open decisions that need the owner (not code)
 
-The earlier list is closed: `RTB-D10` to `RTB-D13` and `RTB-D19` to `RTB-D26`. Remaining items are O1 to O8 in
+The earlier list is closed: `RTB-D10` to `RTB-D13` and `RTB-D19` to `RTB-D26`. Remaining items are O5 to O8 in
 [Open items](#open-items). Differences found inside the XGN documents are listed in
 [`xgn-followups.md`](xgn-followups.md) for a separate pass.

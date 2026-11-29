@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gitbridge:schema:relay-envelope.v1",
   "title": "Relay Transport Contract",
-  "description": "Trusted-relay envelope (relay specification 6.2; DV-RTB-RELAY-PROFILE). The relay can see and modify these frames, so the phone re-validates the payload and enforces its own policy. Sequence window is 64 (DV-RTB-RELAY-SEQ-WINDOW) and maximum request expiry is 300 seconds / 5 minutes (DV-RTB-RELAY-EXPIRY-S). The end-to-end protected profile is deferred pending design and independent cryptographic review and is deliberately not modelled here. Credentials never appear in an envelope.",
+  "description": "Trusted-relay envelope (relay specification 6.2; DV-RTB-RELAY-PROFILE). The relay can see and modify these frames, so the phone re-validates the payload and enforces its own policy. Sequence window is 64 (DV-RTB-RELAY-SEQ-WINDOW) and maximum request expiry is 300 seconds / 5 minutes (DV-RTB-RELAY-EXPIRY-S). The end-to-end protected profile is deferred pending design and independent cryptographic review and is deliberately not modelled here. Long-lived credentials never appear in an envelope. nav_command and nav_reply carry no principal assertion; their payload fields are not yet defined (RTB-D22).",
   "x-relay-defaults": {
     "profile": "trusted_relay",
     "seq_window": 64,
@@ -38,7 +38,9 @@
             "ping",
             "pong",
             "error",
-            "session_hello"
+            "session_hello",
+            "nav_command",
+            "nav_reply"
           ]
         },
         "device_id": {
@@ -144,6 +146,32 @@
               "payload": {
                 "$ref": "urn:gitbridge:schema:tool-contract.v1#/$defs/ResponseEnvelope"
               }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "nav_command",
+                  "nav_reply"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "correlation_id",
+              "payload"
+            ],
+            "not": {
+              "required": [
+                "principal_assertion"
+              ]
             }
           }
         },
