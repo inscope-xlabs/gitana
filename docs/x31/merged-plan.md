@@ -25,6 +25,45 @@ session surface map URL); the operator approves each mutation; the session close
 
 **No agent access exists before step 4 succeeds, on any transport.**
 
+## Owner decisions and clearance (28 November 2026)
+
+The signed answers are in [`owner-decisions-2026-11-28.md`](owner-decisions-2026-11-28.md) (baseline `3b413f1`).
+
+**Clearance: A, CLEARED**, on the form's terms: for the work authorized, once every blocking question is answered and
+recorded. A task with an open item below is not cleared.
+
+| Authorisation | Answer |
+|---|---|
+| AUTH-1 Record the decisions and open a pull request | YES |
+| AUTH-2 Implement Phases B, C, D, S, E, F and G1 to G4 | **NO** |
+| AUTH-3 Add the approved dependencies and test tooling | YES (used only by authorized implementation work) |
+| AUTH-4 Merge without separate approval | NO |
+| AUTH-5 Live GitHub or device operations by Claude | NO |
+| AUTH-6 Cloudflare deployment or credentials | NO |
+
+**No implementation is currently authorized.** Question-level "Authorises" lines are limited by AUTH-2.
+
+### Open items
+
+| ID | Open item | Blocks | Proposed default (not decided) |
+|---|---|---|---|
+| O1 | Local-path approval window (Q14 chose a separate value without stating it) | B6, B10 | 600 seconds |
+| O2 | Execution-time allowance in the end-to-end deadline (Q15) | B1, B6, B10 | 120 seconds, giving 420 seconds on the relay path and O1 plus 120 locally |
+| O3 | Entry syntax for Session Plan read paths, and whether protected paths may be listed (Q02) | S2, S5, E7 | Canonical file paths or directory prefixes matched on segment boundaries; protected paths refused; task directory pre-filled and removable |
+| O4 | Relay device-connect and health paths | E1, E3 | `/gitana/device/v1/connect` and `/gitana/health` |
+| O5 | Navigation frame type names and payload fields | E1, E3, E4 | `nav_command` and `nav_reply`, with payload fields drafted for approval |
+| O6 | Per-message MAC definition (Q24) | E3, E4 | Draft key derivation, covered fields and failure behaviour for approval |
+| O7 | CI deployment trigger and account topology (Q27) | G5 | Manual dispatch only, protected environment, dedicated account |
+| O8 | Test repository, phone, chat apps, account owner and hostname (Q40, Q27) | G5 | Owner provides before the G5 run |
+
+## Work order and gates (`Q37` to `Q39`)
+
+Once implementation is authorized: B0 fixes; Standard 2 for Phases B, then C, then D (including the D rework); Phase S;
+Phase E; Phase F; G1 to G4. Stage gates in [`Coding Standards.md`](../Coding%20Standards.md) apply: one stage per pass,
+none skipped. New files start at Standard 1. S5, E2 and E8 reach Standard 2 before G1 or G2. Technical and security
+review, with named reviewers and recorded outcomes, is required before the specifications leave draft or any production
+use, not for the proof of concept on a private sandbox repository.
+
 ## Ground rules
 
 1. Work only in `inscope-xlabs/gitana`. This plan is governed by v2 only: the v2 specification, the Cloudflare relay
@@ -67,7 +106,7 @@ The plans were written without sight of the current repository. Reconciled here:
 
 ## Phase A: Close the open decisions (blocking)
 
-> **Status: COMPLETED & CLOSED (26 November 2026).** All Phase A decisions (`A1`–`A8`) are recorded in `remote_repository_tool_bridge_v2_specification.md` (`RTB-D10`–`RTB-D17`), `cloudflare_relay_specification.md`, `bridge/contracts/SCHEMAS.md`, `bridge/contracts/src/main/resources/schemas/*.json` (including `path-normalization-test-vectors.v1.json`), `bridge/contracts/src/main/resources/openapi/bridge.v1.yaml`, and synced Kotlin contract twins (`RequestState.kt`, `ErrorCode.kt`, `ToolResult.kt`). Phases B–D are unblocked. **A9–A12 are open** and block Phases S and E. A11 amends A4 and A7.
+> **Status: COMPLETED & CLOSED (26 November 2026).** All Phase A decisions (`A1`–`A8`) are recorded in `remote_repository_tool_bridge_v2_specification.md` (`RTB-D10`–`RTB-D17`), `cloudflare_relay_specification.md`, `bridge/contracts/SCHEMAS.md`, `bridge/contracts/src/main/resources/schemas/*.json` (including `path-normalization-test-vectors.v1.json`), `bridge/contracts/src/main/resources/openapi/bridge.v1.yaml`, and synced Kotlin contract twins (`RequestState.kt`, `ErrorCode.kt`, `ToolResult.kt`). Phases B–D are unblocked. **A9–A12 were decided on 28 November 2026** (`RTB-D19` to `RTB-D24`); open items O1 to O7 remain. A11 amends A4 and A7.
 
 No code dependencies. A1 to A7 may run in parallel. Each ends with the spec, schema, OpenAPI, `SCHEMAS.md` and
 exit-tasks checkboxes updated together.
@@ -125,20 +164,24 @@ exit-tasks checkboxes updated together.
 
 ---
 
-### Added decisions (open)
+### Added decisions (recorded; see open items)
 
-**A9. Session Plan and bootstrap.** Record in the v2 specification:
+**A9. Session Plan and bootstrap.** *(Recorded: v2 §8.5, `RTB-D19`; O3 open.)*
 - The Session Plan is a record separate from `TaskContract` that refers to `taskId` and `revision`. A task is all that
   is needed to start; the plan is derived from it and the operator approves it.
 - Fields: repository, base branch, task branch (default `agent/<task-id>`), task directory (default
-  `tasks/<task-id>/`), allowed operations, ordered steps, limits, lifetime, channel. Define the slug rule that turns
-  `taskId` into a branch and path segment.
-- The task directory is the session's only path scope. Git stores no empty directories, so bootstrap commits
+  `tasks/<task-id>/`), allowed operations, readable paths, ordered steps, limits, lifetime, channel. In both names
+  `<task-id>` is the slug: the lowercased task ID, runs outside `a-z0-9` replaced by `-`, leading and trailing `-`
+  removed; rejected if empty, over 64 characters or colliding.
+- The task directory is the session's only **write** scope. Reads are limited to the paths listed in the plan. Git stores no empty directories, so bootstrap commits
   `<task-dir>/TASK.md` (task ID, revision, title, objective; no credentials). It must not sit under a protected path.
-  Decide whether it stays in the pull request.
-- Plan approval authorizes exactly the two bootstrap writes. Any plan or task revision change voids it.
+  It stays in the pull request.
+- Plan approval authorizes exactly the two bootstrap writes. It is bound to a SHA-256 digest of the plan; any plan or
+  task revision change voids it.
+- Code location: the `session` package in `bridge/core` (`core:session/`).
 
-**A10. Session and grant.** Session states (Navigation Transport §5), grant contents, grant immutability, lifetime
+**A10. Session and grant.** *(Recorded: v2 §8.5, `RTB-D20`. 2 hours, extensions up to 2 hours, 8 hour maximum; one
+active session; 20 mutations; per-session bearer.)* Session states (Navigation Transport §5), grant contents, grant immutability, lifetime
 (2 hours, operator-extendable), operator revocation, and the credential per path: a capability URL on Path B, a
 per-session bearer on Path A replacing the long-lived local-client bearer (amends RTB-22, RTB-23 and D2). Amend the
 v2 "Navigation Transport boundary" note, which says the sample task does not inherit Navigation Transport session
@@ -146,18 +189,23 @@ rules (recorded under A8): under this plan the sample task requires a Session Pl
 paths. Session,
 draft and capability state stays in memory (RTB-07); a restart ends the session.
 
-**A11. Navigation surface over the relay.** Record the Phase E rules: pairing, capability format, commands, relay frame
+**A11. Navigation surface over the relay.** *(Recorded: `RTB-D21` to `RTB-D23`; O1, O2, O4, O5, O6 open.)* Record the Phase E rules: pairing, capability format, commands, relay frame
 types, routes under `/gitana/`, capability routing, limits and the added error codes. Update both relay documents,
 `relay-envelope.v1.json`, `error.v1.json`, `ErrorCode.kt` and `SCHEMAS.md`.
 
-**A12. Relay service location.** Choose the directory, language, build and deployment method for the Cloudflare Worker
-and Durable Objects. The repository has no Worker code.
+**A12. Relay service location.** *(Recorded: `RTB-D24`; O7 open.)* `relay/worker/`, TypeScript, Wrangler, tests on the
+local Workers runtime with a CI test job. Deployment from CI using a secret the owner stores in GitHub. The repository
+has no Worker code yet.
 
 ---
 
 ## Phase B: Core (`bridge/core`, plus storage)
 
 > **Pre-Scaffold Status (B1–B8):** Stages **B1 through B8** already have pre-implementation scaffold files in place that are **Standard 1 compliant** (Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md) for B1–B5, and Standard 1 pre-implementation scaffolds for B6–B8) wired to `:bridge:contracts` (`BridgeService.kt`, `RequestPipeline.kt`, `RequestLifecycle.kt`, `PathNormalizer.kt`, `PathNormalizerTest.kt`, `ProtectedPaths.kt`, `BranchRules.kt`, `RepositoryAllowList.kt`, `PolicyConfig.kt`, `ConfirmationRules.kt`, `PolicyEngine.kt`, `PolicyEngineTest.kt`, `ApprovalGate.kt`, `ApprovalCoordinator.kt`, `ApprovalNotificationReceiver.kt`, `WriteCoordinator.kt`, `WriteCoordinatorTest.kt`, `DuplicateDetector.kt`). Upcoming Phase B execution completes spec-level acceptance parity and remaining runtime integration (RTB-49 vector alignment, `PolicyEngineTest`/`ConfirmationRules` reconciliation, B6 Android notification/UI/timeout wiring, B7 pipeline acceptance, and B8 pipeline/service/B11 wiring plus owner decision for `retentionWindowMillis`) and advances code into Standard 2/3.
+
+**B0. Review defects** (before any Phase S bootstrap work). Each fix starts with a failing test: a cancelled request must
+not be dispatched after a later approval; `BridgeService.submit` must not map unknown outcomes to `FAILED` or swallow
+coroutine cancellation. Found by code reading; not yet reproduced.
 
 **B1. Request pipeline** (6a#5, 6b#6). `core:application/BridgeService.kt`, `RequestPipeline.kt`, `RequestLifecycle.kt` *(Standard 1 pre-scaffold in place — `BridgeService.submit`/`getStatus`, `RequestPipeline.execute`, `RequestLifecycle`, with B6/C1/storage placeholders remaining in `RequestPipeline.kt`)*.
 Order: validate envelope, expiry check, path canonicalize, `PolicyEngine`, `ApprovalGate` if required, GitHub
@@ -181,12 +229,14 @@ Acceptance: reconcile `ConfirmationRules` operation names with `ToolOperation` w
 `ApprovalNotificationReceiver.kt` *(Standard 1 pre-scaffolds in place and wired in `RequestPipeline.kt` and `BridgeGraph.kt`; Android notification/UI/timeout integration and B6 tests remain for B6 execution)*. Suspend to `AWAITING_APPROVAL`; approve to `EXECUTING`; decline to `REJECTED`
 with no GitHub call. Defaults: `delete_file` and `create_pull_request` require approval (DV-RTB-CONFIRM-*);
 `write_file` and `create_branch` follow policy.
+Inside a session every agent mutation requires approval (S5). Relay approval falls within the 300 second lifetime; the
+local window is open (O1, O2).
 
 **B7. Write serialization** (6b#13) `WriteCoordinator.kt`, `WriteCoordinatorTest.kt` *(Standard 1 pre-scaffolds in place — `InMemoryWriteCoordinator` wired into `RequestPipeline.kt` and `BridgeGraph.kt`, with `WriteCoordinatorTest.kt` passing)*. Per-repo, per-path serialization (RTB-48).
 Acceptance: a test asserts ordering of two concurrent writes.
 
 **B8. Duplicate detection** (6b#14) `DuplicateDetector.kt` *(Standard 1 pre-scaffold in place — `DuplicateDetector`, `DuplicateRecordStore`, and `InMemoryDuplicateRecordStore`; `RequestPipeline`/`BridgeService`/B11 wiring, B8 tests, and owner decision for `retentionWindowMillis` remain for B8 execution)*. `request_id` plus operation
-fingerprint (RTB-45) within the window from A3. Acceptance: replay after `SUCCEEDED` returns the stored result with
+fingerprint (RTB-45) within 24 hours (`DV-RTB-DUPLICATE-WINDOW-S`). Acceptance: replay after `SUCCEEDED` returns the stored result with
 no second GitHub call.
 
 **B9. Outcome reconciliation** (6b#15) `OutcomeReconciler.kt` (`reconcile` is `TODO`). Read back the branch, file or
@@ -194,11 +244,13 @@ PR and compare by hash without storing content. Maps to `SUCCEEDED`, `FAILED`, o
 replay (RTB-43, RTB-44). Depends on C1.
 
 **B10. Resource limits** (6a#9) `core:limits/ResourceLimits.kt`. Enforce the Appendix D values (2 MiB request, 4 MiB
-response, 1 MiB frame, 2 in-flight, timeouts, backoff). Replace the placeholder values.
+response, 1 MiB frame, 2 in-flight, timeouts, backoff). Replace the placeholder values. The end-to-end deadline waits on
+O1 and O2.
 
 **B11. Persistence wiring** (gap in both plans). Confirm `RequestStorePort` has a working implementation over
 `storage:request/RequestRecordDao`, and that `PolicyDataStore` backs `PolicyConfig`. Duplicate detection (B8) and
-reconciliation (B9) depend on it. Nothing may persist request bodies or file content (RTB-07).
+reconciliation (B9) depend on it. Persist bounded metadata only (`RTB-D26`); never tool input, file content, response
+bodies or stored results (RTB-07).
 
 ---
 
@@ -231,12 +283,14 @@ conflict with no auto-retry; unmapped to a non-retryable upstream error. Depends
 > after `HostHeaderGuard`, with `LocalAuthPluginTest` and `LoopbackBindingTest`), and D3 adds `HealthRoute`,
 > `CapabilitiesRoute`, `ToolRoute`, `RequestStatusRoute`, `LocalEnvelopeMapper`, `BridgeService.cancel`, `LocalRoutes`
 > dispatch in `LocalServer.kt`, local `BridgeGraph.kt` wiring, and `LocalEnvelopeMapperTest`/`LocalServerRoutesTest`/
-> `BridgeServiceCancelTest`. Proposed dependency decision, pending owner approval: Ktor **3.6.1** with the CIO engine.
+> `BridgeServiceCancelTest`. Dependency approved: Ktor **3.6.1** with the CIO engine (`RTB-D25`).
 > Open for Standard 2/3 & Phase F: Appendix D defines no connection limit and CIO offers no maximum connection count
 > (RTB-20), rate limiting remains a single global bucket until per-principal keying is wired, and full app/vault/GitHub/relay
 > wiring remains in Phase F.
 
-> **Rework pending (A10, S5):** D2 moves to the per-session bearer, and D1 to D3 routes pass the session access gate.
+> **Rework pending (A10, S5):** D2 moves to the per-session bearer, D1 to D3 routes pass the session access gate, D1 caps
+> concurrent HTTP requests at 8 (TCP connections stay uncapped, a recorded deviation), and D3 returns `202` on acceptance
+> with processing continuing in the service scope.
 
 **D1. Server, binding, guards and limits** (6a#7, 6b#18) `LocalServer.kt`, `LoopbackBinding.kt`,
 `HostHeaderGuard.kt`, `limits/LocalLimits.kt`; add the HTTP server dependency in `bridge/local/build.gradle.kts` (a version
@@ -261,13 +315,13 @@ body rejected before parsing; `SUCCEEDED` with an error is rejected.
 
 ## Phase S: Task, Session Plan, bootstrap and grant
 
-New code. A9 and A10 record module and file locations before any file is created.
+New code in the `session` package of `bridge/core` (`core:session/`); screens stay in `app` and ports in `bridge/core`.
 
 **S1. Task intake.** Wire `:task:contract` into the bridge. Only a `TaskContract` that passes `validate()` can produce a
 plan. Acceptance: an invalid task produces no plan.
 
 **S2. Session Plan and approval.** Build the plan from the task. Operations are a subset of
-`TaskAuthority.effectiveOperations`; `forbiddenOperations` always wins. Reject an unapproved repository, a public
+`TaskAuthority.effectiveOperations`; `forbiddenOperations` always wins. List the readable paths (O3). Reject an unapproved repository, a public
 repository, a protected task branch or a protected task directory. The operator approves on the device; record a
 digest of the plan. Acceptance: a changed plan or task revision cannot use an earlier approval.
 
@@ -282,13 +336,13 @@ foreign branch, public repository, and lost acknowledgement on each write. Any f
 Depends on S2, B1, B9, C1.
 
 **S4. Session and grant.** Only a successful S3 creates them. The grant fixes repository, task branch, task directory,
-base branch, operations, steps and limits. Issue the URL or bearer to the operator only. The session stays `LOCKED`
-until pairing is confirmed on the device. Acceptance: no agent route succeeds before `ACTIVE`.
+base branch, operations, steps and limits. Issue the URL or bearer to the operator only. The session stays locked
+(`LOCKED` in this plan covers the states `CREATED` and `AWAITING_PIN`) until pairing is confirmed on the device. Acceptance: no agent route succeeds before `ACTIVE`.
 
 **S5. Access gate and grant policy.** Every agent request, on every transport, resolves to one `ACTIVE` session or is
 denied before any GitHub call. Added to `PolicyEngine` ahead of the B5 order, and rechecked before dispatch:
-- repository equals the grant; reads and writes target the task branch; paths fall inside the task directory
-  (segment boundary, after RTB-49 normalization);
+- repository equals the grant; reads and writes target the task branch; writes fall inside the task directory and reads
+  only on paths listed in the plan (segment boundary, after RTB-49 normalization);
 - `list_branches` returns only the task branch;
 - `create_branch` and `delete_file` are denied to the agent (bootstrap already created the branch);
 - `TASK.md` is read-only to the agent;
@@ -317,19 +371,20 @@ Agent --HTTPS GET--> Worker --> Durable Object (device) <--outbound WSS-- Phone:
 **E1. Relay service** (A12) (XGN-20). Worker plus one Durable Object per device. Routes: device connect, health, and
 `GET /gitana/nav/v1/s`. It checks form only (route, method, parameter names and order, sizes, rate) and never judges
 operations, paths or branches. It persists no content, arguments or replies and logs no query string. One delivery in
-flight per session. No queueing: an unreachable phone returns `DEVICE_OFFLINE`. Responses are `no-store`.
+flight per session. Code lives in `relay/worker/`; the device authenticates in the `Authorization` header; ping 30 s,
+timeout 90 s. No queueing: an unreachable phone returns `DEVICE_OFFLINE`. Responses are `no-store`.
 
 **E2. Capability routing** (XGN-20, XGN-29). The phone issues `cap_` plus 22 base64url characters and registers only
 its hash, device and expiry with the relay. The relay uses the hash to route; the phone's record is authoritative. An
 unknown capability is refused without contacting a device.
 
 **E3. Client and connection** (6a#8, 6b#22) `RelayClient.kt`, `RelayConnectionManager.kt`, `RelayConfig.kt`,
-`FrameLimits.kt`; add a WebSocket dependency (version decision needed). Outbound WSS only, no inbound listener,
+`FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`). Add the per-message MAC (O6). Outbound WSS only, no inbound listener,
 reconnect with backoff, relay-device credential only. Relay failure does not affect local operation (RTB-29, RTB-53).
 
 **E4. Frames and replay guard** (6b#23, 6b#25) `RelayEnvelopeMapper.kt`, `ReplayGuard.kt`. Add navigation command and
 reply frames that carry no principal assertion. Keep the device frame `seq` window (64) and 300 second expiry;
-duplicates and expired frames are dropped. Malformed frames never reach the adapter. Depends on A11.
+duplicates and expired frames are dropped. Verify the per-message MAC (O6) and review it before production. Malformed frames never reach the adapter. Depends on A11.
 
 **E5. Principal** (6b#24) `RelayPrincipalMapper.kt` (XGN-02 §4.2). On the navigation path the phone derives principal,
 session, `request_id` and timestamps from its own session record. The agent and relay supply none of them.
@@ -340,7 +395,8 @@ is never sent to the agent; the operator confirms there. Panels have five blocks
 commands), are generated by Gitana, and mark repository content as data. This replaces the chat PIN in Navigation
 Transport §7.
 
-**E7. Commands and drafts** (XGN-07, XGN-28). Phone-side: `new`, `set`, `append`, `replace`, `unset`, `preview`,
+**E7. Commands and drafts** (XGN-07, XGN-28). Agent-written content is off by default and opted in per session, only
+for chat apps that pass E9; the sample task session opts in. Phone-side: `new`, `set`, `append`, `replace`, `unset`, `preview`,
 `show`, `commit`, `cancel`, `status`. One draft and one unresolved request per session; 64 KB draft, 2 KB data per
 command, 900 character URL, 512 commands per session. A per-session command `seq` advances only on accepted commands.
 `preview` returns sizes, normalized path and digest, and records the current file and branch head. `commit` needs that
@@ -385,19 +441,19 @@ masks content in pipeline logs (RTB-09, RTB-54). Include audit retention and cle
 **F3. Credential vault** (`bridge/vault`, all files are scaffolds). Keystore-backed GitHub token, relay-device
 credential and session secrets. Acceptance: no secret in logs or plain storage.
 
-**F4. Storage** (`bridge/storage`, all files are scaffolds). Policy store and metadata-only audit and request records.
-Resolve B11 against RTB-07 before persisting any request record.
+**F4. Storage** (`bridge/storage`, all files are scaffolds). Room for metadata-only audit and request records and
+DataStore for policy configuration, latest stable at implementation time, pinned. B11 follows `RTB-D26`.
 
 **F5. Operator app** (`app:ui`, `app:service`, screens are scaffolds). Credential and repository setup, task entry, plan
 review and approval, bootstrap status, copy URL or bearer, pairing confirmation, request approval with diff,
-pause, revoke, audit view, and the foreground service that keeps both paths alive. Depends on S2, S4, S6.
+pause, revoke, audit view, and the foreground service that keeps both paths alive. Declare the service type `specialUse` with a written justification. Depends on S2, S4, S6.
 
 ---
 
 ## Phase G: Verification and close-out
 
 **G1. Path A end-to-end** (6a#11, 6b#28). Against a mocked GitHub server: create the sample task, approve the plan,
-bootstrap, pair, then with the session bearer `read_file` on `TASK.md`, `write_file` on
+bootstrap, pair (the plan lists `TASK.md` among its readable paths), then with the session bearer `read_file` on `TASK.md`, `write_file` on
 `tasks/<task-id>/hello.md` and `create_pull_request`, approving both mutations; complete the session. All reach
 `SUCCEEDED`; audit records exist; no content, token, capability or body in logs.
 
@@ -417,7 +473,8 @@ acknowledgement on `write_file` (`OUTCOME_UNKNOWN`, `RECONCILING`, then `SUCCEED
 service type, Keystore, Doze, loopback reachability, `androidTest` suites) as open.
 
 **G5. Device and live check.** On a provisioned phone, with a private test repository and a deployed relay, run G2 once
-with a real chat app that passed E9. Record the evidence.
+with a real chat app that passed E9. Record the evidence. Use a new private test-only repository, a fine-grained token
+limited to it (contents and pull requests read/write) entered only on the device, and the owner's test phone (O8).
 
 ---
 
@@ -428,6 +485,7 @@ with a real chat app that passed E9. Record the evidence.
 | B2 | A1 |
 | B3, B4 | A6 (B3 also B2) |
 | B1, B6, B9 | A3 |
+| S3 and later bootstrap work | B0 |
 | B5 | B2, B3, B4 |
 | B8 | A3, B11 |
 | B9 | C1, B11 |
@@ -456,13 +514,6 @@ can start immediately.
 
 ## Open decisions that need the owner (not code)
 
-1. Sync 200 versus 202-plus-poll, per operation (A2, A3).
-2. Whether `CANCELLED` and `MANUAL_REVIEW` edges and the cancel route are in scope (A3).
-3. `create_pull_request` head syntax and existing-PR behaviour (A5).
-4. Repository name canonicalization and rename handling (A6).
-5. Ktor and OkHttp WebSocket dependency and version choices (D1, E3).
-6. Task directory default, and whether `TASK.md` stays in the pull request (A9).
-7. Session bearer on Path A replacing the long-lived local bearer (A10).
-8. Whether 300 seconds is long enough for approval on the relay path (A11).
-9. Deferring the v2 relay agent POST routes (A11).
-10. Relay service location and deployment (A12).
+The earlier list is closed: `RTB-D10` to `RTB-D13` and `RTB-D19` to `RTB-D26`. Remaining items are O1 to O8 in
+[Open items](#open-items). Differences found inside the XGN documents are listed in
+[`xgn-followups.md`](xgn-followups.md) for a separate pass.

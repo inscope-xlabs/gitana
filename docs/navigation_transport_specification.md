@@ -6,6 +6,16 @@
 **Companions:** [Tool Bridge v2](remote_repository_tool_bridge_v2_specification.md), [Cloudflare Relay](cloudflare_relay_specification.md)
 **Normative language:** MUST / MUST NOT / SHOULD / SHOULD NOT / MAY are requirements keywords.
 
+> **Use under the v2 plan (owner decisions of 28 November 2026).** `docs/x31/merged-plan.md` uses this document as a v2 companion, departing from the status note above by owner decision. Where this section differs from the text below, this section applies (v2 §8.5, `RTB-D19`–`RTB-D23`):
+>
+> - **Scope (§4):** writes in the task directory only; reads only on paths listed in the Session Plan, task branch only; exact branch name; no widening.
+> - **Session (§5, §8):** pairing confirmation replaces the PIN step (`AWAITING_PIN` means awaiting pairing); turn gates and `WAITING_FOR_TURN` are deferred; every mutation needs device approval.
+> - **Pairing (§7):** a six-digit challenge shown only on the device and never sent to the agent replaces the chat PIN.
+> - **Links (§6):** `cap_` plus 22 base64url characters; single use; 10 minute lifetime; a byte-identical retry within 90 seconds gets the reply cached on the phone; any other reuse suspends the session.
+> - **Surface (§9):** path `GET /gitana/nav/v1/s`; agent-written content (Tier C) is off by default and opted in per session, only for apps that pass the fetch probe; commands `new`, `set`, `append`, `replace`, `unset`, `preview`, `show`, `commit`, `cancel`, `status`.
+> - **Limits (§12):** one draft and one unresolved request per session; 64 KB draft; 2 KB per command; 900 character URL; 512 commands per session.
+> - **Errors (§11):** adds `DEVICE_OFFLINE`; `TURN_NOT_CLEARED` is not used.
+
 ## 1. Purpose and scope
 
 Some AI agents can only perform HTTPS GET, cannot set request headers, and cannot run `curl`. This document specifies an optional **Navigation Transport**: an agent is given exactly one session URL and drives a single, narrowly scoped task by following server-provided links and issuing small GET commands. It is a new adapter in front of the same canonical Tool Contract, Policy Engine, lifecycle and audit defined in v2. It does not replace the localhost POST routes or the relay envelope.
@@ -231,25 +241,25 @@ Acceptance criteria:
 
 ## 15. Open decisions
 
-| ID | Decision | Recommended default |
+| ID | Decision | Status (28 November 2026) |
 | --- | --- | --- |
-| N1 | Session and link lifetimes | 2 h session, links valid until used or 10 min |
-| N2 | PIN format and length | 6-8 digits, one per session, re-issued on session restart |
-| N3 | Branch scope: exact name or prefix | Exact name, or a task-reserved prefix such as `agent/<task-id>` |
-| N4 | Does clearing a turn replace per-commit approval | No; keep both for delete and pull request |
-| N5 | Maximum draft size and chunk size | 2 KB chunks, small total cap after device testing |
-| N6 | Whether Tier C is available by default | Off; explicit per-session opt-in |
-| N7 | Which reads may target refs other than the scoped branch | None by default |
-| N8 | Whether the operator may widen scope mid-session | No; create a new session |
+| N1 | Session and link lifetimes | Decided: 2 h session, extendable to 8 h; single-use links, 10 min |
+| N2 | PIN format and length | Superseded: six-digit device-only challenge |
+| N3 | Branch scope: exact name or prefix | Decided: exact name `agent/<slug>` |
+| N4 | Does clearing a turn replace per-commit approval | Decided: approval for every mutation |
+| N5 | Maximum draft size and chunk size | Decided: 2 KB per command, 64 KB draft |
+| N6 | Whether Tier C is available by default | Decided: off; per-session opt-in |
+| N7 | Which reads may target refs other than the scoped branch | Decided: none |
+| N8 | Whether the operator may widen scope mid-session | Decided: no; new session |
 
 ## 16. Tasks required to leave draft status
 
-- [ ] Resolve N1-N8 and record decisions.
+- [x] Resolve N1-N8 and record decisions (v2 `RTB-D19`–`RTB-D22`).
 - [ ] Publish machine-readable schemas for the map response, link token and commands.
 - [ ] Define the token format, binding and idempotency-window rules.
 - [ ] Write the operator-plane specification (session creation UI, PIN confirmation, turn clearing, revocation, alerts).
 - [ ] Test a set of real agent fetch tools for query-string composition and caching behavior; record results per tool.
-- [ ] Apply the amendments in §14 to the v2 and relay specs.
+- [ ] Apply the amendments in §14 to the v2 and relay specs. *(Credential class, URL exception, log exclusion and navigation route recorded 29 November 2026; the draft-forwarding protocol remains.)*
 - [ ] Validate private-repo visibility checks and PR head/base constraints against the GitHub API.
 - [ ] Define the draft-handling protocol between Worker and phone, including offline and restart behavior.
 - [ ] Complete the threat model review and an independent security review.

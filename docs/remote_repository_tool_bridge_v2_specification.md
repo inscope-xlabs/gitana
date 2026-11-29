@@ -61,7 +61,7 @@ The component provides a loopback-bound local interface for agents running local
 | **Component** | The Android application: one independently deployable unit with internal modules (§4.1). |
 | **Contract** | A published, versioned, transport-neutral definition of an external boundary (§4.2). |
 | **Contract version** | The explicit major version of a contract, carried as a path segment or a schema version field. A breaking change requires a new major version (§4.3). |
-| **Credential class** | One of the four independent credential types: GitHub PAT, local-client, relay-device, remote-agent (§6.1). |
+| **Credential class** | An independent credential type: GitHub PAT, local-client (per-session bearer), relay-device, remote-agent or task-session (§6.1). |
 | **Derived session key** | Short-lived key protecting message integrity and confidentiality across the relay. Used only in the end-to-end protected profile (§6.1, §6.4). |
 | **Dispatch** | The point at which an approved command is sent to GitHub. After dispatch, an unacknowledged request is `OUTCOME_UNKNOWN` (§8.3, §8.4). |
 | **End-to-end protected profile** | The deployment profile in which the relay forwards opaque, authenticated envelopes and cannot forge valid messages or read protected payloads (§6.4). |
@@ -87,10 +87,10 @@ Every normative statement in this guide carries an identifier. The tables below 
 | RTB-01 | Every external interface MUST be defined by a versioned, transport-neutral contract. Adapters MUST translate transport messages to internal application commands; core logic MUST NOT import relay or agent SDK types. | §4.2 |
 | RTB-02 | The component owns configuration, credentials, authorization policy, request lifecycle, GitHub client, audit policy, and its published local and remote contract implementations. | §4.1 |
 | RTB-03 | The local HTTP server MUST bind exclusively to the IPv4 loopback address `127.0.0.1`. It MUST also bind to the IPv6 loopback address `::1` whenever the Android runtime and network stack support IPv6 loopback binding. If IPv6 loopback binding is unavailable or fails, the server MUST continue operating on `127.0.0.1` and MUST record the IPv6 binding failure in its diagnostic log. The server MUST NOT bind to wildcard addresses (`0.0.0.0` or `::`), LAN interfaces, or any other non-loopback address. Failure to establish the IPv4 loopback listener MUST prevent the local HTTP server from starting. | §5.1 |
-| RTB-04 | Local-client credentials, relay-device credentials, remote-agent credentials and GitHub PATs MUST be independent credentials. No credential may be reused across trust domains. | §6.1 |
+| RTB-04 | Local-client credentials, relay-device credentials, remote-agent credentials, task-session credentials and GitHub PATs MUST be independent credentials. No credential may be reused across trust domains. | §6.1 |
 | RTB-05 | The phone MUST enforce repository, operation, branch and path policy before contacting GitHub. | §6.2 |
 | RTB-06 | The component MUST use GitHub APIs directly and MUST NOT clone, checkout, or maintain a Git working tree. | §7.1 |
-| RTB-07 | The Android bridge MUST NOT persist bridge request data, tool input, response data, or tool output to durable storage. The sole exception is the explicitly user-activated SAVE-SESSION-CONTENT feature. This feature MUST be implemented exclusively within the Android bridge tool and MUST NOT be available to, implemented by, or independently activated by the relay component. When SAVE-SESSION-CONTENT is disabled, the bridge MUST NOT persist any session content. When enabled, the bridge MAY persist only the session content explicitly covered by that feature's specification and user authorization. The relay MUST NOT persist bridge data or responses under any circumstances. No other feature, configuration, or implicit behavior may override this requirement. | §10 |
+| RTB-07 | The Android bridge MUST NOT persist bridge request data, tool input, response data, or tool output to durable storage. The sole exception is the explicitly user-activated SAVE-SESSION-CONTENT feature. This feature MUST be implemented exclusively within the Android bridge tool and MUST NOT be available to, implemented by, or independently activated by the relay component. When SAVE-SESSION-CONTENT is disabled, the bridge MUST NOT persist any session content. When enabled, the bridge MAY persist only the session content explicitly covered by that feature's specification and user authorization. The relay MUST NOT persist bridge data or responses under any circumstances. Bounded lifecycle and audit metadata (request ID, operation fingerprint, state, timestamps, and the target identifiers needed to reconcile or audit) is not request data for this rule and MAY be persisted. Tool input, file content, response bodies and stored results MUST NOT be persisted (`RTB-D26`). Session, draft and capability state MUST stay in memory (`RTB-D20`). No other feature, configuration, or implicit behavior may override this requirement. | §10 |
 | RTB-08 | Unknown contract versions, unknown operations, missing authentication, invalid authorization, malformed payloads and policy uncertainty MUST fail closed. | §8.3 |
 | RTB-09 | Audit events MUST record action metadata and outcomes without recording credentials, content, or complete request and response bodies. | §11 |
 
@@ -116,7 +116,7 @@ Every normative statement in this guide carries an identifier. The tables below 
 | RTB-20 | The local listener MUST enforce strict request-size limits, read and write timeouts, connection limits and rate limits. | §5.1, §10 |
 | RTB-21 | The local listener MUST reject `Host` headers and origin patterns not permitted by the Local Transport Contract. It MUST NOT enable permissive CORS. | §5.1 |
 | RTB-22 | Authentication MUST be required on the loopback interface. Loopback is a network boundary, not proof of user identity. | §5.1 |
-| RTB-23 | The local-client credential MUST be provisioned and revocable independently of every other credential class, and MUST NOT be placed in URLs, query strings, command-line arguments, shell history or logs. | §5.1, §6.1 |
+| RTB-23 | The local-client credential MUST be a per-session bearer, issued only after bootstrap, revocable independently of every other credential class, and MUST NOT be placed in URLs, query strings, command-line arguments, shell history or logs (`RTB-D20`). | §5.1, §6.1, §8.5 |
 | RTB-24 | The Android device MUST initiate the outbound TLS WebSocket connection to the relay. The phone MUST NOT open an inbound public port. | §5.2 |
 | RTB-25 | The relay adapter MUST use a device-specific relay credential, not the local-client credential and not the GitHub PAT. | §5.2, §6.1 |
 | RTB-26 | Remote-agent authentication is owned by the relay and agent boundary and MUST NOT be passed into the core as a raw bearer secret. | §5.2 |
@@ -220,7 +220,7 @@ The contract repository and this specification are the source of truth; generate
 | Expired | `EXPIRED` |
 | Rejected (policy / approval) | `REJECTED` |
 
-> **Navigation Transport boundary:** The [Navigation Transport](navigation_transport_specification.md) is a separate adapter plane; the sample task (`example-org/sandbox`) does **not** inherit Navigation Transport session rules.
+> **Navigation Transport boundary:** The [Navigation Transport](navigation_transport_specification.md) is a separate adapter plane. The sample task (`example-org/sandbox`) requires an approved Session Plan and an `ACTIVE` session on both the local and the relay path (§8.5, `RTB-D19`, `RTB-D20`). This replaces the earlier statement that the sample task did not inherit Navigation Transport session rules.
 
 Contract versions MUST be explicit, as a path segment such as `/v1` or a schema version field. A breaking change requires a new major contract version (RTB-13). Minor additions MUST be backward compatible, and unknown fields MUST be handled according to the schema's compatibility rules (RTB-14).
 
@@ -237,10 +237,11 @@ The component MUST expose a local HTTP interface for same-device agents that com
 - Health and readiness endpoints MUST reveal no credentials, repository contents or sensitive configuration (RTB-18).
 - Only explicitly documented routes and methods are allowed. There MUST be no generic proxy and no arbitrary path forwarding (RTB-19, App. B).
 - The listener MUST enforce strict request-size limits, read and write timeouts, connection limits and rate limits (RTB-20).
+- Concurrent HTTP requests are capped at `DV-RTB-LOCAL-HTTP-CONCURRENCY`. The CIO engine offers no maximum connection count, so open TCP connections are not capped; this is a recorded partial deviation from the connection-limit part of RTB-20 (`RTB-D25`).
 - Required headers (`RequestHeaders`): `Authorization: Bearer <token>`, `Content-Type: application/json`, and loopback `Host` (`127.0.0.1`, `[::1]`, or `localhost` with optional port). `Host` headers and `Origin` patterns not permitted by the Local Transport Contract MUST be rejected. Permissive CORS MUST NOT be enabled (RTB-21). Shell clients do not require browser CORS; browser access, if ever supported, requires a separate threat review.
 - Authentication MUST be required even on loopback (RTB-22). Loopback is a network boundary, not proof of user identity.
-- The local-client credential MUST be distinct from all relay and GitHub credentials, independently provisioned and independently revocable (RTB-23).
-- Credentials MUST NOT be placed in URLs, query strings, command-line arguments, shell history or logs. Prefer an OS-protected local credential file or secret channel, or a short-lived token provisioned through an explicit pairing flow (RTB-23).
+- The local-client credential is a per-session bearer, issued after bootstrap (§8.5). It MUST be distinct from all relay, task-session and GitHub credentials and independently revocable (RTB-23). It replaces the earlier long-lived local-client token (`RTB-D20`).
+- Credentials MUST NOT be placed in URLs, query strings, command-line arguments, shell history or logs. Hand the session bearer to the client through an OS-protected local credential file or secret channel (RTB-23). The sole URL exception is the `TASK_SESSION` capability on the relay's navigation route (§6.1, `RTB-D22`); it never applies to the loopback interface.
 - Where the Android environment supports OS-level peer identity or Unix-domain socket permissions, these MAY supplement application authentication, but MUST NOT be assumed available across all shell runtimes.
 
 > **Platform limitation.** `127.0.0.1` is scoped to a network namespace or device environment. A shell agent running in Termux or another app may or may not reach the Android app's loopback listener, depending on Android isolation, VPNs, user profiles and runtime arrangement. This MUST be validated on target devices. The component MUST NOT solve reachability by silently binding to the LAN; any non-loopback exposure requires a separate opt-in design, threat model and contract.
@@ -261,9 +262,9 @@ The relay is an optional transport adapter. Its absence MUST NOT prevent the loc
 
 | Concern | Localhost path | Remote relay path |
 |---|---|---|
-| Transport credential | Local-client credential | Device relay credential plus remote-agent identity assertion |
+| Transport credential | Per-session local bearer | Device relay credential; agent access by `TASK_SESSION` capability on the navigation route (agent POST routes deferred) |
 | GitHub PAT | Never exposed; retrieved internally | Never exposed; retrieved internally |
-| Authentication authority | Local pairing and provisioning authority | Relay and agent identity authority |
+| Authentication authority | Operator session approval and issue on the device | Operator session approval and pairing on the device; relay identity authority for the device |
 | Network path | Loopback only | Outbound WSS from phone; agent to relay |
 | Failure independence | Must work without relay | May be unavailable without affecting local path |
 | Core command model | Canonical Tool Contract | Same canonical Tool Contract |
@@ -275,12 +276,13 @@ The relay is an optional transport adapter. Its absence MUST NOT prevent the loc
 | Credential | Purpose | Storage / handling | Must not be shared with |
 |---|---|---|---|
 | GitHub fine-grained PAT | GitHub API authorization. | Encrypted at rest using a Keystore-protected key; plaintext only briefly in memory; never logged or returned. | Any agent, relay or local client. |
-| Local-client credential | Authenticate same-device shell clients. | Independently provisioned, scoped, revocable; stored securely outside command history. | Relay and GitHub. |
+| Local-client credential | Authenticate same-device shell clients for one session. | Per-session bearer, issued after bootstrap, scoped to one grant, revocable; held in memory on the phone; stored securely outside command history by the client. | Relay and GitHub. |
 | Relay-device credential | Authenticate phone to relay. | Keystore-backed encryption; rotation and revocation supported. | Local clients and GitHub. |
 | Remote-agent credential | Authenticate agent to relay. | Owned by the agent and relay deployment; not stored as a GitHub secret on the phone. | Local clients and GitHub. |
+| Task-session capability (`TASK_SESSION`) | Carry one session's authority on the relay navigation route for agents that cannot set headers. | Issued by the phone per session, `cap_` plus 22 base64url characters, single-use, short-lived (`DV-RTB-NAV-LINK-TTL-S`), revocable, never logged, never derived from another credential. The relay stores only its hash, device and expiry. | Every other credential class. |
 | Derived session key (if E2E enabled) | Protect message integrity and confidentiality across relay. | Short-lived, bound to device and agent identities; rotated on session renewal. | Other sessions or credential classes. |
 
-All four credential classes are independent, and no credential may be reused across trust domains (RTB-04).
+All credential classes are independent, and no credential may be reused across trust domains (RTB-04). `TASK_SESSION` is the only credential that may appear in a URL, and only on the navigation route (`RTB-D22`).
 
 Android Keystore protects cryptographic key material; it is not a general-purpose string database. The PAT and relay secret MUST be encrypted using a Keystore-backed key and stored as ciphertext in private app storage (RTB-30). That storage MUST be excluded from Android backup and device-transfer paths. Plaintext lifetime MUST be minimized and immutable copies avoided where practical (RTB-31).
 
@@ -418,6 +420,35 @@ Unknown contract versions, unknown operations, missing authentication, invalid a
 - Retries MUST be bounded and MUST use exponential backoff with jitter (RTB-46).
 - Expired requests MUST NOT execute after reconnection (RTB-47).
 
+### 8.5 Session Plan, bootstrap, session and grant
+
+No agent access exists on any transport before a Session Plan is approved, bootstrap has succeeded and a session is `ACTIVE`.
+
+**Session Plan (`RTB-D19`).**
+- A record separate from `TaskContract`, referring to the task ID and revision. A valid task is all that is needed to start; the plan is derived from it and the operator approves it on the device.
+- Fields: repository, base branch, task branch, task directory, allowed operations, readable paths, ordered steps, limits, lifetime and channel.
+- Task branch `agent/<slug>` and task directory `tasks/<slug>/`, exact names only. The slug is the lowercased task ID with each run of characters outside `a-z0-9` replaced by `-` and leading and trailing `-` removed. It is rejected if empty, longer than 64 characters, or colliding with another task's branch or directory.
+- Approval is bound to a SHA-256 digest of a canonical serialization of the plan. Any plan or task revision change voids it. Public repositories, unapproved repositories, protected task branches and protected task directories are refused.
+
+**Scope (`RTB-D19`).**
+- Writes: the task directory only.
+- Reads: only the read paths listed in the Session Plan, on the task branch. No path is readable unless listed. No other ref is readable. `list_branches` returns only the task branch.
+
+**Bootstrap.** Plan approval authorizes exactly two writes: creating the task branch from the base head, and committing `<task-dir>/TASK.md` (task ID, revision, title, objective; never credentials). `TASK.md` stays in the pull request. A failed bootstrap creates no session and issues no credential.
+
+**Session and grant (`RTB-D20`).**
+- States: `CREATED`, `AWAITING_PIN` (meaning awaiting pairing confirmation), `ACTIVE`, `SUSPENDED`, `COMPLETED`, `EXPIRED`, `REVOKED`. `WAITING_FOR_TURN` is unused because turn gates are deferred. A session is locked, and agent requests are refused, until it is `ACTIVE`.
+- The grant is immutable. Scope cannot widen; a wider scope needs a new plan and session.
+- Credential: a per-session bearer on the local path; a `TASK_SESSION` capability on the relay path.
+- Lifetime `DV-RTB-SESSION-LIFETIME-S`; each extension is an explicit device action of at most `DV-RTB-SESSION-EXTENSION-S`, never past `DV-RTB-SESSION-MAX-S` from creation.
+- At most `DV-RTB-SESSION-ACTIVE-MAX` active session on the phone and `DV-RTB-SESSION-MUTATIONS-MAX` agent mutation requests per session.
+- Every agent mutation requires operator approval on the device.
+- `create_branch` and `delete_file` are denied to the agent, `TASK.md` is read-only, and a pull request has the task branch as head and the plan's base as base.
+- Session, draft and capability state is held in memory. A phone or service restart ends the session; the branch and pull request remain.
+- Completion, expiry, suspension and revocation take effect immediately: credentials stop working, drafts are dropped and undispatched requests are cancelled. A dispatched request is reconciled, never recalled.
+
+**Approval and deadlines (`RTB-D21`).** On the relay path the approval window is within the request lifetime `DV-RTB-RELAY-EXPIRY-S`; a lapsed request expires and the agent submits again. Mutating operations return `202` as soon as the request is accepted, and processing continues in the service's own scope. The end-to-end deadline is to equal the approval window plus execution time. **Open:** the local-path approval window and the execution-time allowance are not yet set, so `DV-RTB-TIMEOUT-E2E-S` is unchanged until they are.
+
 ## 9. Android runtime and lifecycle
 
 ### 9.1 Foreground service
@@ -425,6 +456,7 @@ Unknown contract versions, unknown operations, missing authentication, invalid a
 The component uses a user-started foreground service when continuous local and remote availability is required. A foreground service improves execution continuity but does not guarantee uninterrupted operation.
 
 - The service type and permissions MUST match the target Android API level and the actual use case. The component MUST NOT declare an unrelated service type merely to bypass platform restrictions (RTB-52).
+- The declared type is `specialUse`, with a written justification, to be confirmed on the test device (`DV-RTB-FGS-TYPE`, `RTB-D25`).
 - Start through an explicit user action and show a persistent notification with meaningful controls (RTB-51).
 - Handle notification permission behavior and foreground-service start restrictions for supported Android versions.
 - Handle process death, force-stop, reboot, app update, permission changes and user stop distinctly.
@@ -467,6 +499,8 @@ Numeric starting points are held in Appendix D as `DV-RTB-...` IDs and are tuned
 
 Repository content necessarily exists transiently in phone memory while being processed, and in transit through the relay when remote transport is used. The guarantee is no persistent content cache and no working tree, not zero memory residency. Returned content may be retained by the requesting agent under that agent's own policies.
 
+Query strings of the relay navigation route MUST be excluded from relay and edge logs, together with repository paths, content and capabilities (`RTB-D23`).
+
 ## 11. Audit, diagnostics, and privacy
 
 Maintain a local audit record for each accepted operation. Recommended fields: timestamp, `request_id`, principal identifier, transport class (`local` or `relay`), repository, operation, normalized branch and path where applicable, decision, outcome, GitHub status category, commit SHA, and pull-request number. Do not record file contents, credentials, full request bodies or complete upstream response bodies (RTB-09).
@@ -507,6 +541,16 @@ Audit retention MUST be configurable and documented. Users MUST be able to inspe
 | `OUTCOME_UNKNOWN` | `TRANSPORT` | `504` | `false` | `OUTCOME_UNKNOWN` | Dispatched without confirmed outcome; MUST reconcile before any action (RTB-43, RTB-44). |
 | `NOT_IMPLEMENTED` | `INTERNAL` | `501` | `false` | `NOT_STARTED` | Operation or adapter capability not implemented. |
 | `INTERNAL` | `INTERNAL` | `500` | `false` | `FAILED` | Unexpected internal bridge failure. |
+| `SESSION_LOCKED` | `AUTHORIZATION` | `403` | `false` | `NOT_STARTED` | Session exists but pairing has not been confirmed on the device. |
+| `SESSION_SUSPENDED` | `AUTHORIZATION` | `403` | `false` | `NOT_STARTED` | Session paused by the operator or suspended by detection. |
+| `LINK_CONSUMED` | `VALIDATION` | `409` | `false` | `NOT_STARTED` | A single-use link was already used. |
+| `LINK_EXPIRED` | `VALIDATION` | `410` | `false` | `NOT_STARTED` | A navigation link passed its lifetime. |
+| `SEQ_INVALID` | `VALIDATION` | `409` | `false` | `NOT_STARTED` | Command sequence number is not the expected one. |
+| `SCOPE_VIOLATION` | `POLICY` | `403` | `false` | `NOT_STARTED` | Request falls outside the session grant. |
+| `REPO_NOT_PRIVATE` | `POLICY` | `403` | `false` | `NOT_STARTED` | The session repository is not private. |
+| `DRAFT_LIMIT` | `RESOURCE_LIMIT` | `413` | `false` | `NOT_STARTED` | A draft, command, URL or session command limit was exceeded. |
+| `DRAFT_HASH_MISMATCH` | `VALIDATION` | `409` | `false` | `NOT_STARTED` | Commit digest does not match the previewed draft. |
+| `DEVICE_OFFLINE` | `TRANSPORT` | `503` | `true` | `NOT_STARTED` | The relay has no live connection to the device; nothing was queued. |
 
 Retryable errors (`RATE_LIMITED`, `UPSTREAM_UNAVAILABLE`) MUST obey `DV-RTB-BACKOFF` (exponential with full jitter: initial `1 s`, multiplier `2`, maximum `60 s`, maximum `5` attempts or until deadline). `OUTCOME_UNKNOWN` MUST remain `retryable: false`.
 
@@ -517,7 +561,7 @@ Retryable errors (`RATE_LIMITED`, `UPSTREAM_UNAVAILABLE`) MUST obey `DV-RTB-BACK
 3. Add a fine-grained GitHub PAT with the minimum repository selection and permissions required.
 4. Select the exact repositories the component may access; store canonical `owner/repository` identifiers.
 5. Configure per-repository read and write permissions, branch rules, protected paths and confirmation policy.
-6. Enable the localhost interface and create or pair a local-client credential, independently of relay setup.
+6. Enable the localhost interface. A local-client bearer is issued per session after bootstrap (§8.5), independently of relay setup.
 7. Optionally configure the relay URL and provision a distinct device relay credential.
 8. Run a local self-test and, if enabled, a relay connectivity test.
 9. Display the local endpoint, supported contract version, service status, and credential rotation and revocation controls, without displaying secret values.
@@ -551,7 +595,7 @@ Credential rotation MUST support replacing a PAT, a local-client credential and 
 
 ## 14. Resolved owner decisions
 
-All items previously listed as open decisions have been resolved. The final choices are recorded in the Decision Log ([Appendix E](#appendix-e-decision-log)). Corresponding "open decision" and "to be finalized" language has been removed from this document.
+All items previously listed as open decisions have been resolved. The final choices are recorded in the Decision Log ([Appendix E](#appendix-e-decision-log)). Corresponding "open decision" and "to be finalized" language has been removed from this document. Some details under `RTB-D19` and `RTB-D21` to `RTB-D24` remain open; they are listed in the [exit tasks](remote_repository_tool_bridge_v2_draft_exit_tasks.md) and the [implementation plan](x31/merged-plan.md#open-items).
 
 ## 15. Summary
 
@@ -561,7 +605,7 @@ The local interface is intentionally independent of Cloudflare and remote-agent 
 
 The system makes no unsupported exactly-once or uninterrupted-service guarantees. It uses request IDs, deduplication, explicit lifecycle states, safe reconciliation of uncertain writes, bounded retries and clear outcome reporting. It stores no Git working tree and no persistent repository-content cache.
 
-This document is a review draft architecture specification. Owner decisions, including port policy, local authentication, IPv6 loopback, relay security profile, confirmation defaults, offline queue policy, numeric limit starting points, Android SDK levels, the GitHub API version pin, and Phase A contract decisions (`RTB-D10` … `RTB-D17`), are recorded in Appendix E. Remaining work before an approved baseline is limited to validation gates and remaining document hygiene tracked in the [companion exit-tasks document](remote_repository_tool_bridge_v2_draft_exit_tasks.md).
+This document is a review draft architecture specification. Owner decisions, including port policy, local authentication, IPv6 loopback, relay security profile, confirmation defaults, offline queue policy, numeric limit starting points, Android SDK levels, the GitHub API version pin, Phase A contract decisions (`RTB-D10` … `RTB-D17`) and the session and relay decisions (`RTB-D19` … `RTB-D26`), are recorded in Appendix E. Remaining work before an approved baseline is the open items in §14, validation gates and document hygiene, tracked in the [companion exit-tasks document](remote_repository_tool_bridge_v2_draft_exit_tasks.md).
 
 ## 16. Versioning and compatibility
 
@@ -585,7 +629,7 @@ An unknown major contract version MUST fail closed (RTB-08).
 | RTB-T02 | The listener rejects `Host` headers and origin patterns outside the Local Transport Contract, and serves no permissive CORS policy (RTB-21). |
 | RTB-T03 | The listener enforces the request-size, timeout, connection and rate limits, and rejects oversized bodies before parsing them (RTB-20). |
 | RTB-T04 | The health and readiness endpoints reveal no credentials, repository contents or sensitive configuration (RTB-18). |
-| RTB-T05 | A request without a valid local-client credential is rejected, and the same credential is refused by the relay (RTB-22, RTB-23). |
+| RTB-T05 | A request without a valid per-session local bearer is rejected, including after the session ends, and the same credential is refused by the relay (RTB-22, RTB-23). |
 | RTB-T06 | The PAT is accepted by neither transport, and no credential class authenticates to another class's boundary (RTB-04). |
 | RTB-T07 | Local operations continue unchanged when the relay is disabled, unreachable or mid-reconnect (RTB-29). |
 | RTB-T08 | Only the documented routes and methods are served. There is no proxy and no arbitrary path forwarding (RTB-19). |
@@ -622,6 +666,7 @@ An unknown major contract version MUST fail closed (RTB-08).
 | 2.0-draft | 25 November 2026 | Restructured to the house format: metadata header, terms glossary, identifier-bearing architecture rules, conformance tests, and named defaults. No technical decision changed. Owner decisions are recorded in Appendix E. |
 | 2.0-draft | 26 November 2026 | Closed Phase A contract decisions (`RTB-D10`–`RTB-D17`): RTB-49 canonical path algorithm and test vectors, Local Transport response model and `::1` alignment, lifecycle edges and delivery table, full 18-code error catalog, `create_pull_request` head/idempotency rules, allow-list lowercase canonicalization and default protected lists, relay window/expiry defaults, and §4.3/§15 consistency cleanup. |
 | 2.0-draft | 26 November 2026 | Reconciled Android SDK & C1 Base64 codec decisions (`RTB-D08`, `RTB-D18`): aligned Gradle `minSdk` to `26`, updated `DV-RTB-TARGET-SDK` / `RTB-D08` `targetSdk` to `36`, and selected native `java.util.Base64` for `Base64Content`. |
+| 2.0-draft | 29 November 2026 | Recorded owner decisions of 28 November 2026 (`RTB-D19`–`RTB-D26`): Session Plan, scope and bootstrap (§8.5), session and grant, per-session local bearer (amends RTB-22/23 and `RTB-D02`), `TASK_SESSION` credential, ten added error codes, `RTB-07` metadata clarification, platform and dependency choices. The local approval window and execution-time allowance remain open. |
 
 ## Appendix A: Canonical request envelope
 
@@ -676,7 +721,7 @@ No default value is stated anywhere else in this specification. Each default is 
 | ID | Default | Value |
 |---|---|---|
 | `DV-RTB-PORT` | Local HTTP port policy | Configurable non-privileged port (≥ 1024). Recommended starting default: **18765**. The bound address and port MUST always be shown in the UI. Never bind below 1024. |
-| `DV-RTB-TOKEN-ENTROPY-BITS` | Local-client credential entropy | At least **256 bits**. |
+| `DV-RTB-TOKEN-ENTROPY-BITS` | Local-client credential entropy | At least **256 bits**. Applies to the per-session local bearer. |
 | `DV-RTB-TOKEN-ENCODING` | Local-client credential format | 32-byte cryptographically secure random value, **base64url**-encoded (no padding). |
 | `DV-RTB-IPV6` | IPv6 loopback | Support `::1` where the server stack and target shell runtimes can use it. Bind **only** to loopback addresses (`127.0.0.1` and, if enabled, `::1`). Never bind to `::`, `0.0.0.0`, or any non-loopback interface. |
 | `DV-RTB-RELAY-PROFILE` | Relay security profile | **Trusted-relay** profile for the initial release. The relay can see and potentially modify the frames it terminates. An end-to-end protected profile is deferred until full design and independent cryptographic review. |
@@ -690,18 +735,33 @@ No default value is stated anywhere else in this specification. Each default is 
 | `DV-RTB-TIMEOUT-CONNECT-S` | Outbound connect timeout | **15** seconds. |
 | `DV-RTB-TIMEOUT-GITHUB-S` | GitHub request timeout | **45** seconds. |
 | `DV-RTB-TIMEOUT-LOCAL-S` | Local HTTP request timeout | **60** seconds. |
-| `DV-RTB-TIMEOUT-E2E-S` | End-to-end deadline (accepted → terminal) | **120** seconds (or earlier cancellation). |
+| `DV-RTB-TIMEOUT-E2E-S` | End-to-end deadline (accepted → terminal) | **120** seconds (or earlier cancellation). To be raised to the approval window plus execution time (`RTB-D21`); values open, so this value stands until they are recorded. |
 | `DV-RTB-RATE-LOCAL` | Local path rate limit | **30** requests per minute per principal (token-bucket or equivalent); modest global ceiling of the same order. |
 | `DV-RTB-BACKOFF` | Retry backoff | Exponential with full jitter. Initial interval **1** s, multiplier **2**, maximum interval **60** s, maximum attempts **5** (or until deadline). |
 | `DV-RTB-AUDIT-RETENTION-DAYS` | Audit retention | **14** days of metadata only; no credentials, content, or full request/response bodies. |
 | `DV-RTB-MIN-SDK` | Minimum Android SDK | **26** (aligned across `:app` and Android bridge modules; raise to 28 if required by chosen Keystore or foreground-service features). |
 | `DV-RTB-TARGET-SDK` | Target Android SDK | **36** (aligned with `app/build.gradle.kts`). |
-| `DV-RTB-FGS-TYPE` | Foreground-service type | The type appropriate for a long-running local HTTP service with an optional outbound WebSocket (`specialUse` or the closest matching type). Exact type recorded at implementation time. |
-| `DV-RTB-GITHUB-API-VERSION` | GitHub REST API version header | A concrete, currently supported date-based version (e.g. `2022-11-28` or later supported equivalent). Recorded at implementation time; never floats on “latest”. |
+| `DV-RTB-FGS-TYPE` | Foreground-service type | **`specialUse`**, with a written justification, confirmed on the test device (`RTB-D25`). |
+| `DV-RTB-GITHUB-API-VERSION` | GitHub REST API version header | **`2022-11-28`**, reviewed before release (`RTB-D25`). Never floats on “latest”. |
 | `DV-RTB-RELAY-SEQ-WINDOW` | Relay monotonic `seq` window | **64** sequence numbers per device session (`RTB-D17`). |
 | `DV-RTB-RELAY-EXPIRY-S` | Relay maximum request lifetime | **300** seconds (5 minutes) (`RTB-D17`). |
 | `DV-RTB-PROTECTED-BRANCHES` | Default protected branches | `main`, `master` (`RTB-D15`). |
 | `DV-RTB-PROTECTED-PATHS` | Default protected paths | `.github/workflows/**`, `.git/**`, `.gitana/**`, and policy/configuration files unless explicitly enabled (`RTB-D15`). |
+| `DV-RTB-SESSION-LIFETIME-S` | Initial session lifetime | **7200** seconds (2 hours) (`RTB-D20`). |
+| `DV-RTB-SESSION-EXTENSION-S` | Largest single extension | **7200** seconds, by explicit device action (`RTB-D20`). |
+| `DV-RTB-SESSION-MAX-S` | Hard maximum from session creation | **28800** seconds (8 hours) (`RTB-D20`). |
+| `DV-RTB-SESSION-ACTIVE-MAX` | Active sessions on the phone | **1** (`RTB-D20`). |
+| `DV-RTB-SESSION-MUTATIONS-MAX` | Agent mutation requests per session | **20** (`RTB-D20`). |
+| `DV-RTB-NAV-LINK-TTL-S` | Navigation link lifetime | **600** seconds, single use (`RTB-D22`). |
+| `DV-RTB-NAV-RETRY-S` | Identical-retry reply window, cached on the phone only | **90** seconds (`RTB-D22`). |
+| `DV-RTB-NAV-DRAFT-MAX-BYTES` | Draft size | **65536** bytes (`RTB-D22`). |
+| `DV-RTB-NAV-COMMAND-MAX-BYTES` | Data per command | **2048** bytes (`RTB-D22`). |
+| `DV-RTB-NAV-URL-MAX-CHARS` | Navigation URL length | **900** characters (`RTB-D22`). |
+| `DV-RTB-NAV-COMMANDS-MAX` | Commands per session | **512** (`RTB-D22`). |
+| `DV-RTB-RELAY-PING-S` | Relay heartbeat interval | **30** seconds (`RTB-D23`). |
+| `DV-RTB-RELAY-TIMEOUT-S` | Relay dead-peer timeout | **90** seconds (`RTB-D23`). |
+| `DV-RTB-LOCAL-HTTP-CONCURRENCY` | Concurrent local HTTP requests | **8** (`RTB-D25`). Distinct from `DV-RTB-MAX-INFLIGHT`. |
+| `DV-RTB-DUPLICATE-WINDOW-S` | Duplicate-detection retention window | **86400** seconds (24 hours) (`RTB-D26`). |
 
 **Notes**
 
@@ -717,7 +777,7 @@ Owner decisions recorded on 25 November 2026 (`RTB-D01`–`RTB-D09`) and 26 Nove
 | ID | Decision | Chosen value / policy |
 |---|---|---|
 | `RTB-D01` | Local HTTP port | Configurable non-privileged port. Actual bound address and port always shown in the UI. Never bind below 1024. See `DV-RTB-PORT`. |
-| `RTB-D02` | Local authentication and pairing | Independently provisioned high-entropy bearer token (at least 256 bits of entropy, 32-byte random, base64url). A short-lived pairing and bootstrap flow issues the long-lived token. Stored in Keystore-backed private app storage. Independently revocable and rotatable. Never placed in URLs, query strings, command-line arguments, shell history or logs. See `DV-RTB-TOKEN-ENTROPY-BITS`, `DV-RTB-TOKEN-ENCODING`. |
+| `RTB-D02` | Local authentication and pairing | Independently provisioned high-entropy bearer token (at least 256 bits of entropy, 32-byte random, base64url). A short-lived pairing and bootstrap flow issues the long-lived token. Stored in Keystore-backed private app storage. Independently revocable and rotatable. Never placed in URLs, query strings, command-line arguments, shell history or logs. See `DV-RTB-TOKEN-ENTROPY-BITS`, `DV-RTB-TOKEN-ENCODING`. **Amended by `RTB-D20`:** the long-lived token and its pairing flow are replaced by a per-session bearer. Entropy, encoding and placement rules still apply. |
 | `RTB-D03` | IPv6 loopback | Support `::1` when the server stack and target shell runtimes can use it. Still bind only to loopback addresses, never `::` or any non-loopback interface. See `DV-RTB-IPV6`. |
 | `RTB-D04` | Relay security profile | Trusted-relay profile for the initial release. Explicitly document that the relay can see and potentially modify the frames it terminates. The end-to-end protected profile is deferred until full design and independent cryptographic review. See `DV-RTB-RELAY-PROFILE`. |
 | `RTB-D05` | Confirmation defaults | `delete_file` requires user confirmation by default. `create_pull_request` requires user confirmation by default, user-configurable later. See `DV-RTB-CONFIRM-DELETE`, `DV-RTB-CONFIRM-PR`. |
@@ -731,6 +791,14 @@ Owner decisions recorded on 25 November 2026 (`RTB-D01`–`RTB-D09`) and 26 Nove
 | `RTB-D13` | Repository name canonicalization | Normalize `owner/repo` to lowercase; accept current canonical name only (no automatic rename following); reject any other form with a typed error. |
 | `RTB-D14` | RTB-49 path normalization | Deterministic 8-step normalization algorithm with root-escape rejection and case-sensitive containment checks; verified against `schemas/path-normalization-test-vectors.v1.json`. |
 | `RTB-D15` | Default protected branches & paths | Protected branches: `main`, `master`. Protected paths: `.github/workflows/**`, `.git/**`, `.gitana/**`, and policy/config files unless explicitly enabled. |
-| `RTB-D16` | Error catalog & retry bounds | Full 18-code catalog in `schemas/error.v1.json` and `ErrorCode.kt`; backoff `1 s` initial, `60 s` max, exponential with full jitter (`DV-RTB-BACKOFF`); `OUTCOME_UNKNOWN` stays `retryable: false`. |
+| `RTB-D16` | Error catalog & retry bounds | Full 18-code catalog in `schemas/error.v1.json` and `ErrorCode.kt`; backoff `1 s` initial, `60 s` max, exponential with full jitter (`DV-RTB-BACKOFF`); `OUTCOME_UNKNOWN` stays `retryable: false`. Extended by ten codes under `RTB-D22`. |
 | `RTB-D17` | Relay transport parameters | Trusted-relay profile only (E2E deferred); `seq` window `64` (`DV-RTB-RELAY-SEQ-WINDOW`); max request expiry `5 minutes` / `300 s` (`DV-RTB-RELAY-EXPIRY-S`); replay detection mandatory; expired requests never execute after reconnect. |
 | `RTB-D18` | Base64 codec selection (`C1`) | Reconciled with `minSdk = 26` (`RTB-D08`): `Base64Content` uses standard `java.util.Base64` (`getDecoder()` after stripping ASCII whitespace for strict RFC 4648 decode; `getEncoder()` for single-line outgoing payloads per §7.1), without core library desugaring or a custom codec. |
+| `RTB-D19` | Session Plan, scope and bootstrap | Plan separate from `TaskContract`, bound to a SHA-256 digest; writes limited to the task directory; reads limited to paths listed in the plan; `agent/<slug>` and `tasks/<slug>/`; `TASK.md` stays in the pull request; two bootstrap writes. Session code lives in a `session` package in `bridge/core`. |
+| `RTB-D20` | Session and grant | Per-session local bearer; 2 h lifetime, extensions of up to 2 h, 8 h maximum; one active session, 20 mutations; in-memory state; Navigation Transport states with pairing and without turn gates; approval for every mutation; no mid-session widening; no reads of other refs. |
+| `RTB-D21` | Approval timing and responses | `202` on acceptance for mutating operations. Relay request lifetime stays 300 s. The local path uses its own approval window (**value open**). End-to-end deadline equals approval window plus execution time (**value open**). |
+| `RTB-D22` | Navigation surface | Phase E rules: device-only six-digit challenge, single-use `cap_` links, command set and limits; agent-written content off by default with per-session opt-in; `TASK_SESSION` URL exception; ten added error codes, without `TURN_NOT_CLEARED`. |
+| `RTB-D23` | Relay transport | Agent POST routes deferred; device credential in the `Authorization` header; no queue and no relay retention; 30 s ping, 90 s timeout; per-message MAC adopted (definition open, reviewed before production); paths treated as sensitive in logs. |
+| `RTB-D24` | Relay service and deployment | `relay/worker/`, TypeScript, Wrangler, local Workers-runtime tests and a CI test job. Deployment from CI using a secret the owner stores in GitHub. |
+| `RTB-D25` | Dependencies and platform | Ktor 3.6.1 CIO; OkHttp WebSocket; Room and DataStore; 8 concurrent local HTTP requests with TCP connections uncapped; foreground service `specialUse`; API version `2022-11-28`. |
+| `RTB-D26` | Persistence and duplicate window | Persist bounded lifecycle and audit metadata only; 24 h duplicate window; SAVE-SESSION-CONTENT is outside the current plan. Review gate: technical and security review, with named reviewers, before the specifications leave draft or any production use; not required for the proof of concept on a private sandbox repository. |

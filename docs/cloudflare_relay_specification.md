@@ -4,6 +4,8 @@
 **Companion to:** [Remote Repository Tool Bridge v2](remote_repository_tool_bridge_v2_specification.md)
 **Normative language:** MUST / MUST NOT / SHOULD / SHOULD NOT / MAY are requirements keywords.
 
+> **Owner decisions of 28 November 2026** (v2 `RTB-D22`–`RTB-D24`, §14 below) apply to this draft. Under them the relay serves the session navigation route, agent POST routes are deferred, and nothing is retained for later hand-back.
+
 ## 1. Purpose and scope
 
 This document specifies the optional relay that lets a remote agent reach the Android component (the "phone") without the phone opening an inbound port. It implements the **Relay Adapter** and **Relay Transport Contract** defined in v2 §4.1, §4.3 and §5.2, using a Cloudflare Worker and a Durable Object.
@@ -45,18 +47,23 @@ Aligned with v2 §6.1 and §5.3. All credentials are independent.
 | --- | --- | --- | --- |
 | Relay-device credential | Phone (Keystore-encrypted) | Relay on WebSocket upgrade | Per device. Never accepted for agent routes. |
 | Remote-agent credential | Agent deployment | Relay Worker | Per agent. Never accepted for device routes. Never forwarded to the phone. |
+| Task-session capability (`TASK_SESSION`) | Agent, within a URL | Phone (authoritative); relay routes by hash | One session, single use, short-lived. The relay stores only hash, device and expiry (v2 `RTB-D22`). |
 | Principal assertion | Issued by relay | Phone | Derived from a verified agent credential; contains no secret. |
 | Operator/admin credential | Relay operator | Relay admin routes | Separate from all of the above. Used only for provisioning and revocation. |
 
 Requirements:
 - The relay MUST NOT accept a local-client credential or GitHub PAT in any role and MUST NOT be configured with either.
 - Agent credentials MUST be revocable per agent without affecting others; device credentials MUST be revocable per device without affecting others.
-- Credentials MUST NOT appear in URLs or query strings. They are sent in an `Authorization` header or, for WebSocket upgrade where headers are unavailable to the client, in an agreed subprotocol/first-message mechanism specified in the transport contract (open decision D3).
+- Credentials MUST NOT appear in URLs or query strings, except the `TASK_SESSION` capability on the navigation route. The device sends its credential in the `Authorization` header on the WebSocket upgrade, checked before upgrading (`RTB-D23`).
 - Secrets live in Worker secrets/bindings, never in source or logs. Stored device/agent credentials SHOULD be stored as salted hashes or public keys, not plaintext.
 
 ## 5. Endpoints
 
-All routes are versioned under `/relay/v1/`. Only the routes below are allowed; there is no generic proxying.
+Only the declared routes are allowed; there is no generic proxying.
+
+**Current scope (`RTB-D22`, `RTB-D23`).** The relay serves three routes: device connect, health, and `GET /gitana/nav/v1/s` (Navigation Transport). The agent POST, poll, cancel, status and admin-agent routes in the table below are **deferred**; if enabled later they MUST pass the session access gate and agent authentication is decided then. The plan places routes under `/gitana/`. **Open:** the exact device-connect and health paths. The navigation route checks form only (route, method, parameter names and order, sizes, rate), forwards one delivery at a time per session, and responds `no-store`. An unknown capability is refused without contacting a device.
+
+The `/relay/v1/` table:
 
 | Method | Route | Caller | Purpose |
 | --- | --- | --- | --- |
@@ -108,6 +115,8 @@ The relay envelope wraps the canonical Tool Contract request from v2 §8.2 witho
 
 Message types: `request`, `response`, `ack`, `status`, `cancel`, `ping`/`pong` (if not using protocol-level ping), `error`, `session_hello`.
 
+Navigation command and reply frames are added under `RTB-D22`. They carry no principal assertion: the phone derives principal, session, request ID and timestamps from its own session record. The `seq` window and 300 second expiry apply. **Open:** the frame type names and payload fields; the schema is unchanged until they are recorded.
+
 ### 6.3 Rules
 
 - **Principal assertion.** Built by the relay from the verified agent identity. It MUST NOT include the agent credential. The phone maps the asserted agent to a canonical principal and applies its own per-agent policy (v2 §6.2, §6.3). The assertion's scopes are advisory to the phone, never a grant.
@@ -132,7 +141,7 @@ Message types: `request`, `response`, `ack`, `status`, `cancel`, `ping`/`pong` (
 
 - If the device is offline at submission, the relay SHOULD fail fast with `DEVICE_OFFLINE` (retryable) rather than queue. Any queueing (D7) MUST be bounded by count, bytes and age, MUST hold only requests that carry no repository file content unless separately approved, and MUST expire before delivery.
 - The relay keeps request lifecycle metadata (IDs, state, timestamps, agent ID, operation name) for a bounded retention window to support polling and duplicate detection. It MUST NOT retain `arguments` content or response bodies beyond the in-flight delivery needed to return the result (see §10 for how results are handed back).
-- Returning a result to the agent requires holding the response briefly. The retention window for an undelivered result MUST be short (default proposal: 60 seconds after completion; D8) and the bytes MUST be dropped on delivery, expiry or revocation.
+- The relay retains no result or content after delivery and holds nothing for a later poll (`RTB-D23`, replacing the earlier 60 second proposal). A byte-identical navigation retry within 90 seconds is answered from a cache on the phone.
 
 ## 8. Durable Object behavior and failure handling
 
@@ -140,7 +149,7 @@ Message types: `request`, `response`, `ack`, `status`, `cancel`, `ping`/`pong` (
 - Do not rely on in-memory state surviving. Hibernation or eviction can drop memory; per-socket metadata that must survive hibernation (device ID, session ID, last seq, connect time) is kept in WebSocket attachments (size-limited) and/or minimal DO storage containing metadata only.
 - On DO restart with in-flight requests, the relay MUST mark them `OUTCOME_UNKNOWN` if they were `SENT`, and `EXPIRED`/`REJECTED` otherwise. It MUST NOT re-send them.
 - **One live device socket per device.** A new authenticated connection replaces the old one; the old socket is closed with a defined code. Reconnect MUST NOT replay previously sent requests.
-- **Heartbeat.** Protocol-level or application ping/pong at a configurable interval (default proposal: 30 s ping, 90 s dead-peer timeout; D9). Half-open sockets are closed and the device marked offline (v2 §9.2). Prefer auto-response ping handling so idle hibernated objects are not woken for heartbeats.
+- **Heartbeat.** Protocol-level or application ping/pong at a configurable interval (30 s ping, 90 s dead-peer timeout; `RTB-D23`). Half-open sockets are closed and the device marked offline (v2 §9.2). Prefer auto-response ping handling so idle hibernated objects are not woken for heartbeats.
 - **Backpressure.** Bounded per-device and per-agent in-flight requests (default proposal: small concurrency, e.g. 4 per device); excess returns `429`/`RATE_LIMITED` with `Retry-After`.
 - **Durable Object limits.** Message size, storage size, request rate, and WebSocket count limits are platform-defined and MUST be verified against current Cloudflare documentation during implementation; this document does not assert specific platform numbers.
 
@@ -157,6 +166,8 @@ Default is the **trusted relay profile** (v2 §6.4): the relay can read and alte
 
 v2 requires phone-side authentication of requests and responses under the trusted-relay profile. Proposed minimum: a per-session MAC over each envelope using a session key derived from the device credential exchange, so a network attacker or confused deputy cannot inject frames, while acknowledging the relay itself is still trusted. This MUST NOT be described as end-to-end protection. A true E2E profile (key agreement between agent and phone, opaque payloads through the relay) requires its own design and independent cryptographic review before production.
 
+**Decided (`RTB-D23`):** the per-message MAC is adopted and is to be reviewed before production. **Open:** key derivation, covered fields, encoding and failure behaviour. These must be recorded before the MAC is implemented.
+
 ### 9.3 Other requirements
 
 - TLS only. The relay MUST NOT accept plaintext HTTP/WS for any route.
@@ -172,7 +183,7 @@ v2 requires phone-side authentication of requests and responses under the truste
 
 Allowed in logs/metrics: timestamps, device ID, agent ID, request ID, correlation ID, operation name, relay state, status/error code, sizes, durations, rate-limit events.
 
-Forbidden anywhere: credentials or Authorization headers, principal secrets, `arguments`, file contents, commit messages, response bodies, repository paths if the deployment chooses to treat them as sensitive (D11).
+Forbidden anywhere: credentials or Authorization headers, task-session capabilities, principal secrets, query strings of the navigation route, `arguments`, file contents, commit messages, response bodies and repository paths (`RTB-D23`).
 
 Retention for relay metadata is configurable, documented, and bounded. Operators MUST be able to purge metadata for a device or agent. Any analytics or tracing integration must be reviewed for payload capture before enablement.
 
@@ -185,7 +196,7 @@ Retention for relay metadata is configurable, documented, and bounded. Operators
 5. Verify with a connectivity test and a negative test (wrong device/agent credential).
 6. Rotation: device and agent credentials rotate independently; rotation does not require touching the local-client credential or PAT.
 7. Monitoring: alerting on auth-failure spikes, DO errors, reconnect storms, and rate-limit hits, using metadata-only telemetry.
-8. Deployment: infrastructure as code, staged environments (dev/staging/prod), versioned rollout, and a documented rollback. Pin the Workers compatibility date and review it during upgrades.
+8. Deployment: infrastructure as code, staged environments (dev/staging/prod), versioned rollout, and a documented rollback. Pin the Workers compatibility date and review it during upgrades. The Worker lives in `relay/worker/` (TypeScript, Wrangler). Deployment runs from CI using a secret the owner stores in GitHub (`RTB-D24`); the restricted-access, MFA and least-privilege requirements of §9.1 still apply. **Open (before G5):** the deployment trigger, account topology, account owner and hostname.
 
 ## 12. Error model
 
@@ -195,7 +206,7 @@ The relay uses the v2 §11.1 error contract (`schemas/error.v1.json`), with thes
 | --- | --- | --- | --- | --- |
 | `RELAY_AUTH_FAILED` | `AUTHENTICATION` | no | `AUTH_FAILED` | Agent or device credential invalid. |
 | `RELAY_FORBIDDEN` | `AUTHORIZATION` | no | `FORBIDDEN` | Agent not granted to this device. |
-| `DEVICE_OFFLINE` | `TRANSPORT` | yes | `UPSTREAM_UNAVAILABLE` | Device socket not connected. |
+| `DEVICE_OFFLINE` | `TRANSPORT` | yes | `DEVICE_OFFLINE` | Device socket not connected. |
 | `REQUEST_EXPIRED` | `VALIDATION` | no | `EXPIRED` | Past `expires_at` (5-minute max lifetime). |
 | `REQUEST_REPLAYED` | `VALIDATION` | no | `REPLAY_DETECTED` | Duplicate `request_id` or out-of-window/duplicate `seq`. |
 | `RATE_LIMITED` | `RESOURCE_LIMIT` | yes | `RATE_LIMITED` | Limits exceeded; `Retry-After` supplied within `DV-RTB-BACKOFF`. |
@@ -222,24 +233,24 @@ The relay uses the v2 §11.1 error contract (`schemas/error.v1.json`), with thes
 
 ## 14. Open decisions
 
-| ID | Decision | Recommended default |
+| ID | Decision | Status or recommended default |
 | --- | --- | --- |
-| D1 | Cloudflare account topology and operator access model | Dedicated account/project, MFA, least-privilege tokens |
-| D2 | Agent authentication mechanism | Per-agent long-random bearer token or signed JWT; stored as verifier |
-| D3 | How WebSocket clients present credentials without query strings | Header if client supports it; otherwise authenticated first message before any command is accepted |
+| D1 | Cloudflare account topology and operator access model | **Partly decided (`RTB-D24`):** deployment from CI with an owner-stored secret; restricted access per §9.1. Account topology and owner open before G5 |
+| D2 | Agent authentication mechanism | **Deferred (`RTB-D23`)** with the agent POST routes |
+| D3 | How WebSocket clients present credentials without query strings | **Decided (`RTB-D23`):** `Authorization` header on the upgrade request, checked before upgrading |
 | D4 | Sync vs. accepted-then-poll for agent requests | **Decided (`RTB-D10`):** Accepted-then-poll (`202`) for mutating ops; `200` sync optional for read-only ops |
-| D5 | Device ID format and registry location | Opaque random IDs (`dev_<opaque>`); registry in DO/KV metadata only |
+| D5 | Device ID format and registry location | **Decided (`RTB-D23`):** opaque `dev_<opaque>`; metadata-only registry |
 | D6 | Maximum request lifetime & `seq` window | **Decided (`RTB-D17`):** `5 minutes` (`300 s`), `seq` window `64` |
-| D7 | Offline queueing | None by default; fail fast with `DEVICE_OFFLINE` |
-| D8 | Result hand-back retention | 60 seconds, dropped on delivery |
-| D9 | Heartbeat and timeout values | 30 s ping / 90 s timeout, configurable |
-| D10 | Per-message MAC under trusted-relay profile | Adopt; reviewed before production |
-| D11 | Whether repository paths count as sensitive for logs | Treat as sensitive; do not log |
+| D7 | Offline queueing | **Decided (`RTB-D23`):** no queue; `DEVICE_OFFLINE` |
+| D8 | Result hand-back retention | **Decided (`RTB-D23`):** no relay retention; 90 s identical-retry cache on the phone only |
+| D9 | Heartbeat and timeout values | **Decided (`RTB-D23`):** 30 s ping / 90 s timeout |
+| D10 | Per-message MAC under trusted-relay profile | **Adopted (`RTB-D23`);** definition open; reviewed before production |
+| D11 | Whether repository paths count as sensitive for logs | **Decided (`RTB-D23`):** sensitive; never logged |
 | D12 | E2E profile timeline | **Decided (`RTB-D04`, `RTB-D17`):** Trusted-relay profile only; E2E deferred pending independent cryptographic review |
 
 ## 15. Tasks required to leave draft status
 
-- [ ] Resolve remaining Cloudflare deployment decisions (D1–D3, D5, D7–D11) and record them in a decision log (D4, D6, D12 decided in v2 `RTB-D10`/`RTB-D17`).
+- [ ] Resolve remaining Cloudflare deployment decisions. D2 is deferred and D3 to D9 and D11 are decided (`RTB-D10`, `RTB-D17`, `RTB-D23`); the rest of D1 and the D10 definition remain open.
 - [x] Publish machine-readable schemas for the relay envelope (`schemas/relay-envelope.v1.json`) and error model (`schemas/error.v1.json`); admin API schema remains pending.
 - [ ] Specify the credential presentation, pairing flow and rotation procedure in detail.
 - [ ] Verify all Cloudflare Workers / Durable Objects / Hibernation API behaviors and limits against current official documentation and record the versions reviewed. Statements about platform behavior in this draft are design intent, not verified facts.

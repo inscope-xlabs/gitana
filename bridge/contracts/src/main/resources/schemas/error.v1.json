@@ -28,7 +28,17 @@
     "TIMEOUT": { "category": "TRANSPORT", "http_status": 504, "retryable": false, "execution_state": "FAILED" },
     "OUTCOME_UNKNOWN": { "category": "TRANSPORT", "http_status": 504, "retryable": false, "execution_state": "OUTCOME_UNKNOWN" },
     "NOT_IMPLEMENTED": { "category": "INTERNAL", "http_status": 501, "retryable": false, "execution_state": "NOT_STARTED" },
-    "INTERNAL": { "category": "INTERNAL", "http_status": 500, "retryable": false, "execution_state": "FAILED" }
+    "INTERNAL": { "category": "INTERNAL", "http_status": 500, "retryable": false, "execution_state": "FAILED" },
+    "SESSION_LOCKED": { "category": "AUTHORIZATION", "http_status": 403, "retryable": false, "execution_state": "NOT_STARTED" },
+    "SESSION_SUSPENDED": { "category": "AUTHORIZATION", "http_status": 403, "retryable": false, "execution_state": "NOT_STARTED" },
+    "LINK_CONSUMED": { "category": "VALIDATION", "http_status": 409, "retryable": false, "execution_state": "NOT_STARTED" },
+    "LINK_EXPIRED": { "category": "VALIDATION", "http_status": 410, "retryable": false, "execution_state": "NOT_STARTED" },
+    "SEQ_INVALID": { "category": "VALIDATION", "http_status": 409, "retryable": false, "execution_state": "NOT_STARTED" },
+    "SCOPE_VIOLATION": { "category": "POLICY", "http_status": 403, "retryable": false, "execution_state": "NOT_STARTED" },
+    "REPO_NOT_PRIVATE": { "category": "POLICY", "http_status": 403, "retryable": false, "execution_state": "NOT_STARTED" },
+    "DRAFT_LIMIT": { "category": "RESOURCE_LIMIT", "http_status": 413, "retryable": false, "execution_state": "NOT_STARTED" },
+    "DRAFT_HASH_MISMATCH": { "category": "VALIDATION", "http_status": 409, "retryable": false, "execution_state": "NOT_STARTED" },
+    "DEVICE_OFFLINE": { "category": "TRANSPORT", "http_status": 503, "retryable": true, "execution_state": "NOT_STARTED" }
   },
   "$defs": {
     "ErrorCode": {
@@ -51,7 +61,17 @@
         "TIMEOUT",
         "OUTCOME_UNKNOWN",
         "NOT_IMPLEMENTED",
-        "INTERNAL"
+        "INTERNAL",
+        "SESSION_LOCKED",
+        "SESSION_SUSPENDED",
+        "LINK_CONSUMED",
+        "LINK_EXPIRED",
+        "SEQ_INVALID",
+        "SCOPE_VIOLATION",
+        "REPO_NOT_PRIVATE",
+        "DRAFT_LIMIT",
+        "DRAFT_HASH_MISMATCH",
+        "DEVICE_OFFLINE"
       ]
     },
     "ErrorCategory": {

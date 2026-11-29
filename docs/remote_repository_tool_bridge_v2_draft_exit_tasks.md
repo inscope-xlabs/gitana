@@ -37,6 +37,18 @@ task below is complete. Source references point to sections of the specification
 - [x] Specify rate-limit and secondary-rate-limit backoff bounds (`DV-RTB-BACKOFF`, `RTB-D16`).
 - [x] Specify upstream error normalization and what may be surfaced (spec §7.1, §11.1, `schemas/error.v1.json`).
 
+## 3a. Session and relay decisions (plan A9–A12)
+
+- [x] Session Plan, scope and bootstrap (`RTB-D19`).
+- [x] Session and grant, per-session local bearer, `TASK_SESSION` credential (`RTB-D20`, `RTB-D22`).
+- [x] Navigation error codes in the catalog (`RTB-D22`).
+- [x] Relay service location and deployment method (`RTB-D24`).
+- [x] Persistence boundary and duplicate window (`RTB-D26`).
+- [ ] Set the local-path approval window and execution-time allowance; update `DV-RTB-TIMEOUT-E2E-S` (`RTB-D21`).
+- [ ] Name the device-connect and health routes, and the navigation frame types and payloads.
+- [ ] Define the per-message MAC and have it reviewed (`RTB-D23`).
+- [ ] Define the entry syntax for Session Plan read paths and whether a protected path may be listed (`RTB-D19`).
+
 ## 4. Validation required by release gates (spec §13, §13.1)
 
 - [ ] Validate loopback reachability and authentication from each target shell runtime (e.g. Termux) on target Android versions.
