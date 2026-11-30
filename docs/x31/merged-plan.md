@@ -199,7 +199,7 @@ has no Worker code yet.
 
 ## Phase B: Core (`bridge/core`, plus storage)
 
-> **Pre-Scaffold Status (B1–B8):** Stages **B1 through B8** already have pre-implementation scaffold files in place that are **Standard 1 compliant** (Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md) for B1–B5, and Standard 1 pre-implementation scaffolds for B6–B8) wired to `:bridge:contracts` (`BridgeService.kt`, `RequestPipeline.kt`, `RequestLifecycle.kt`, `PathNormalizer.kt`, `PathNormalizerTest.kt`, `ProtectedPaths.kt`, `BranchRules.kt`, `RepositoryAllowList.kt`, `PolicyConfig.kt`, `ConfirmationRules.kt`, `PolicyEngine.kt`, `PolicyEngineTest.kt`, `ApprovalGate.kt`, `ApprovalCoordinator.kt`, `ApprovalNotificationReceiver.kt`, `WriteCoordinator.kt`, `WriteCoordinatorTest.kt`, `DuplicateDetector.kt`). Upcoming Phase B execution completes spec-level acceptance parity and remaining runtime integration (RTB-49 vector alignment, `PolicyEngineTest`/`ConfirmationRules` reconciliation, B6 Android notification/UI/timeout wiring, B7 pipeline acceptance, and B8 pipeline/service/B11 wiring plus owner decision for `retentionWindowMillis`) and advances code into Standard 2/3.
+> **Pre-Scaffold Status (B1–B11):** Stages **B1 through B11** already have pre-implementation scaffold files in place that are **Standard 1 compliant** (Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md) for B1–B5, and Standard 1 pre-implementation scaffolds for B6–B11) wired to `:bridge:contracts` (`BridgeService.kt`, `RequestPipeline.kt`, `RequestLifecycle.kt`, `PathNormalizer.kt`, `PathNormalizerTest.kt`, `ProtectedPaths.kt`, `BranchRules.kt`, `RepositoryAllowList.kt`, `PolicyConfig.kt`, `ConfirmationRules.kt`, `PolicyEngine.kt`, `PolicyEngineTest.kt`, `ApprovalGate.kt`, `ApprovalCoordinator.kt`, `ApprovalNotificationReceiver.kt`, `WriteCoordinator.kt`, `WriteCoordinatorTest.kt`, `DuplicateDetector.kt`, `OutcomeReconciler.kt`, `ResourceLimits.kt`, `RequestStorePort.kt`, `RequestRecordDao.kt`, `PolicyDataStore.kt`, and `storage` `policy/PolicyConfig.kt`). Upcoming Phase B execution completes spec-level acceptance parity and remaining runtime integration (RTB-49 vector alignment, `PolicyEngineTest`/`ConfirmationRules` reconciliation, B6 Android notification/UI/timeout wiring, B7 pipeline acceptance, B8 pipeline/service/B11 wiring plus owner decision for `retentionWindowMillis`, B9 C1/`GitHubReadBackPort` and pipeline wiring, B10 Appendix D numeric alignment and `PolicyConfig` wiring, and B11 Room/DataStore backing) and advances code into Standard 2/3.
 
 **B0. Review defects** (before any Phase S bootstrap work). Each fix starts with a failing test: a cancelled request must
 not be dispatched after a later approval; `BridgeService.submit` must not map unknown outcomes to `FAILED` or swallow
@@ -237,15 +237,15 @@ Acceptance: a test asserts ordering of two concurrent writes.
 fingerprint (RTB-45) within 24 hours (`DV-RTB-DUPLICATE-WINDOW-S`). Acceptance: replay after `SUCCEEDED` returns the stored result with
 no second GitHub call.
 
-**B9. Outcome reconciliation** (6b#15) `OutcomeReconciler.kt` (`reconcile` is `TODO`). Read back the branch, file or
+**B9. Outcome reconciliation** (6b#15) `storage:reconciliation/OutcomeReconciler.kt` *(Standard 1 compliant — Standard 1 pre-scaffold in place defining `GitHubReadBackPort`, `ReconciliationTarget`, `ReconciliationOutcome`, and `OutcomeReconciler.reconcile`; core placeholder `core:application/OutcomeReconciler.kt` and C1/pipeline wiring remain for B9 execution)*. Read back the branch, file or
 PR and compare by hash without storing content. Maps to `SUCCEEDED`, `FAILED`, or `MANUAL_REVIEW` per A3. No blind
 replay (RTB-43, RTB-44). Depends on C1.
 
-**B10. Resource limits** (6a#9) `core:limits/ResourceLimits.kt`. Enforce the Appendix D values (2 MiB request, 4 MiB
+**B10. Resource limits** (6a#9) `core:limits/ResourceLimits.kt` *(Standard 1 compliant — Standard 1 pre-scaffold in place defining the `ResourceLimits` contract and fail-fast `DefaultResourceLimits`; Appendix D numeric alignment and `PolicyConfig` / `BridgeService` enforcement wiring remain for B10 execution)*. Enforce the Appendix D values (2 MiB request, 4 MiB
 response, 1 MiB frame, 2 in-flight, timeouts, backoff). Replace the placeholder values. The end-to-end deadline is 420 seconds on the relay path
 and 720 seconds locally (approval window plus 120 seconds).
 
-**B11. Persistence wiring** (gap in both plans). Confirm `RequestStorePort` has a working implementation over
+**B11. Persistence wiring** (gap in both plans) `storage:request/RequestStorePort.kt`, `storage:request/RequestRecordDao.kt`, `storage:policy/PolicyDataStore.kt`, `storage:policy/PolicyConfig.kt` *(Standard 1 compliant — Standard 1 pre-scaffolds in place with metadata-only `RequestMetadata`/`RequestStorePort`, CAS `PolicyConfig`, and `PolicyDataStore`; Room/DataStore backing and B4/B8/B9 wiring remain for B11/F4 execution)*. Confirm `RequestStorePort` has a working implementation over
 `storage:request/RequestRecordDao`, and that `PolicyDataStore` backs `PolicyConfig`. Duplicate detection (B8) and
 reconciliation (B9) depend on it. Persist bounded metadata only (`RTB-D26`); never tool input, file content, response
 bodies or stored results (RTB-07).
