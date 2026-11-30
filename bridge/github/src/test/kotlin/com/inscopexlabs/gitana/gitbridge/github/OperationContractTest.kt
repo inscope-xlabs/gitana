@@ -552,6 +552,49 @@ class OperationContractTest {
         assertEquals(1, github.received.size)
     }
 
+    // Rate limits and upstream errors (plan C2)
+
+    @Test
+    fun aLongRetryAfterIsCappedAtTheMaximumBackoff() = runTest {
+        github.enqueue(Reply(403, headers = mapOf("Retry-After" to "3600")), Reply(200, "[]"))
+
+        fixture.execute(ToolOperation.LIST_BRANCHES, LIST)
+
+        assertEquals(listOf(60_000L), fixture.waits)
+    }
+
+    @Test
+    fun noRetryIsSentAtTheDeadline() = runTest {
+        github.enqueue(limited(), Reply(200, "[]"))
+
+        val error = fixture.failureOf(ToolOperation.LIST_BRANCHES, LIST, lifetimeMillis = 7_000L)
+
+        assertEquals(ErrorCode.RATE_LIMITED, error.code)
+        assertEquals(1, github.received.size)
+    }
+
+    @Test
+    fun noRetryIsSentWhenTheWaitOverrunsTheDeadline() = runTest {
+        github.enqueue(EXISTING, limited(), EXISTING, COMMITTED)
+        fixture.oversleepMillis = 60_000L
+
+        val error = fixture.failureOf(ToolOperation.WRITE_FILE, WRITE, lifetimeMillis = 30_000L)
+
+        assertEquals(ErrorCode.RATE_LIMITED, error.code)
+        assertEquals(2, github.received.size)
+    }
+
+    @Test
+    fun validationFailuresAndUnmappedStatusesAreSentOnce() = runTest {
+        for ((status, code) in listOf(422 to ErrorCode.CONFLICT, 418 to ErrorCode.INTERNAL)) {
+            github.received.clear()
+            github.enqueue(EXISTING, Reply(status))
+            assertEquals(code, fixture.failureOf(ToolOperation.WRITE_FILE, WRITE).code)
+            assertEquals(2, github.received.size)
+        }
+        assertTrue(fixture.waits.isEmpty())
+    }
+
     // Helpers
 
     private suspend fun assertConflict(operation: ToolOperation, arguments: ToolArguments) {

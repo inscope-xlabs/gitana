@@ -151,6 +151,9 @@ class GitHubAdapter(
                     throw BridgeException(error)
                 }
                 pause(waitMillis)
+                // A wait can overrun, for example while the device sleeps,
+                // and an expired request must not be sent (RTB-47).
+                if (clock() >= deadline) throw BridgeException(error)
                 attempt++
             }
         }

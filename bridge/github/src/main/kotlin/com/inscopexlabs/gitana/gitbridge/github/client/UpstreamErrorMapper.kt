@@ -7,7 +7,8 @@ import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
 
 /**
- * Standard 1 – Stage 1: A successful GitHub response maps to no error at all.
+ * Standard 1 – Stage 1: Failed GitHub responses map to typed errors; callers
+ *                       do not map a successful one.
  * Standard 1 – Stage 2: The mapper is a pure function over (status, headers);
  *                       it holds no state, so it can be replaced or exercised
  *                       in isolation.
@@ -19,6 +20,9 @@ import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
  *                       or lifecycle to manage, safe to call from any
  *                       coroutine. No ViewModel, Flow or WorkManager
  *                       applies to this module.
+ * Standard 2 – Stage 5: A pure function with no dependency to inject. Every
+ *                       status and failure factory is tested against the
+ *                       catalogue in `error.v1.json`.
  *
  * Spec 11.1, `schemas/error.v1.json`, RTB-D16.
  */

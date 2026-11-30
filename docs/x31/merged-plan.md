@@ -271,6 +271,12 @@ bodies or stored results (RTB-07).
 > `Retry-After` was replayed; cancellation during connect did not stop a write; a directory path was reported as an
 > unreadable response. **Open for B1/F1:** cancelling a mutating call surfaces only as cancellation, so the caller
 > must record the outcome as unknown and reconcile (RTB-43). Cancellation on an Android device is unverified (G5).
+>
+> **C2 update (30 November 2026): Standard 2 (Stages 4 and 5) submitted; closure pending a green Gradle test run.**
+> Requested directly by the owner for C2 only; AUTH-2 otherwise stands. Fixed: a very large `Retry-After` overflowed
+> to no delay; a retry could be sent at or after the request expiry (RTB-47). An unmapped upstream status stays
+> `INTERNAL` (non-retryable): the catalogue's only upstream code, `UPSTREAM_UNAVAILABLE`, is retryable.
+> `x-ratelimit-reset` is not honoured; the spec requires only `Retry-After`.
 
 **C1. Six operations** (6a#6, 6b#16). `ops/ReadFile.kt`, `WriteFile.kt`, `CreateBranch.kt`, `DeleteFile.kt`,
 `ListBranches.kt`, `CreatePullRequest.kt`, plus `GitHubAdapter.kt`, `client/GitHubHttpClient.kt`,
