@@ -379,6 +379,20 @@ The branch and pull request remain. Acceptance: tests for each, including revoca
 > the O6 per-message MAC are drafts the owner has not approved**; both sides implement them as drafted, so a change
 > to either draft changes this work. The acceptance checks for E1 to E3 are Standard 2, Stage 5 work and are not
 > delivered by this pass. E2 must reach Standard 2 before G1 or G2.
+>
+> **E4 update (30 November 2026): Standard 1 implemented; acceptance still pending.** `RelayEnvelopeMapper.kt` and
+> `ReplayGuard.kt` are implemented to **Standard 1**, Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md):
+> the mapper is the only place a relay envelope is read, and it enforces `relay-envelope.v1.json` field by field —
+> required fields, forbidden fields, the device, the session, the sequence number, the timestamps and the correlation
+> identifier — plus the O5 navigation payload rules. The guard owns the `seq` window (64) and the 300 second expiry:
+> a duplicate (`seq` equal to the last accepted number) and an expired frame are **dropped**, a frame that replays an
+> older number, a frame outside the window and a frame claiming more than the maximum lifetime are **refused**. Both
+> are wired into `RelayClient.kt`, which no longer reads envelopes itself: the per-message MAC is verified first, then
+> the envelope is parsed, then the replay rules apply, so a malformed frame never reaches the adapter. A dropped
+> duplicate is reported as the new non-fatal `RelayFailure.DuplicateFrame`. Requested directly by the owner for E4
+> only; AUTH-2 otherwise stands, as for C1. **O5 and O6 remain drafts the owner has not approved**; this pass
+> implements them as drafted, so a change to either draft changes this work. The acceptance checks for E4 are
+> Standard 2, Stage 5 work and are **not** delivered by this pass. E5 (`RelayPrincipalMapper.kt`) is untouched.
 
 Path B is end to end only when all three parts exist: the relay service, the phone's relay client and the phone's
 navigation adapter. XGN module references show the source of each rule.
