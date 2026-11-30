@@ -22,6 +22,10 @@ import java.nio.charset.StandardCharsets
  *                       oversized payload each produce their documented
  *                       outcome, and a non-successful response is mapped to a
  *                       typed error.
+ * Standard 2 – Stage 4: Requests run sequentially in the caller's scope,
+ *                       so cancellation stops the remaining requests.
+ * Standard 2 – Stage 5: The transport is injected; success, 409 and 429
+ *                       are covered by mocked-REST contract tests.
  *
  * Spec 7, 7.1, RTB-T19, `DV-RTB-RESPONSE-MAX-BYTES`.
  */
@@ -37,6 +41,11 @@ internal class ReadFile(private val transport: GitHubTransport) {
             ),
         )
         if (!response.isSuccessful) throw UpstreamErrorMapper.failure(response)
+
+        // GitHub answers a directory with an array of its entries.
+        if (GitHubJson.parseArray(response.body) != null) {
+            throw GitHubFailure.unsupportedContent("The requested path is a directory, not a file")
+        }
 
         val json = GitHubJson.parseObject(response.body)
             ?: throw GitHubFailure.malformed("contents")

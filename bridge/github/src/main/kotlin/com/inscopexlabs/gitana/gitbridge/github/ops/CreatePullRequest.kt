@@ -22,6 +22,10 @@ import kotlinx.serialization.json.put
  *                       idempotently instead of creating a duplicate, the
  *                       head syntax is validated, and a non-successful
  *                       response is mapped to a typed error.
+ * Standard 2 – Stage 4: Requests run sequentially in the caller's scope,
+ *                       so cancellation stops the remaining requests.
+ * Standard 2 – Stage 5: The transport is injected; success, 409 and 429
+ *                       are covered by mocked-REST contract tests.
  *
  * Spec 7, 7.1, RTB-D12, RTB-T18.
  */
@@ -60,15 +64,15 @@ internal class CreatePullRequest(private val transport: GitHubTransport) {
             if (response.status == HTTP_UNPROCESSABLE) {
                 findExisting(owner, name, head, args.base)?.let { return it }
             }
-            throw UpstreamErrorMapper.failure(response)
+            throw UpstreamErrorMapper.failure(response, writeSent = true)
         }
 
         val json = GitHubJson.parseObject(response.body)
-            ?: throw GitHubFailure.malformed("pull request")
+            ?: throw GitHubFailure.malformed("pull request", writeSent = true)
         val number = GitHubJson.int(json, "number")
-            ?: throw GitHubFailure.malformed("pull request")
+            ?: throw GitHubFailure.malformed("pull request", writeSent = true)
         val url = GitHubJson.string(json, "html_url")
-            ?: throw GitHubFailure.malformed("pull request")
+            ?: throw GitHubFailure.malformed("pull request", writeSent = true)
 
         return ToolResult.PullRequestCreated(
             number = number,
