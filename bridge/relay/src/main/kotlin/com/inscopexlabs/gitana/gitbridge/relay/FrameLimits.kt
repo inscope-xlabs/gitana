@@ -10,8 +10,8 @@ package com.inscopexlabs.gitana.gitbridge.relay
  *                       or a static field of the transport.
  * Standard 1 – Stage 3: An oversized frame is refused before its payload is
  *                       parsed, the sequence window is enforced on every
- *                       inbound frame, and the heartbeat bounds are the ones
- *                       the relay specification requires.
+ *                       inbound frame by the replay guard, and the heartbeat
+ *                       bounds are the ones the relay specification requires.
  *
  * Relay spec 6.3, 8, 9.2, `DV-RTB-WS-FRAME-MAX-BYTES`, `DV-RTB-RELAY-EXPIRY-S`,
  * `DV-RTB-RELAY-SEQ-WINDOW`, `DV-RTB-RELAY-PING-S`, `DV-RTB-RELAY-TIMEOUT-S`.
@@ -66,20 +66,4 @@ object FrameLimits {
 
     /** True when [sizeBytes] is over the frame ceiling. */
     fun isOversized(sizeBytes: Int): Boolean = sizeBytes > MAX_FRAME_BYTES
-
-    /**
-     * True when [seq] breaks the accepted sequence window relative to
-     * [highestSeq].
-     *
-     * [highestSeq] is the highest sequence number already accepted on this
-     * connection, or `-1` when no frame has been accepted yet.
-     */
-    fun breaksSequenceWindow(seq: Long, highestSeq: Long): Boolean {
-        if (highestSeq < 0L) return false
-        if (seq <= highestSeq) return true
-        return seq - highestSeq > RELAY_SEQ_WINDOW.toLong()
-    }
-
-    /** True when [expiresAtMillis] is at or before [nowMillis]. */
-    fun isExpired(expiresAtMillis: Long, nowMillis: Long): Boolean = nowMillis >= expiresAtMillis
 }

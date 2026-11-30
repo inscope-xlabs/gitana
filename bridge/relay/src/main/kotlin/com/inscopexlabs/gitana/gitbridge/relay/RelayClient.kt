@@ -12,7 +12,6 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -26,9 +25,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
@@ -43,14 +39,16 @@ import okio.ByteString
  *                       authenticates with the relay-device credential and
  *                       exchanges MAC-protected envelopes over it.
  * Standard 1 – Stage 2: The OkHttp client, the configuration, the frame
- *                       limits, the clock and the randomness source are
- *                       injected, and the outcome of every operation is a
- *                       sealed result rather than an exception.
+ *                       limits, the clock, the randomness source, the frame
+ *                       mapper and the replay guard are injected, and the
+ *                       outcome of every operation is a sealed result rather
+ *                       than an exception.
  * Standard 1 – Stage 3: Connection refusal, TLS failure, a refused upgrade, a
  *                       `4401` close, a missing, short, malformed or oversized
  *                       frame, a wrong or missing MAC, a replayed sequence
- *                       number, an unknown frame type, an expired message and
- *                       an offline relay are all mapped to typed failures.
+ *                       number, a duplicate frame, an unknown frame type, an
+ *                       expired message and an offline relay are all mapped
+ *                       to typed failures.
  *                       No failure path can throw at the caller, so a broken
  *                       relay can never disturb the local bridge.
  *
@@ -65,9 +63,19 @@ class RelayClient(
     private val clock: ClockPort,
     private val random: RelayRandom,
     private val limits: FrameLimits = FrameLimits,
+    mapper: RelayEnvelopeMapper? = null,
+    replayGuard: ReplayGuard? = null,
 ) {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    /**
+     * The frame mapper (E4). It is the only place a relay frame is read, so
+     * a frame that breaks the envelope contract never reaches the adapter.
+     */
+    private val envelopeMapper: RelayEnvelopeMapper =
+        mapper ?: RelayEnvelopeMapper(clock = clock, expectedDeviceId = config.deviceId)
+
+    /** The replay guard (E4). It owns the accepted sequence numbers. */
+    private val guard: ReplayGuard = replayGuard ?: ReplayGuard(clock = clock)
 
     /**
      * The injected client is derived, never mutated: the copy carries the
@@ -83,7 +91,6 @@ class RelayClient(
     private val currentConnection = AtomicReference<Connection?>(null)
     private val currentSocket = AtomicReference<WebSocket?>(null)
     private val session = AtomicReference<RelaySession?>(null)
-    private val highestAcceptedSeq = AtomicLong(NO_SEQUENCE)
     private val outboundSeq = AtomicLong(0)
     private val lastSentSeq = AtomicLong(NO_SEQUENCE)
 
@@ -221,14 +228,14 @@ class RelayClient(
     fun send(envelopeJson: String): RelaySendResult {
         val current = session.get() ?: return RelaySendResult.Failed(RelayFailure.NotConnected)
         return try {
-            val envelope = parseObject(envelopeJson)
-                ?: return RelaySendResult.Failed(
-                    RelayFailure.MalformedFrame("The outbound envelope is not a JSON object"),
-                )
-            val seq = longField(envelope, "seq")
-                ?: return RelaySendResult.Failed(
-                    RelayFailure.MalformedFrame("The outbound envelope has no sequence number"),
-                )
+            // The outbound envelope is read by the same mapper as the inbound
+            // one, so a frame that breaks the contract is never put on the
+            // wire.
+            val parsed = envelopeMapper.parse(envelopeJson)
+            if (parsed is RelayFrameResult.Rejected) {
+                return RelaySendResult.Failed(failureForRejection(parsed))
+            }
+            val seq = (parsed as RelayFrameResult.Parsed).frame.seq
             if (seq <= lastSentSeq.get()) {
                 return RelaySendResult.Failed(
                     RelayFailure.OutboundSequenceViolation("The outbound sequence number did not advance"),
@@ -364,27 +371,18 @@ class RelayClient(
      * hello's own MAC. Nothing is accepted before that check passes.
      */
     private fun establishSession(connection: Connection, tagText: String, envelopeText: String) {
-        val envelope = parseObject(envelopeText)
-        if (envelope == null) {
-            fail(connection, RelayFailure.MalformedFrame("The session hello is not a JSON object"))
+        val parsed = envelopeMapper.parse(envelopeText)
+        if (parsed is RelayFrameResult.Rejected) {
+            fail(connection, failureForRejection(parsed))
             return
         }
-        val type = stringField(envelope, "type")
-        if (type != TYPE_SESSION_HELLO) {
+        val frame = (parsed as RelayFrameResult.Parsed).frame
+        if (frame.rawType != TYPE_SESSION_HELLO) {
             fail(connection, RelayFailure.MalformedFrame("The first frame is not a session hello"))
             return
         }
-        val deviceId = stringField(envelope, "device_id")
-        if (deviceId != config.deviceId) {
-            fail(connection, RelayFailure.DeviceMismatch)
-            return
-        }
-        val sessionId = stringField(envelope, "session_id")
-        if (sessionId.isNullOrBlank()) {
-            fail(connection, RelayFailure.MalformedFrame("The session hello has no session identifier"))
-            return
-        }
-        val relayNonceText = payloadStringField(envelope, "relay_nonce")
+        val sessionId = frame.sessionId
+        val relayNonceText = frame.payloadString("relay_nonce")
         if (relayNonceText == null) {
             fail(connection, RelayFailure.MalformedFrame("The session hello has no relay nonce"))
             return
@@ -418,73 +416,118 @@ class RelayClient(
             fail(connection, RelayFailure.MalformedMac("The session hello MAC did not verify"))
             return
         }
-        session.set(RelaySession(keys.toRelay, keys.toPhone))
-        highestAcceptedSeq.set(longField(envelope, "seq") ?: NO_SEQUENCE)
-        connection.ready.complete(RelayConnectResult.Connected(sessionId, connection.termination))
-        publish(RelayClientEvent.SessionEstablished(sessionId))
+        // The frame is authentic now, so the replay rules apply to it as well.
+        when (val decision = guard.evaluate(frame)) {
+            is ReplayDecision.Accept -> {
+                session.set(RelaySession(keys.toRelay, keys.toPhone))
+                connection.ready.complete(RelayConnectResult.Connected(sessionId, connection.termination))
+                publish(RelayClientEvent.SessionEstablished(sessionId))
+            }
+
+            is ReplayDecision.Drop -> fail(
+                connection,
+                when (decision.kind) {
+                    ReplayDropKind.EXPIRED ->
+                        RelayFailure.MalformedFrame("The session hello had expired")
+
+                    ReplayDropKind.DUPLICATE -> RelayFailure.ReplayDetected(decision.reason)
+                },
+            )
+
+            is ReplayDecision.Reject -> {
+                fail(connection, RelayFailure.ReplayDetected(decision.reason))
+            }
+        }
     }
 
+    /**
+     * Parses one verified envelope, applies the replay rules and publishes
+     * the frames that may reach the adapter.
+     *
+     * The order is fixed. The MAC is verified first, so a frame that was
+     * altered is refused before it is read. The envelope is then parsed
+     * against the contract, so a malformed frame is refused before it is
+     * understood. The replay rules come last, so a duplicate or an expired
+     * frame is dropped rather than acted on. A frame that breaks any of the
+     * three never reaches the adapter.
+     */
     private fun deliverEnvelope(connection: Connection, envelopeText: String) {
-        val envelope = parseObject(envelopeText)
-        if (envelope == null) {
-            fail(connection, RelayFailure.MalformedFrame("The frame is not a JSON object"))
+        val parsed = envelopeMapper.parse(envelopeText)
+        if (parsed is RelayFrameResult.Rejected) {
+            fail(connection, failureForRejection(parsed))
             return
         }
-        val type = stringField(envelope, "type")
+        val frame = (parsed as RelayFrameResult.Parsed).frame
+        when (val decision = guard.evaluate(frame)) {
+            is ReplayDecision.Accept -> publishFrame(frame)
+
+            is ReplayDecision.Drop -> publish(RelayClientEvent.FrameDropped(failureForDrop(decision)))
+
+            is ReplayDecision.Reject -> fail(connection, RelayFailure.ReplayDetected(decision.reason))
+        }
+    }
+
+    /**
+     * Publishes one accepted frame.
+     *
+     * The heartbeat is a protocol ping and never an application frame (O6),
+     * and a frame the relay does not know is dropped rather than handed on.
+     */
+    private fun publishFrame(frame: RelayFrame) {
+        val type = frame.type
+        if (type == RelayFrameType.PING || type == RelayFrameType.PONG) return
         if (type == null) {
-            fail(connection, RelayFailure.MalformedFrame("The frame has no type"))
+            publish(RelayClientEvent.FrameDropped(RelayFailure.UnknownFrameType(frame.rawType)))
             return
         }
-        val seq = longField(envelope, "seq")
-        if (seq == null) {
-            fail(connection, RelayFailure.MalformedFrame("The frame has no sequence number"))
+        if (type == RelayFrameType.ERROR && reportsDeviceOffline(frame)) {
+            publish(RelayClientEvent.FrameDropped(RelayFailure.DeviceOffline))
             return
         }
-        if (limits.breaksSequenceWindow(seq, highestAcceptedSeq.get())) {
-            fail(connection, RelayFailure.ReplayDetected("The frame sequence number broke the window"))
-            return
-        }
-        val expiresAt = expiresAtMillis(envelope)
-        if (expiresAt == null) {
-            fail(connection, RelayFailure.MalformedFrame("The frame has no usable expiry"))
-            return
-        }
-        if (limits.isExpired(expiresAt, clock.nowMillis())) {
-            publish(RelayClientEvent.FrameDropped(RelayFailure.SessionExpired))
-            return
-        }
-        when (type) {
-            // The heartbeat is a protocol ping, never an application frame (O6).
-            TYPE_PING, TYPE_PONG -> return
-            in KNOWN_TYPES -> {
-                highestAcceptedSeq.set(seq)
-                if (type == TYPE_ERROR && reportsDeviceOffline(envelope)) {
-                    publish(RelayClientEvent.FrameDropped(RelayFailure.DeviceOffline))
-                    return
-                }
-                publish(
-                    RelayClientEvent.EnvelopeReceived(
-                        RelayEnvelopeMeta(
-                            type = type,
-                            seq = seq,
-                            correlationId = stringField(envelope, "correlation_id"),
-                            envelopeJson = envelopeText,
-                        ),
-                    ),
-                )
-            }
-            else -> publish(RelayClientEvent.FrameDropped(RelayFailure.UnknownFrameType(type)))
-        }
+        publish(
+            RelayClientEvent.EnvelopeReceived(
+                RelayEnvelopeMeta(
+                    type = frame.rawType,
+                    seq = frame.seq,
+                    correlationId = frame.correlationId,
+                    envelopeJson = frame.envelopeJson,
+                ),
+            ),
+        )
     }
 
     /** True when an error frame reports that the relay has no live device. */
-    private fun reportsDeviceOffline(envelope: JsonObject): Boolean {
-        val code = payloadStringField(envelope, "code")
-            ?: payloadStringField(envelope, "error_code")
+    private fun reportsDeviceOffline(frame: RelayFrame): Boolean {
+        val code = frame.payloadString("code")
+            ?: frame.payloadString("error_code")
         return code == RELAY_CODE_DEVICE_OFFLINE
     }
 
     // --- Failure handling ------------------------------------------------
+
+    /**
+     * Maps a refused frame to the failure it produces.
+     *
+     * A frame that belongs to another device is an authentication failure;
+     * every other breach of the envelope contract is a protocol failure.
+     */
+    private fun failureForRejection(rejected: RelayFrameResult.Rejected): RelayFailure =
+        when (rejected.kind) {
+            RelayFrameRejection.DEVICE_MISMATCH -> RelayFailure.DeviceMismatch
+            else -> RelayFailure.MalformedFrame(rejected.reason)
+        }
+
+    /**
+     * Maps a dropped frame to the failure it produces.
+     *
+     * A dropped frame ends nothing: the connection stays open and the frame
+     * is reported so the drop is visible in the event stream.
+     */
+    private fun failureForDrop(dropped: ReplayDecision.Drop): RelayFailure =
+        when (dropped.kind) {
+            ReplayDropKind.DUPLICATE -> RelayFailure.DuplicateFrame(dropped.reason)
+            ReplayDropKind.EXPIRED -> RelayFailure.SessionExpired
+        }
 
     /**
      * Handles a failure. A fatal failure closes the socket with the code that
@@ -514,7 +557,9 @@ class RelayClient(
         if (currentConnection.compareAndSet(connection, null)) {
             currentSocket.set(null)
             session.set(null)
-            highestAcceptedSeq.set(NO_SEQUENCE)
+            // A new session starts a new sequence space, so the accepted
+            // sequence numbers are forgotten with the connection.
+            guard.reset()
             lastSentSeq.set(NO_SEQUENCE)
         }
         connection.credentialBytes.fill(0)
@@ -607,30 +652,7 @@ class RelayClient(
         }
     }
 
-    // --- JSON helpers ----------------------------------------------------
-
-    private fun parseObject(text: String): JsonObject? =
-        runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
-
-    private fun stringField(source: JsonObject, key: String): String? =
-        (source[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
-
-    private fun longField(source: JsonObject, key: String): Long? =
-        (source[key] as? JsonPrimitive)?.content?.trim()?.toLongOrNull()
-
-    private fun payloadStringField(source: JsonObject, key: String): String? {
-        val payload = source["payload"] as? JsonObject ?: return null
-        return (payload[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
-    }
-
-    private fun expiresAtMillis(envelope: JsonObject): Long? {
-        val raw = stringField(envelope, "expires_at") ?: return null
-        return try {
-            Instant.parse(raw).toEpochMilli()
-        } catch (_: RuntimeException) {
-            null
-        }
-    }
+    // --- Session state ---------------------------------------------------
 
     private class Connection(
         val ready: CompletableDeferred<RelayConnectResult>,
@@ -705,22 +727,7 @@ class RelayClient(
         private const val EVENT_BUFFER: Int = 256
 
         private const val TYPE_SESSION_HELLO: String = "session_hello"
-        private const val TYPE_ERROR: String = "error"
-        private const val TYPE_PING: String = "ping"
-        private const val TYPE_PONG: String = "pong"
         private const val RELAY_CODE_DEVICE_OFFLINE: String = "DEVICE_OFFLINE"
-
-        private val KNOWN_TYPES: Set<String> = setOf(
-            "request",
-            "response",
-            "ack",
-            "status",
-            "cancel",
-            "error",
-            TYPE_SESSION_HELLO,
-            "nav_command",
-            "nav_reply",
-        )
     }
 }
 
@@ -1073,6 +1080,24 @@ sealed class RelayFailure {
             detail,
         )
         override val fatal: Boolean = true
+    }
+
+    /**
+     * The frame repeats a sequence number that was already accepted.
+     *
+     * A duplicate is dropped rather than refused: the relay may re-send a
+     * frame it has already delivered, and the session continues.
+     */
+    data class DuplicateFrame(val detail: String) : RelayFailure() {
+        override val error: BridgeError = relayError(
+            ErrorCode.REPLAY_DETECTED,
+            ErrorCategory.VALIDATION,
+            409,
+            false,
+            ExecutionState.NOT_STARTED,
+            detail,
+        )
+        override val fatal: Boolean = false
     }
 
     /** The frame type is not one this client knows. */
