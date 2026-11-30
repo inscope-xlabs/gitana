@@ -15,6 +15,10 @@ import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
  *                       one catalogue code, category, HTTP status, retry flag
  *                       and execution state. Upstream bodies are never copied
  *                       into the message (spec 11.1, RTB-54).
+ * Standard 2 – Stage 4: Synchronous, stateless mapping with no scope, I/O
+ *                       or lifecycle to manage, safe to call from any
+ *                       coroutine. No ViewModel, Flow or WorkManager
+ *                       applies to this module.
  *
  * Spec 11.1, `schemas/error.v1.json`, RTB-D16.
  */

@@ -16,6 +16,10 @@ import kotlin.math.pow
  *                       capped at the maximum backoff, the attempt count is
  *                       bounded, and a delay that would outlive the request
  *                       deadline is refused rather than slept through.
+ * Standard 2 – Stage 4: Synchronous calculations with no scope, I/O or
+ *                       mutable state. The wait itself belongs to the
+ *                       caller, which suspends cancellably. No ViewModel,
+ *                       Flow or WorkManager applies to this module.
  *
  * Spec 11.1, RTB-D16, `DV-RTB-BACKOFF`.
  */
