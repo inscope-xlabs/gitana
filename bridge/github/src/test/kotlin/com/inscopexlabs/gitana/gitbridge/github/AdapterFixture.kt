@@ -19,6 +19,9 @@ internal class AdapterFixture(val github: MockGitHub) {
     val waits = mutableListOf<Long>()
     var now = 1_000_000L
 
+    /** Extra time a wait takes, as when the device sleeps through it. */
+    var oversleepMillis = 0L
+
     private val adapter = GitHubAdapter(
         client = GitHubHttpClient(
             credentials = credentials,
@@ -29,7 +32,7 @@ internal class AdapterFixture(val github: MockGitHub) {
         clock = { now },
         pause = { millis ->
             waits += millis
-            now += millis
+            now += millis + oversleepMillis
         },
     )
 

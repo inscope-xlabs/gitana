@@ -2,7 +2,7 @@ name: Relay Worker Tests
 
 # Runs the relay service tests on the Workers runtime. Owner decision Q26
 # authorises the relay project, its dependencies and this test-only CI job.
-# It does not authorise deployment: AUTH-6 stays NO.
+# This job does not deploy. The deployment trigger is still open (O7).
 
 on:
   workflow_dispatch:

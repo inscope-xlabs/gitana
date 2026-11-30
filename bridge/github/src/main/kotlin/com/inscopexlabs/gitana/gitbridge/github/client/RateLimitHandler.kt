@@ -16,8 +16,15 @@ import kotlin.math.pow
  *                       capped at the maximum backoff, the attempt count is
  *                       bounded, and a delay that would outlive the request
  *                       deadline is refused rather than slept through.
+ * Standard 2 – Stage 4: Synchronous calculations with no scope, I/O or
+ *                       mutable state. The wait itself belongs to the
+ *                       caller, which suspends cancellably. No ViewModel,
+ *                       Flow or WorkManager applies to this module.
+ * Standard 2 – Stage 5: The bounds and the jitter source are
+ *                       constructor-injected and unit tested, including the
+ *                       cap, jitter and deadline edges.
  *
- * Spec 11.1, RTB-D16, `DV-RTB-BACKOFF`.
+ * Spec 11.1, RTB-47, RTB-D16, `DV-RTB-BACKOFF`.
  */
 class RateLimitHandler(
     private val maxAttempts: Int = MAX_ATTEMPTS,
@@ -38,7 +45,10 @@ class RateLimitHandler(
     fun delayMillis(attempt: Int, retryAfterSeconds: Long? = null): Long {
         val safeAttempt = attempt.coerceAtLeast(1)
         if (retryAfterSeconds != null && retryAfterSeconds >= 0) {
-            return (retryAfterSeconds * 1000L).coerceIn(0L, maxDelayMillis)
+            // Compared in seconds first, so a huge value cannot overflow
+            // into a short delay.
+            if (retryAfterSeconds > maxDelayMillis / MILLIS_PER_SECOND) return maxDelayMillis
+            return (retryAfterSeconds * MILLIS_PER_SECOND).coerceAtMost(maxDelayMillis)
         }
         val exponential = min(
             initialDelayMillis * multiplier.pow((safeAttempt - 1).toDouble()),
@@ -55,11 +65,13 @@ class RateLimitHandler(
     fun canRetry(attempt: Int, deadlineMillis: Long, nowMillis: Long): Boolean =
         attempt < maxAttempts && nowMillis < deadlineMillis
 
-    /** True when [delayMillis] still fits inside the remaining deadline. */
+    /** True when a retry after [delayMillis] would be sent before the deadline. */
     fun fitsDeadline(delayMillis: Long, deadlineMillis: Long, nowMillis: Long): Boolean =
-        nowMillis + delayMillis <= deadlineMillis
+        nowMillis + delayMillis < deadlineMillis
 
     companion object {
+        private const val MILLIS_PER_SECOND: Long = 1_000L
+
         /** Maximum attempts, including the first (`DV-RTB-BACKOFF`). */
         const val MAX_ATTEMPTS: Int = 5
 

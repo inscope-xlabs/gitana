@@ -56,7 +56,48 @@ class RateLimitAndErrorMappingTest {
         assertTrue(handler.canRetry(4, deadlineMillis = 10, nowMillis = 0))
         assertFalse(handler.canRetry(5, deadlineMillis = 10, nowMillis = 0))
         assertFalse(handler.canRetry(1, deadlineMillis = 10, nowMillis = 10))
-        assertTrue(handler.fitsDeadline(10, deadlineMillis = 10, nowMillis = 0))
+        assertTrue(handler.fitsDeadline(9, deadlineMillis = 10, nowMillis = 0))
         assertFalse(handler.fitsDeadline(11, deadlineMillis = 10, nowMillis = 0))
+    }
+
+    @Test
+    fun aRetryLandingOnTheDeadlineDoesNotFit() {
+        // A request has expired at its deadline (RTB-47).
+        assertFalse(RateLimitHandler().fitsDeadline(10, deadlineMillis = 10, nowMillis = 0))
+    }
+
+    @Test
+    fun anEnormousRetryAfterIsCappedAndDoesNotOverflow() {
+        val handler = RateLimitHandler()
+        for (seconds in listOf(61L, 9_223_372_036_854_776L, Long.MAX_VALUE)) {
+            assertEquals("$seconds", 60_000L, handler.delayMillis(1, seconds))
+        }
+        assertEquals(60_000L, handler.delayMillis(1, retryAfterSeconds = 60))
+        assertEquals(0L, handler.delayMillis(1, retryAfterSeconds = 0))
+    }
+
+    @Test
+    fun jitterStaysInsideTheWindow() {
+        assertEquals(0L, RateLimitHandler(random = { 0.0 }).delayMillis(3))
+        assertEquals(2_000L, RateLimitHandler(random = { 0.5 }).delayMillis(3))
+        assertEquals(60_000L, RateLimitHandler(random = { 99.0 }).delayMillis(20))
+        assertEquals(0L, RateLimitHandler(random = { -1.0 }).delayMillis(1))
+    }
+
+    @Test
+    fun rateLimitingNeedsA429OrA403WithRateLimitHeaders() {
+        val retryAfter = mapOf("retry-after" to "1")
+        assertTrue(UpstreamErrorMapper.isRateLimited(429, emptyMap()))
+        assertTrue(UpstreamErrorMapper.isRateLimited(403, retryAfter))
+        assertFalse(UpstreamErrorMapper.isRateLimited(403, mapOf("x-ratelimit-remaining" to "1")))
+        assertFalse(UpstreamErrorMapper.isRateLimited(503, retryAfter))
+        assertFalse(UpstreamErrorMapper.isRateLimited(409, mapOf("x-ratelimit-remaining" to "0")))
+    }
+
+    @Test
+    fun conflictsAndUnmappedStatusesAreNotRetryable() {
+        for (status in listOf(409, 422, 402, 418, 451)) {
+            assertFalse("HTTP $status", UpstreamErrorMapper.map(status, emptyMap()).retryable)
+        }
     }
 }

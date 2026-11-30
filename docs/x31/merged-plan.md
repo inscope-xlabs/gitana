@@ -34,16 +34,19 @@ The owner approved the defaults for open items O1 to O6 on 29 November 2026
 **Clearance: A, CLEARED**, on the form's terms: for the work authorized, once every blocking question is answered and
 recorded. A task with an open item below is not cleared.
 
+On 30 November 2026 the owner changed every authorisation to YES
+([`owner-decisions-2026-11-30.md`](owner-decisions-2026-11-30.md)).
+
 | Authorisation | Answer |
 |---|---|
 | AUTH-1 Record the decisions and open a pull request | YES |
-| AUTH-2 Implement Phases B, C, D, S, E, F and G1 to G4 | **NO** |
-| AUTH-3 Add the approved dependencies and test tooling | YES (used only by authorized implementation work) |
-| AUTH-4 Merge without separate approval | NO |
-| AUTH-5 Live GitHub or device operations by Claude | NO |
-| AUTH-6 Cloudflare deployment or credentials | NO |
+| AUTH-2 Implement Phases B, C, D, S, E, F and G1 to G4 | YES |
+| AUTH-3 Add the approved dependencies and test tooling | YES |
+| AUTH-4 Merge without separate approval | YES |
+| AUTH-5 Live GitHub or device operations by Claude | YES |
+| AUTH-6 Cloudflare deployment or credentials | YES |
 
-**No implementation is currently authorized.** Question-level "Authorises" lines are limited by AUTH-2.
+**Implementation is authorized**, within the plan's dependencies, stage gates and open items.
 
 ### Open items
 
@@ -56,7 +59,7 @@ recorded. A task with an open item below is not cleared.
 
 ## Work order and gates (`Q37` to `Q39`)
 
-Once implementation is authorized: B0 fixes; Standard 2 for Phases B, then C, then D (including the D rework); Phase S;
+Implementation order: B0 fixes; Standard 2 for Phases B, then C, then D (including the D rework); Phase S;
 Phase E; Phase F; G1 to G4. Stage gates in [`Coding Standards.md`](../Coding%20Standards.md) apply: one stage per pass,
 none skipped. New files start at Standard 1. S5, E2 and E8 reach Standard 2 before G1 or G2. Technical and security
 review, with named reviewers and recorded outcomes, is required before the specifications leave draft or any production
@@ -261,16 +264,22 @@ bodies or stored results (RTB-07).
 > 2, Stage 5 work and is **not** delivered by this pass, so C1 is not yet closed. `bridge/github` now depends on
 > `kotlinx-coroutines-core` and `kotlinx-serialization-json`.
 >
-> **C1 update (29 November 2026): Standard 2 (Stages 4 and 5) submitted; closure pending a green Gradle test run.**
-> Requested directly by the owner for C1 only; AUTH-2 otherwise stands, and the Phase B before C order in
+> **C1 CLOSED (30 November 2026): Standard 2 (Stages 4 and 5) met.** The Gradle build and unit tests passed on
+> pull request #20, which is merged. Done on 29 November at the owner's direct request, while AUTH-2 was `NO`; the Phase B before C order in
 > [Work order and gates](#work-order-and-gates-q37-to-q39) was not followed. The mocked-REST contract tests for success,
 > 409 and 429 are in `bridge/github/src/test`. `GitHubAdapter` implements `GitHostPort`, while `RequestPipeline` calls
-> `core.application.GitHubAdapter`; joining them remains F1 work. C2 has no separate Standard 2 pass.
+> `core.application.GitHubAdapter`; joining them remains F1 work. C2 is tracked below.
 >
 > Fixed in the same pass: a failed pre-read was reported as `OUTCOME_UNKNOWN`; a write answered with 5xx and
 > `Retry-After` was replayed; cancellation during connect did not stop a write; a directory path was reported as an
 > unreadable response. **Open for B1/F1:** cancelling a mutating call surfaces only as cancellation, so the caller
 > must record the outcome as unknown and reconcile (RTB-43). Cancellation on an Android device is unverified (G5).
+>
+> **C2 CLOSED (30 November 2026): Standard 2 (Stages 4 and 5) met.** The Gradle build and unit tests passed on
+> pull request #21. Requested directly by the owner. Fixed: a very large `Retry-After` overflowed
+> to no delay; a retry could be sent at or after the request expiry (RTB-47). An unmapped upstream status stays
+> `INTERNAL` (non-retryable): the catalogue's only upstream code, `UPSTREAM_UNAVAILABLE`, is retryable.
+> `x-ratelimit-reset` is not honoured; the spec requires only `Retry-After`.
 
 **C1. Six operations** (6a#6, 6b#16). `ops/ReadFile.kt`, `WriteFile.kt`, `CreateBranch.kt`, `DeleteFile.kt`,
 `ListBranches.kt`, `CreatePullRequest.kt`, plus `GitHubAdapter.kt`, `client/GitHubHttpClient.kt`,
@@ -399,7 +408,7 @@ its hash, device and expiry with the relay. The relay uses the hash to route; th
 unknown capability is refused without contacting a device.
 
 **E3. Client and connection** (6a#8, 6b#22) `RelayClient.kt`, `RelayConnectionManager.kt`, `RelayConfig.kt`,
-`FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`). Add the per-message MAC (O6, awaiting approval). Outbound WSS only, no inbound listener,
+`FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`); pinned at **5.4.0**, because 5.5 needs compileSdk 37 ([owner decision, 30 November](owner-decisions-2026-11-30.md)). Add the per-message MAC (O6, awaiting approval). Outbound WSS only, no inbound listener,
 reconnect with backoff, relay-device credential only. Relay failure does not affect local operation (RTB-29, RTB-53).
 
 **E4. Frames and replay guard** (6b#23, 6b#25) `RelayEnvelopeMapper.kt`, `ReplayGuard.kt`. Add `nav_command` and `nav_reply`
