@@ -1,4 +1,6 @@
-# Owner decision: authorisations changed to YES
+# Owner decisions: 30 November 2026
+
+## Authorisations changed to YES
 
 **Date:** 30 November 2026. **Amends:** Part 10 of [`owner-decisions-2026-11-28.md`](owner-decisions-2026-11-28.md),
 which is kept as signed.
@@ -19,3 +21,13 @@ Owner's statement:
 No limit is set on AUTH-2. This change does not close open items O7 or O8, change the plan's dependencies or stage
 gates, or remove the technical and security review required before the specifications leave draft or any production
 use.
+
+## OkHttp pinned below the latest release
+
+Owner's statement:
+
+> Let's go with option A. CI needs to be green.
+
+Option A, as presented with pull request #21: pin the newest OkHttp that builds against compile SDK 36.1, instead of
+raising the compile SDK to 37. The version is **5.4.0**. This departs from the "latest stable release at implementation
+time" default chosen in the 28 November form for OkHttp. Revisit it when the project moves to compile SDK 37.

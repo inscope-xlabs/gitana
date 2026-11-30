@@ -408,7 +408,7 @@ its hash, device and expiry with the relay. The relay uses the hash to route; th
 unknown capability is refused without contacting a device.
 
 **E3. Client and connection** (6a#8, 6b#22) `RelayClient.kt`, `RelayConnectionManager.kt`, `RelayConfig.kt`,
-`FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`). Add the per-message MAC (O6, awaiting approval). Outbound WSS only, no inbound listener,
+`FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`); pinned at **5.4.0**, because 5.5 needs compileSdk 37 ([owner decision, 30 November](owner-decisions-2026-11-30.md)). Add the per-message MAC (O6, awaiting approval). Outbound WSS only, no inbound listener,
 reconnect with backoff, relay-device credential only. Relay failure does not affect local operation (RTB-29, RTB-53).
 
 **E4. Frames and replay guard** (6b#23, 6b#25) `RelayEnvelopeMapper.kt`, `ReplayGuard.kt`. Add `nav_command` and `nav_reply`

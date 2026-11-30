@@ -10,7 +10,8 @@ kotlinxCoroutinesAndroid = "1.10.2"
 kotlinxSerialization = "1.13.0"
 ktor = "3.6.1"
 orgJson = "20240303"
-okhttp = "5.5.1"
+# Held at 5.4.0: OkHttp 5.5 needs compileSdk 37 (docs/x31/owner-decisions-2026-11-30.md).
+okhttp = "5.4.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
