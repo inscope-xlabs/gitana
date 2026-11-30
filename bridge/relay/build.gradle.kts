@@ -15,5 +15,8 @@ android {
 dependencies {
   implementation(project(":bridge:contracts"))
   implementation(project(":bridge:core"))
+  implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.kotlinx.serialization.json)
+  implementation(libs.okhttp)
   testImplementation(libs.junit)
 }
