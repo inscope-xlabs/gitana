@@ -23,6 +23,8 @@ import java.util.Base64
  *                       replaced with replacement characters.
  * Standard 2 – Stage 4: Pure, synchronous functions with no scope, state
  *                       or lifecycle to manage.
+ * Standard 2 – Stage 5: Round-trip, wrapped, malformed and non-UTF-8
+ *                       payloads are unit tested.
  *
  * Spec 7.1, RTB-18, RTB-D18.
  */

@@ -43,11 +43,17 @@ import kotlinx.coroutines.delay
  *                       waits are cancellable and cancellation is never
  *                       caught or converted into a failure.
  *
+ * Standard 2 – Stage 5: Transport, backoff policy, clock and wait are all
+ *                       constructor-injected; contract tests drive every
+ *                       operation against a mocked GitHub REST endpoint.
+ *
  * Spec 7, 7.1, 11.1, RTB-15, RTB-43, RTB-44, RTB-48, RTB-58.
  */
 class GitHubAdapter(
     private val client: GitHubTransport,
     private val rateLimitHandler: RateLimitHandler = RateLimitHandler(),
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val pause: suspend (Long) -> Unit = { delay(it) },
 ) : GitHostPort {
 
     private val listBranches = ListBranches(client)
@@ -61,6 +67,10 @@ class GitHubAdapter(
      * Executes [request] against GitHub.
      *
      * Throws [BridgeException] with a sanitized error on failure.
+     *
+     * Cancellation propagates as cancellation. For a mutating operation it
+     * says nothing about whether the write was applied, so the caller must
+     * treat the outcome as unknown and reconcile (RTB-43, RTB-44).
      */
     override suspend fun execute(request: RequestEnvelope): ToolResult {
         val repository = parseRepository(request.arguments.repo)
@@ -131,7 +141,7 @@ class GitHubAdapter(
                 return block()
             } catch (failure: GitHubFailure) {
                 val error = finalError(failure, mutating)
-                val now = System.currentTimeMillis()
+                val now = clock()
                 val deadline = request.expiresAtMillis
                 if (!error.retryable || !rateLimitHandler.canRetry(attempt, deadline, now)) {
                     throw BridgeException(error)
@@ -140,7 +150,7 @@ class GitHubAdapter(
                 if (!rateLimitHandler.fitsDeadline(waitMillis, deadline, now)) {
                     throw BridgeException(error)
                 }
-                delay(waitMillis)
+                pause(waitMillis)
                 attempt++
             }
         }

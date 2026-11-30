@@ -24,6 +24,8 @@ import kotlinx.serialization.json.put
  *                       retried.
  * Standard 2 – Stage 4: Requests run sequentially in the caller's scope,
  *                       so cancellation stops the remaining requests.
+ * Standard 2 – Stage 5: The transport is injected; success, 409 and 429
+ *                       are covered by mocked-REST contract tests.
  *
  * Spec 7, 7.1, RTB-T17, RTB-T18, RTB-48.
  */
@@ -49,12 +51,12 @@ internal class DeleteFile(private val transport: GitHubTransport) {
                 mutating = true,
             ),
         )
-        if (!response.isSuccessful) throw UpstreamErrorMapper.failure(response)
+        if (!response.isSuccessful) throw UpstreamErrorMapper.failure(response, writeSent = true)
 
         val json = GitHubJson.parseObject(response.body)
-            ?: throw GitHubFailure.malformed("contents")
+            ?: throw GitHubFailure.malformed("contents", writeSent = true)
         val commitSha = GitHubJson.obj(json, "commit")?.let { GitHubJson.string(it, "sha") }
-            ?: throw GitHubFailure.malformed("contents")
+            ?: throw GitHubFailure.malformed("contents", writeSent = true)
 
         return ToolResult.FileDeleted(path = args.path, commitSha = commitSha)
     }
@@ -75,6 +77,11 @@ internal class DeleteFile(private val transport: GitHubTransport) {
         )
         if (response.status == HTTP_NOT_FOUND) return null
         if (!response.isSuccessful) throw UpstreamErrorMapper.failure(response)
+
+        // GitHub answers a directory with an array of its entries.
+        if (GitHubJson.parseArray(response.body) != null) {
+            throw GitHubFailure.unsupportedContent("The requested path is a directory, not a file")
+        }
 
         val json = GitHubJson.parseObject(response.body)
             ?: throw GitHubFailure.malformed("contents")

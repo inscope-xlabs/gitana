@@ -124,21 +124,26 @@ object UpstreamErrorMapper {
     /**
      * Builds the internal failure for a response the adapter cannot accept.
      *
-     * The failure is marked as dispatched: GitHub answered, so a write may
-     * already have been applied. The adapter decides what that means for the
-     * operation it is running (RTB-43, RTB-44).
+     * [writeSent] is true only when [response] answers a state-changing
+     * request, so the write may already have been applied. A failed read made
+     * in preparation for a write changes nothing (RTB-43, RTB-44).
      */
-    internal fun failure(response: GitHubResponse): GitHubFailure = GitHubFailure(
+    internal fun failure(
+        response: GitHubResponse,
+        writeSent: Boolean = false,
+    ): GitHubFailure = GitHubFailure(
         error = map(response.status, response.headers),
         retryAfterSeconds = retryAfterSeconds(response.headers),
-        dispatched = true,
+        dispatched = writeSent,
     )
 
     /** True when the response indicates rate limiting rather than a scope error. */
     fun isRateLimited(status: Int, headers: Map<String, String>): Boolean =
         status == 429 ||
-            headers[RETRY_AFTER_HEADER] != null ||
-            (status == 403 && headers[RATE_LIMIT_REMAINING_HEADER] == "0")
+            (
+                status == 403 &&
+                    (headers[RETRY_AFTER_HEADER] != null || headers[RATE_LIMIT_REMAINING_HEADER] == "0")
+                )
 
     /**
      * Seconds to wait before retrying, or null when the response states none.
@@ -155,9 +160,9 @@ object UpstreamErrorMapper {
  * policy needs. The adapter converts it into the public `BridgeException` at
  * the port boundary.
  *
- * [dispatched] records whether the request could have reached GitHub. A
- * failure that was never dispatched is always safe to retry; a failure after
- * dispatch may have applied a side effect, so it must be reconciled first
+ * [dispatched] records whether a state-changing request could have reached
+ * GitHub. A failure without it is safe to handle as it stands; a failure with
+ * it may have applied a side effect, so it must be reconciled first
  * (RTB-43, RTB-44).
  */
 internal class GitHubFailure(
@@ -181,7 +186,7 @@ internal class GitHubFailure(
         )
 
         /** The response could not be understood. */
-        fun malformed(what: String): GitHubFailure = GitHubFailure(
+        fun malformed(what: String, writeSent: Boolean = false): GitHubFailure = GitHubFailure(
             BridgeError(
                 code = ErrorCode.UPSTREAM_UNAVAILABLE,
                 category = ErrorCategory.PROVIDER,
@@ -190,7 +195,7 @@ internal class GitHubFailure(
                 executionState = ExecutionState.FAILED,
                 message = "GitHub returned an unreadable $what response",
             ),
-            dispatched = true,
+            dispatched = writeSent,
         )
 
         /** The target content is binary or otherwise not readable as text. */

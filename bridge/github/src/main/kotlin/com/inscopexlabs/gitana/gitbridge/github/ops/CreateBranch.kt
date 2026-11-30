@@ -24,6 +24,8 @@ import kotlinx.serialization.json.put
  *                       a non-successful response is mapped to a typed error.
  * Standard 2 – Stage 4: Requests run sequentially in the caller's scope,
  *                       so cancellation stops the remaining requests.
+ * Standard 2 – Stage 5: The transport is injected; success, 409 and 429
+ *                       are covered by mocked-REST contract tests.
  *
  * Spec 7, 7.1, RTB-T17, RTB-T18.
  */
@@ -51,12 +53,12 @@ internal class CreateBranch(private val transport: GitHubTransport) {
                 mutating = true,
             ),
         )
-        if (!response.isSuccessful) throw UpstreamErrorMapper.failure(response)
+        if (!response.isSuccessful) throw UpstreamErrorMapper.failure(response, writeSent = true)
 
         val json = GitHubJson.parseObject(response.body)
-            ?: throw GitHubFailure.malformed("reference")
+            ?: throw GitHubFailure.malformed("reference", writeSent = true)
         val sha = GitHubJson.obj(json, "object")?.let { GitHubJson.string(it, "sha") }
-            ?: throw GitHubFailure.malformed("reference")
+            ?: throw GitHubFailure.malformed("reference", writeSent = true)
         val ref = GitHubJson.string(json, "ref") ?: "refs/heads/${args.newBranch}"
 
         return ToolResult.BranchCreated(ref = ref, sha = sha)

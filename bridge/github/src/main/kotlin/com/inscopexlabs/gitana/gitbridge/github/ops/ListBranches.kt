@@ -22,6 +22,8 @@ import kotlinx.serialization.json.JsonObject
  *                       non-successful response is mapped to a typed error.
  * Standard 2 – Stage 4: Requests run sequentially in the caller's scope,
  *                       so cancellation stops the remaining requests.
+ * Standard 2 – Stage 5: The transport is injected; success, 409 and 429
+ *                       are covered by mocked-REST contract tests.
  *
  * Spec 7, 7.1, `tool-contract.v1.json` (`BranchList`).
  */
@@ -74,7 +76,7 @@ internal class ListBranches(private val transport: GitHubTransport) {
 
         return ToolResult.BranchList(
             branches = branches.take(MAX_BRANCHES),
-            hasMore = lastPageWasFull,
+            hasMore = lastPageWasFull || branches.size > MAX_BRANCHES,
         )
     }
 

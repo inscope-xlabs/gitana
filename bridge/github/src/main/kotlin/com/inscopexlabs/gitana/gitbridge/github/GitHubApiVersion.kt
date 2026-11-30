@@ -13,6 +13,7 @@ package com.inscopexlabs.gitana.gitbridge.github
  *                       upstream.
  * Standard 2 – Stage 4: Immutable constants with no coroutine or
  *                       lifecycle concern.
+ * Standard 2 – Stage 5: The pin and the header it produces are tested.
  *
  * Spec 7.1, RTB-58, RTB-D09, `DV-RTB-GITHUB-API-VERSION`.
  */

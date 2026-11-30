@@ -260,6 +260,17 @@ bodies or stored results (RTB-07).
 > C1 acceptance criterion — mocked-REST contract tests for success, 409 and 429 for each operation — is Standard
 > 2, Stage 5 work and is **not** delivered by this pass, so C1 is not yet closed. `bridge/github` now depends on
 > `kotlinx-coroutines-core` and `kotlinx-serialization-json`.
+>
+> **C1 update (29 November 2026): Standard 2 (Stages 4 and 5) submitted; closure pending a green Gradle test run.**
+> Requested directly by the owner for C1 only; AUTH-2 otherwise stands, and the Phase B before C order in
+> [Work order and gates](#work-order-and-gates-q37-to-q39) was not followed. The mocked-REST contract tests for success,
+> 409 and 429 are in `bridge/github/src/test`. `GitHubAdapter` implements `GitHostPort`, while `RequestPipeline` calls
+> `core.application.GitHubAdapter`; joining them remains F1 work. C2 has no separate Standard 2 pass.
+>
+> Fixed in the same pass: a failed pre-read was reported as `OUTCOME_UNKNOWN`; a write answered with 5xx and
+> `Retry-After` was replayed; cancellation during connect did not stop a write; a directory path was reported as an
+> unreadable response. **Open for B1/F1:** cancelling a mutating call surfaces only as cancellation, so the caller
+> must record the outcome as unknown and reconcile (RTB-43). Cancellation on an Android device is unverified (G5).
 
 **C1. Six operations** (6a#6, 6b#16). `ops/ReadFile.kt`, `WriteFile.kt`, `CreateBranch.kt`, `DeleteFile.kt`,
 `ListBranches.kt`, `CreatePullRequest.kt`, plus `GitHubAdapter.kt`, `client/GitHubHttpClient.kt`,

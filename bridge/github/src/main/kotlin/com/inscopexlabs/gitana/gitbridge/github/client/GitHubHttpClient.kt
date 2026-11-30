@@ -16,6 +16,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,7 +72,12 @@ data class GitHubResponse(
  */
 interface GitHubTransport {
 
-    /** Sends [request] with the GitHub credential and returns the response. */
+    /**
+     * Sends [request] with the GitHub credential and returns the response.
+     *
+     * Cancelling a mutating call does not establish that nothing was written:
+     * the caller must treat its outcome as unknown and reconcile (RTB-43).
+     */
     suspend fun send(request: GitHubRequest): GitHubResponse
 }
 
@@ -87,7 +93,7 @@ interface GitHubTransport {
  *                       and post-dispatch failures are all mapped to typed
  *                       errors. The response body and the credential are
  *                       never logged.
- * Standard 2 – Stage 4: Blocking I/O runs on the IO dispatcher inside the
+ * Standard 2 – Stage 4: Blocking I/O runs on the injected IO dispatcher inside the
  *                       caller's scope, and cancelling the caller disconnects
  *                       the in-flight connection instead of waiting for a
  *                       timeout. A cancelled call ends in cancellation, never
@@ -95,6 +101,9 @@ interface GitHubTransport {
  *                       fixed-length streaming so the platform cannot replay
  *                       a write on its own (RTB-43). No ViewModel, Flow or
  *                       WorkManager applies to this module.
+ * Standard 2 – Stage 5: The credential port, limits, base URL and dispatcher
+ *                       are constructor-injected, so the client runs against
+ *                       a mocked endpoint under test.
  *
  * Spec 7.1, 9.4, 10, RTB-15, RTB-43, RTB-54, RTB-58, `DV-RTB-TIMEOUT-CONNECT-S`,
  * `DV-RTB-TIMEOUT-GITHUB-S`, `DV-RTB-RESPONSE-MAX-BYTES`.
@@ -105,10 +114,12 @@ class GitHubHttpClient(
     private val readTimeoutMillis: Int = READ_TIMEOUT_MILLIS,
     private val maxResponseBytes: Int = MAX_RESPONSE_BYTES,
     private val baseUrl: String = BASE_URL,
+    @Dispatcher(GitHubDispatcher.IO)
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : GitHubTransport {
 
     override suspend fun send(request: GitHubRequest): GitHubResponse =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val call = coroutineContext.job
             val inFlight = AtomicReference<HttpURLConnection?>()
             // Blocking socket reads ignore coroutine cancellation, so this
@@ -153,17 +164,34 @@ class GitHubHttpClient(
         return try {
             // Nothing is sent for a call that is already cancelled.
             call.ensureActive()
-            if (body != null) {
-                // Writing the body is what puts the request on the wire.
-                writeBody(connection, body)
+            // A disconnect has no effect while the connection is still being
+            // opened, so cancellation is checked again once it is open.
+            connection.connect()
+            call.ensureActive()
+            if (body == null) {
+                dispatched = true
+            } else {
+                connection.outputStream.use { stream ->
+                    call.ensureActive()
+                    // From the first body byte on, GitHub may have the
+                    // request, so any later failure counts as dispatched.
+                    dispatched = true
+                    stream.write(body)
+                }
             }
-            dispatched = true
             val status = connection.responseCode
-            GitHubResponse(
-                status = status,
-                headers = readHeaders(connection),
-                body = readBoundedBody(connection, status),
-            )
+            val headers = readHeaders(connection)
+            val responseBody = try {
+                readBoundedBody(connection, status)
+            } catch (tooLarge: GitHubFailure) {
+                // An unread answer to a write that GitHub may have applied
+                // leaves its outcome unknown (RTB-43).
+                val mayHaveApplied =
+                    status < HTTP_REDIRECT || status >= HTTP_SERVER_ERROR
+                if (request.mutating && mayHaveApplied) throw unknownOutcome()
+                throw tooLarge
+            }
+            GitHubResponse(status = status, headers = headers, body = responseBody)
         } catch (e: IOException) {
             // An abort caused by cancellation is not a transport failure.
             call.ensureActive()
@@ -201,13 +229,6 @@ class GitHubHttpClient(
             connection.setRequestProperty("Content-Type", "application/json")
         }
         return connection
-    }
-
-    /** Writes the request body. */
-    private fun writeBody(connection: HttpURLConnection, body: ByteArray) {
-        connection.outputStream.use { stream ->
-            stream.write(body)
-        }
     }
 
     /** Reads the response headers with lower-cased names. */
@@ -256,6 +277,20 @@ class GitHubHttpClient(
         return buffer.toString(StandardCharsets.UTF_8.name())
     }
 
+    /** The failure for a write whose effect cannot be established. */
+    private fun unknownOutcome(): GitHubFailure = GitHubFailure(
+        error = BridgeError(
+            code = ErrorCode.OUTCOME_UNKNOWN,
+            category = ErrorCategory.TRANSPORT,
+            httpStatus = 504,
+            retryable = false,
+            executionState = ExecutionState.OUTCOME_UNKNOWN,
+            message = "The write reached GitHub but no usable response was received; " +
+                "reconcile the repository state before retrying",
+        ),
+        dispatched = true,
+    )
+
     /**
      * Maps a transport failure to a typed error.
      *
@@ -270,44 +305,17 @@ class GitHubHttpClient(
         mutating: Boolean,
     ): GitHubFailure {
         val message = cause.message?.take(MAX_CAUSE_MESSAGE) ?: "no detail"
-        return if (!dispatched) {
-            GitHubFailure(
-                error = BridgeError(
-                    code = ErrorCode.UPSTREAM_UNAVAILABLE,
-                    category = ErrorCategory.PROVIDER,
-                    httpStatus = 503,
-                    retryable = true,
-                    executionState = ExecutionState.FAILED,
-                    message = "GitHub could not be reached: $message",
-                ),
-                dispatched = false,
-            )
-        } else if (mutating) {
-            GitHubFailure(
-                error = BridgeError(
-                    code = ErrorCode.OUTCOME_UNKNOWN,
-                    category = ErrorCategory.TRANSPORT,
-                    httpStatus = 504,
-                    retryable = false,
-                    executionState = ExecutionState.OUTCOME_UNKNOWN,
-                    message = "The write reached GitHub but no response was received; " +
-                        "reconcile the repository state before retrying",
-                ),
-                dispatched = true,
-            )
-        } else {
-            GitHubFailure(
-                error = BridgeError(
-                    code = ErrorCode.UPSTREAM_UNAVAILABLE,
-                    category = ErrorCategory.PROVIDER,
-                    httpStatus = 503,
-                    retryable = true,
-                    executionState = ExecutionState.FAILED,
-                    message = "GitHub could not be reached: $message",
-                ),
-                dispatched = true,
-            )
-        }
+        if (dispatched && mutating) return unknownOutcome()
+        return GitHubFailure(
+            error = BridgeError(
+                code = ErrorCode.UPSTREAM_UNAVAILABLE,
+                category = ErrorCategory.PROVIDER,
+                httpStatus = 503,
+                retryable = true,
+                executionState = ExecutionState.FAILED,
+                message = "GitHub could not be reached: $message",
+            ),
+        )
     }
 
     /** Builds the query string for [query]. */
@@ -336,6 +344,12 @@ class GitHubHttpClient(
 
         /** Size of the copy buffer used while reading a response. */
         private const val CHUNK_SIZE: Int = 8 * 1024
+
+        /** Lowest redirect status. */
+        private const val HTTP_REDIRECT: Int = 300
+
+        /** Lowest server-error status. */
+        private const val HTTP_SERVER_ERROR: Int = 500
 
         /** Lowest HTTP status that carries an error body. */
         private const val HTTP_BAD_REQUEST: Int = 400
