@@ -22,6 +22,9 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngineImpl
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
+import com.inscopexlabs.gitana.gitbridge.core.session.InMemoryTaskRepository
+import com.inscopexlabs.gitana.gitbridge.core.session.TaskIntake
+import com.inscopexlabs.gitana.gitbridge.core.session.TaskRepository
 import com.inscopexlabs.gitana.gitbridge.local.KtorListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalDiagnostics
 import com.inscopexlabs.gitana.gitbridge.local.LocalListenerFactory
@@ -42,6 +45,10 @@ class BridgeGraph {
     val approvalGate: ApprovalGate = approvalCoordinator
     val approvalNotificationReceiver: ApprovalNotificationReceiver =
         ApprovalNotificationReceiver(approvalCoordinator)
+
+    /** Task intake (S1). Held in memory, so a restart empties it. */
+    val taskRepository: TaskRepository = InMemoryTaskRepository()
+    val taskIntake: TaskIntake = TaskIntake(taskRepository)
 
     /** Shared process-wide serialization coordinator for this bridge graph. */
     val writeCoordinator: WriteCoordinator = InMemoryWriteCoordinator()

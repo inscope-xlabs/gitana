@@ -12,13 +12,13 @@ Base package and application id: `com.inscopexlabs.gitana.gitbridge`
 | Gradle path | Type | Depends on | Spec module |
 | --- | --- | --- | --- |
 | `:bridge:contracts` | Kotlin/JVM | none | Contract Registry |
-| `:bridge:core` | Kotlin/JVM | contracts | Application Core, Policy Engine, ports |
+| `:bridge:core` | Kotlin/JVM | contracts, `:task:contract` | Application Core, Policy Engine, ports |
 | `:bridge:github` | Kotlin/JVM | contracts, core | GitHub Adapter |
 | `:bridge:vault` | Android library | contracts, core | Credential Vault |
 | `:bridge:storage` | Android library | contracts, core | Audit/Diagnostics, request metadata |
 | `:bridge:local` | Android library | contracts, core | Localhost Adapter |
 | `:bridge:relay` | Android library | contracts, core | Relay Adapter (optional) |
-| `:app` | Android app | all of the above | Composition root, service, UI |
+| `:app` | Android app | all of the above, `:task:contract` | Composition root, service, UI |
 
 ## Dependency rules
 
