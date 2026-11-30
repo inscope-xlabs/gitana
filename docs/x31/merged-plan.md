@@ -331,6 +331,12 @@ body rejected before parsing; `SUCCEEDED` with an error is rejected.
 
 New code in the `session` package of `bridge/core` (`core:session/`); screens stay in `app` and ports in `bridge/core`.
 
+> **S1 status (30 November 2026): Standard 1 implemented; acceptance still pending.** `core:session/TaskIntake.kt`,
+> `ValidatedTask.kt` and `TaskRepository.kt` are implemented to **Standard 1**, Stages 1–3 of
+> [`docs/Coding Standards.md`](../Coding%20Standards.md). `bridge/core` and `app` depend on `:task:contract`, and
+> `BridgeGraph` composes the intake. A `ValidatedTask` can be created only by passing `validate()`, so S2 must build
+> plans from it. No plan builder exists yet; the acceptance check and its tests are Standard 2, Stage 5 work.
+
 **S1. Task intake.** Wire `:task:contract` into the bridge. Only a `TaskContract` that passes `validate()` can produce a
 plan. Acceptance: an invalid task produces no plan.
 

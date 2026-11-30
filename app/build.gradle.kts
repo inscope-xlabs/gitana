@@ -69,6 +69,7 @@ dependencies {
   implementation(project(":bridge:storage"))
   implementation(project(":bridge:local"))
   implementation(project(":bridge:relay"))
+  implementation(project(":task:contract"))
 
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
