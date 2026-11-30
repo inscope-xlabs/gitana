@@ -2,8 +2,9 @@
 #
 # Phase E1 (relay service) and E2 (capability routing) of docs/x31/merged-plan.md.
 # The Worker is the public entrypoint; one Durable Object holds each device's
-# WebSocket. Deployment is not authorised by this repository (owner decision
-# Q26 authorises the project, its dependencies and its test-only CI job only).
+# WebSocket. Owner decision Q26 covers the project, its dependencies and its
+# test-only CI job. AUTH-6 (30 November 2026) authorises deployment; the CI
+# trigger and account topology are still open (O7).
 
 name = "gitana-relay"
 main = "src/index.ts"
