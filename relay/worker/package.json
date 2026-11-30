@@ -1,0 +1,21 @@
+{
+  "name": "gitana-relay-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Gitana trusted-relay service. Phase E1 (relay service) and E2 (capability routing) of docs/x31/merged-plan.md.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.1",
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.169.1"
+  }
+}

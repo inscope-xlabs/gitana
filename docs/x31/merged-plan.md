@@ -371,6 +371,15 @@ The branch and pull request remain. Acceptance: tests for each, including revoca
 
 ## Phase E: Relay and session surface map
 
+> **Status (29 November 2026): E1 to E3 implemented to Standard 1; acceptance still pending.** The relay service
+> (E1) is a new TypeScript Worker project in `relay/worker/`, with one Durable Object per device, the three declared
+> routes and form-only checks. Capability routing (E2) covers both sides: the phone issues the capability and
+> registers only its hash, the device and the expiry, and the relay routes by the hash and refuses an unknown
+> capability without contacting a device. The phone-side client (E3) is `bridge/relay`. **The O5 payload fields and
+> the O6 per-message MAC are drafts the owner has not approved**; both sides implement them as drafted, so a change
+> to either draft changes this work. The acceptance checks for E1 to E3 are Standard 2, Stage 5 work and are not
+> delivered by this pass. E2 must reach Standard 2 before G1 or G2.
+
 Path B is end to end only when all three parts exist: the relay service, the phone's relay client and the phone's
 navigation adapter. XGN module references show the source of each rule.
 

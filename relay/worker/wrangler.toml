@@ -1,0 +1,38 @@
+# Gitana trusted relay service.
+#
+# Phase E1 (relay service) and E2 (capability routing) of docs/x31/merged-plan.md.
+# The Worker is the public entrypoint; one Durable Object holds each device's
+# WebSocket. Deployment is not authorised by this repository (owner decision
+# Q26 authorises the project, its dependencies and its test-only CI job only).
+
+name = "gitana-relay"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+# One Durable Object per device, addressed by device id.
+[[durable_objects.bindings]]
+name = "DEVICE_SESSION"
+class_name = "DeviceSession"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["DeviceSession"]
+
+# Credential verifier -> device id. The relay stores only the verifier
+# (relay specification 11.3).
+[[kv_namespaces]]
+binding = "DEVICE_REGISTRY"
+id = "gitana-device-registry"
+
+# Capability hash -> device id and expiry. The relay never stores a capability
+# value (E2, relay specification 10).
+[[kv_namespaces]]
+binding = "CAPABILITY_REGISTRY"
+id = "gitana-capability-registry"
+
+[observability]
+enabled = true
+
+# The relay never logs a query string, a capability, a path or a body.
+[vars]
+LOG_LEVEL = "metadata-only"
