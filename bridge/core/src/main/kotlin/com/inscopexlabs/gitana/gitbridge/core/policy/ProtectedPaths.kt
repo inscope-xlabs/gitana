@@ -22,11 +22,21 @@ data class ProtectedPathRule(
 }
 
 enum class ProtectionMode {
+    /** The path is explicitly permitted unless overridden by a stricter rule. */
+    ALLOWED,
+
     /** The path may be written, but the caller must obtain approval first. */
     REQUIRES_APPROVAL,
 
     /** The path may never be written through the bridge. */
     BLOCKED,
+    ;
+
+    internal fun rank(): Int = when (this) {
+        ALLOWED -> 0
+        REQUIRES_APPROVAL -> 1
+        BLOCKED -> 2
+    }
 }
 
 sealed class ProtectionDecision {
@@ -36,51 +46,65 @@ sealed class ProtectionDecision {
 
 class ProtectedPaths(
     rules: List<ProtectedPathRule> = DEFAULT_RULES,
+    private val pathNormalizer: PathNormalizer = PathNormalizer(),
 ) {
-    // Pre‑compile the globs so evaluation is a fast regex pass.
+    // Pre-compile in deterministic rank/pattern order so evaluation is permutation-invariant.
     private val compiled: List<Pair<Regex, ProtectedPathRule>> =
-        rules.map { it.pattern.toRegex() to it }
+        rules
+            .sortedWith(
+                compareByDescending<ProtectedPathRule> { it.mode.rank() }
+                    .thenBy { it.pattern }
+                    .thenBy { it.reason },
+            )
+            .map { it.pattern.toRegex() to it }
 
     /**
-     * Evaluates [normalizedPath] (output of [PathNormalizer]) against the
+     * Evaluates [normalizedPath] (canonicalized via [PathNormalizer]) against the
      * configured rules.
      *
-     * If more than one rule matches, the *highest protection* wins:
+     * Priority is strictly monotonic and permutation-invariant:
      *   1. BLOCKED
      *   2. REQUIRES_APPROVAL
-     * Any non‑matching input yields [ProtectionDecision.NotProtected].
+     *   3. ALLOWED
+     * Any non-matching input, or any input whose winning rule is ALLOWED,
+     * yields [ProtectionDecision.NotProtected]. Null, blank, or unparseable
+     * paths fail closed with [ProtectionMode.BLOCKED].
      */
     fun evaluate(normalizedPath: String?): ProtectionDecision {
         if (normalizedPath.isNullOrBlank()) {
-            // Stage 3: treat a null/blank path as requiring approval rather
-            // than silently allowing it. This is the safe default.
+            // Stage 3: null/blank paths fail closed as BLOCKED.
             return ProtectionDecision.Protected(SAFE_FALLBACK)
+        }
+        val canonicalPath = when (val normalized = pathNormalizer.normalize(normalizedPath)) {
+            is PathNormalizationResult.Normalized -> normalized.path
+            is PathNormalizationResult.Rejected -> return ProtectionDecision.Protected(SAFE_FALLBACK)
         }
 
         var best: ProtectedPathRule? = null
         for ((regex, rule) in compiled) {
-            if (!regex.matches(normalizedPath)) continue
-            best = when {
-                best == null -> rule
-                rule.mode == ProtectionMode.BLOCKED -> rule
-                best.mode == ProtectionMode.REQUIRES_APPROVAL -> best
-                else -> rule
+            if (!regex.matches(canonicalPath)) continue
+            if (best == null || rule.mode.rank() > best.mode.rank()) {
+                best = rule
             }
         }
-        return best?.let { ProtectionDecision.Protected(it) }
-            ?: ProtectionDecision.NotProtected
+        return if (best == null || best.mode == ProtectionMode.ALLOWED) {
+            ProtectionDecision.NotProtected
+        } else {
+            ProtectionDecision.Protected(best)
+        }
     }
 
     companion object {
-        /** Reasonable default. Can be overridden by `PolicyConfig` (B4). */
+        /** RTB-D15 / DV-RTB-PROTECTED-PATHS defaults. Overridable via PolicyConfig (B4). */
         val DEFAULT_RULES: List<ProtectedPathRule> = listOf(
-            ProtectedPathRule(".git/**",            "Git metadata",              ProtectionMode.BLOCKED),
-            ProtectedPathRule(".github/workflows/**", "CI workflow definitions", ProtectionMode.REQUIRES_APPROVAL),
-            ProtectedPathRule(".github/actions/**",   "CI action definitions",   ProtectionMode.REQUIRES_APPROVAL),
-            ProtectedPathRule("CODEOWNERS",           "Code ownership file",     ProtectionMode.REQUIRES_APPROVAL),
+            ProtectedPathRule(".git/**",              "Git metadata",                     ProtectionMode.BLOCKED),
+            ProtectedPathRule(".gitana/**",           "Bridge policy and config files",   ProtectionMode.BLOCKED),
+            ProtectedPathRule(".github/workflows/**", "CI workflow definitions",          ProtectionMode.REQUIRES_APPROVAL),
+            ProtectedPathRule(".github/actions/**",   "CI action definitions",            ProtectionMode.REQUIRES_APPROVAL),
+            ProtectedPathRule("CODEOWNERS",           "Code ownership file",              ProtectionMode.REQUIRES_APPROVAL),
         )
 
-        /** Applied when a null/blank path slips through. */
+        /** Applied when a null, blank, or non-normalizable path slips through. */
         private val SAFE_FALLBACK = ProtectedPathRule(
             pattern = "**",
             reason = "Unparseable path – denying by default",
@@ -97,20 +121,51 @@ internal fun String.toRegex(): Regex {
     val sb = StringBuilder("^")
     var i = 0
     while (i < glob.length) {
-        when (val c = glob[i]) {
-            '*' -> {
-                if (i + 1 < glob.length && glob[i + 1] == '*') {
-                    sb.append(".*")
-                    i += 2
-                } else {
-                    sb.append("[^/]*")
-                    i++
+        val c = glob[i]
+        when {
+            c == '*' && i + 1 < glob.length && glob[i + 1] == '*' -> {
+                var end = i + 2
+                while (end < glob.length && glob[end] == '*') end++
+                val atStart = (i == 0)
+                val precededBySlash = (i > 0 && glob[i - 1] == '/')
+                val atEnd = (end == glob.length)
+                val followedBySlash = (end < glob.length && glob[end] == '/')
+
+                when {
+                    atStart && atEnd -> {
+                        sb.append(".*")
+                        i = end
+                    }
+                    (atStart || precededBySlash) && followedBySlash -> {
+                        sb.append("(?:[^/]+/)*")
+                        i = end + 1
+                    }
+                    precededBySlash && atEnd -> {
+                        sb.append(".*")
+                        i = end
+                    }
+                    else -> {
+                        sb.append("[^/]*")
+                        i = end
+                    }
                 }
             }
-            '?' -> { sb.append("[^/]"); i++ }
-            '.', '(', ')', '+', '|', '^', '$', '@', '%',
-            '[', ']', '{', '}' -> { sb.append('\\').append(c); i++ }
-            else -> { sb.append(c); i++ }
+            c == '*' -> {
+                sb.append("[^/]*")
+                i++
+            }
+            c == '?' -> {
+                sb.append("[^/]")
+                i++
+            }
+            c in "\\.^$|+()[]{}" -> {
+                sb.append('\\').append(c)
+                i++
+            }
+            else -> {
+                sb.append(c)
+                i++
+            }
         }
     }
     sb.append('$')

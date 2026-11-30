@@ -9,8 +9,12 @@ import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
 import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.PipelineResult
+import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.TransitionOutcome
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -19,10 +23,12 @@ import java.util.concurrent.ConcurrentHashMap
  *                       RequestStorePort, B11); state exposed through a sealed type.
  * Standard 1 – Stage 3: All failures (invalid request, pipeline rejection,
  *                       unexpected exception) are caught and returned as a
- *                       ResponseEnvelope with BridgeError – the service never crashes.
+ *                       ResponseEnvelope with BridgeError; coroutine cancellation
+ *                       propagates and unknown outcomes remain OUTCOME_UNKNOWN.
  */
 class BridgeService(
     private val pipeline: RequestPipeline,
+    private val clockMillis: () -> Long = System::currentTimeMillis,
 ) {
 
     // In‑memory store – will be replaced by RequestStorePort in B11.
@@ -30,8 +36,8 @@ class BridgeService(
     private val mutex = Mutex()
 
     /**
-     * Submits a new [RequestEnvelope] and returns the terminal [ResponseEnvelope].
-     * The method is safe to call from any coroutine context.
+     * Submits a new [RequestEnvelope] and returns the terminal (or [RequestState.OUTCOME_UNKNOWN])
+     * [ResponseEnvelope]. Coroutine cancellation is never swallowed and always rethrows.
      */
     suspend fun submit(request: RequestEnvelope): ResponseEnvelope {
         // 1. Basic pre‑check (Stage 3: fail fast on missing ID)
@@ -73,26 +79,109 @@ class BridgeService(
             )
         }
 
-        // 3. Run the pipeline – every step is wrapped so that any exception
-        //    becomes a user‑visible error (Stage 3).
+        // 3. Run the pipeline – cancellation propagates after NonCancellable cleanup;
+        //    other failures map strictly according to current lifecycle state.
         val pipelineResult = try {
-            pipeline.execute(request) { nextState ->
+            pipeline.executeChecked(request) { nextState ->
                 mutex.withLock {
-                    store[request.requestId]?.let { current ->
-                        if (!current.state.terminal && current.state.canTransitionTo(nextState)) {
-                            store[request.requestId] = current.copy(state = nextState)
+                    val current = store[request.requestId]
+                        ?: return@withLock TransitionOutcome.REJECTED_INVALID_STATE
+                    if (current.state == RequestState.CANCELLED) {
+                        return@withLock TransitionOutcome.CANCELLED
+                    }
+                    if (current.state == RequestState.EXPIRED) {
+                        return@withLock TransitionOutcome.EXPIRED
+                    }
+                    if (current.state.terminal) {
+                        return@withLock TransitionOutcome.REJECTED_INVALID_STATE
+                    }
+                    if (request.isExpired(clockMillis())) {
+                        if (RequestLifecycle.canTransition(current.state, RequestState.EXPIRED)) {
+                            store[request.requestId] = current.copy(
+                                state = RequestState.EXPIRED,
+                                completedAt = java.time.Instant.now(),
+                                terminalError = toBridgeError(
+                                    code = ErrorCode.EXPIRED,
+                                    message = "Request expired",
+                                    executionState = ExecutionState.NOT_STARTED,
+                                ),
+                            )
+                        }
+                        return@withLock TransitionOutcome.EXPIRED
+                    }
+                    if (!RequestLifecycle.canTransition(current.state, nextState)) {
+                        return@withLock TransitionOutcome.REJECTED_INVALID_STATE
+                    }
+                    store[request.requestId] = current.copy(state = nextState)
+                    TransitionOutcome.APPLIED
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    val current = store[request.requestId]
+                    if (current != null && !current.state.terminal) {
+                        when {
+                            RequestLifecycle.canTransition(current.state, RequestState.CANCELLED) -> {
+                                store[request.requestId] = current.copy(
+                                    state = RequestState.CANCELLED,
+                                    completedAt = java.time.Instant.now(),
+                                    terminalError = null,
+                                )
+                            }
+                            current.state == RequestState.EXECUTING && request.operation.mutating -> {
+                                if (RequestLifecycle.canTransition(current.state, RequestState.OUTCOME_UNKNOWN)) {
+                                    store[request.requestId] = current.copy(
+                                        state = RequestState.OUTCOME_UNKNOWN,
+                                        completedAt = null,
+                                        terminalError = toBridgeError(
+                                            code = ErrorCode.OUTCOME_UNKNOWN,
+                                            message = "Request cancelled while upstream mutation may have occurred",
+                                            executionState = ExecutionState.OUTCOME_UNKNOWN,
+                                        ),
+                                    )
+                                }
+                            }
+                            current.state == RequestState.EXECUTING -> {
+                                if (RequestLifecycle.canTransition(current.state, RequestState.FAILED)) {
+                                    store[request.requestId] = current.copy(
+                                        state = RequestState.FAILED,
+                                        completedAt = java.time.Instant.now(),
+                                        terminalError = toBridgeError(
+                                            code = ErrorCode.INTERNAL,
+                                            message = "Request cancelled during execution",
+                                            executionState = ExecutionState.FAILED,
+                                        ),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
+            throw cancelled
         } catch (e: Exception) {
-            PipelineResult.Fail(
-                "Pipeline crashed: ${e.message ?: "unknown error"}",
-                ErrorCode.INTERNAL
-            )
+            val currentState = mutex.withLock { store[request.requestId]?.state }
+            if (currentState == RequestState.EXECUTING) {
+                if (request.operation.mutating) {
+                    PipelineResult.OutcomeUnknown(
+                        "Pipeline crashed during mutating execution: ${e.message ?: "unknown error"}",
+                    )
+                } else {
+                    PipelineResult.Fail(
+                        "Pipeline crashed: ${e.message ?: "unknown error"}",
+                        ErrorCode.INTERNAL,
+                    )
+                }
+            } else {
+                PipelineResult.Reject(
+                    "Pipeline crashed: ${e.message ?: "unknown error"}",
+                    ErrorCode.INTERNAL,
+                )
+            }
         }
 
-        // 4. Map the pipeline result to a terminal state and persist it
+        // 4. Map the pipeline result to a contract-aligned state and persist it atomically
         val (finalState, responseEnvelope) = when (pipelineResult) {
             is PipelineResult.Success -> RequestState.SUCCEEDED to ResponseEnvelope(
                 requestId = request.requestId,
@@ -108,17 +197,46 @@ class BridgeService(
                     executionState = ExecutionState.NOT_STARTED,
                 ),
             )
+            is PipelineResult.Expire -> RequestState.EXPIRED to ResponseEnvelope(
+                requestId = request.requestId,
+                state = RequestState.EXPIRED,
+                error = toBridgeError(
+                    code = ErrorCode.EXPIRED,
+                    message = pipelineResult.reason,
+                    executionState = ExecutionState.NOT_STARTED,
+                ),
+            )
+            is PipelineResult.Cancelled -> RequestState.CANCELLED to ResponseEnvelope(
+                requestId = request.requestId,
+                state = RequestState.CANCELLED,
+            )
+            is PipelineResult.OutcomeUnknown -> {
+                val unknownError = pipelineResult.error?.copy(
+                    code = ErrorCode.OUTCOME_UNKNOWN,
+                    retryable = false,
+                    executionState = ExecutionState.OUTCOME_UNKNOWN,
+                ) ?: toBridgeError(
+                    code = ErrorCode.OUTCOME_UNKNOWN,
+                    message = pipelineResult.reason,
+                    executionState = ExecutionState.OUTCOME_UNKNOWN,
+                )
+                RequestState.OUTCOME_UNKNOWN to ResponseEnvelope(
+                    requestId = request.requestId,
+                    state = RequestState.OUTCOME_UNKNOWN,
+                    error = unknownError,
+                )
+            }
             is PipelineResult.Fail -> RequestState.FAILED to ResponseEnvelope(
                 requestId = request.requestId,
                 state = RequestState.FAILED,
-                error = toBridgeError(
+                error = pipelineResult.error ?: toBridgeError(
                     code = pipelineResult.errorCode,
                     message = pipelineResult.reason,
                     executionState = ExecutionState.FAILED,
                 ),
             )
             is PipelineResult.Continue -> {
-                // Should never happen – pipeline always ends in Success, Reject or Fail.
+                // Should never happen – pipeline always ends in a resolved outcome.
                 RequestState.FAILED to ResponseEnvelope(
                     requestId = request.requestId,
                     state = RequestState.FAILED,
@@ -131,17 +249,41 @@ class BridgeService(
             }
         }
 
-        mutex.withLock {
+        return mutex.withLock {
             val current = store[request.requestId]
-            if (current?.state != RequestState.CANCELLED) {
-                store[request.requestId] = initialRecord.copy(
-                    state = finalState,
-                    completedAt = java.time.Instant.now(),
-                )
+            when {
+                current == null -> {
+                    store[request.requestId] = initialRecord.copy(
+                        state = finalState,
+                        completedAt = if (finalState.terminal) java.time.Instant.now() else null,
+                        terminalError = responseEnvelope.error,
+                    )
+                    responseEnvelope
+                }
+                current.state.terminal -> {
+                    envelopeForExistingTerminalState(request.requestId, current, responseEnvelope)
+                }
+                RequestLifecycle.canTransition(current.state, finalState) -> {
+                    store[request.requestId] = current.copy(
+                        state = finalState,
+                        completedAt = if (finalState.terminal) java.time.Instant.now() else null,
+                        terminalError = responseEnvelope.error,
+                    )
+                    responseEnvelope
+                }
+                else -> {
+                    ResponseEnvelope(
+                        requestId = request.requestId,
+                        state = current.state,
+                        error = toBridgeError(
+                            code = ErrorCode.INTERNAL,
+                            message = "Illegal state transition from ${current.state} to $finalState",
+                            executionState = ExecutionState.FAILED,
+                        ),
+                    )
+                }
             }
         }
-
-        return responseEnvelope
     }
 
     /** Outcome of a cancellation request (A3). */
@@ -165,6 +307,7 @@ class BridgeService(
             store[requestId] = current.copy(
                 state = RequestState.CANCELLED,
                 completedAt = java.time.Instant.now(),
+                terminalError = null,
             )
             return@withLock CancelResult.Ok(RequestState.CANCELLED)
         }
@@ -191,6 +334,48 @@ class BridgeService(
         }
     }
 
+    private fun envelopeForExistingTerminalState(
+        requestId: String,
+        current: RequestRecord,
+        candidate: ResponseEnvelope,
+    ): ResponseEnvelope = when (current.state) {
+        RequestState.CANCELLED -> ResponseEnvelope(
+            requestId = requestId,
+            state = RequestState.CANCELLED,
+        )
+        RequestState.EXPIRED -> ResponseEnvelope(
+            requestId = requestId,
+            state = RequestState.EXPIRED,
+            error = current.terminalError ?: toBridgeError(
+                code = ErrorCode.EXPIRED,
+                message = "Request expired",
+                executionState = ExecutionState.NOT_STARTED,
+            ),
+        )
+        RequestState.SUCCEEDED -> if (candidate.state == RequestState.SUCCEEDED) {
+            candidate
+        } else {
+            ResponseEnvelope(
+                requestId = requestId,
+                state = RequestState.SUCCEEDED,
+            )
+        }
+        RequestState.REJECTED, RequestState.FAILED -> ResponseEnvelope(
+            requestId = requestId,
+            state = current.state,
+            error = current.terminalError ?: candidate.error ?: toBridgeError(
+                code = ErrorCode.INTERNAL,
+                message = "Request already reached terminal state ${current.state}",
+                executionState = if (current.state == RequestState.REJECTED) {
+                    ExecutionState.NOT_STARTED
+                } else {
+                    ExecutionState.FAILED
+                },
+            ),
+        )
+        else -> candidate
+    }
+
     private fun toBridgeError(
         code: ErrorCode,
         message: String,
@@ -200,11 +385,19 @@ class BridgeService(
         ErrorCode.POLICY_DENIED -> BridgeError(code, ErrorCategory.POLICY, 403, false, executionState, message)
         ErrorCode.APPROVAL_DECLINED -> BridgeError(code, ErrorCategory.AUTHORIZATION, 403, false, executionState, message)
         ErrorCode.EXPIRED -> BridgeError(code, ErrorCategory.VALIDATION, 400, false, executionState, message)
-        ErrorCode.CONFLICT -> BridgeError(code, ErrorCategory.VALIDATION, 409, false, executionState, message)
-        ErrorCode.UPSTREAM_UNAVAILABLE -> BridgeError(code, ErrorCategory.PROVIDER, 502, true, executionState, message)
-        ErrorCode.RATE_LIMITED -> BridgeError(code, ErrorCategory.PROVIDER, 429, true, executionState, message)
-        ErrorCode.TIMEOUT -> BridgeError(code, ErrorCategory.TRANSPORT, 504, true, executionState, message)
-        ErrorCode.OUTCOME_UNKNOWN -> BridgeError(code, ErrorCategory.PROVIDER, 502, false, ExecutionState.OUTCOME_UNKNOWN, message)
+        ErrorCode.CONFLICT -> BridgeError(code, ErrorCategory.PROVIDER, 409, false, executionState, message)
+        ErrorCode.NOT_FOUND -> BridgeError(code, ErrorCategory.PROVIDER, 404, false, executionState, message)
+        ErrorCode.UPSTREAM_UNAVAILABLE -> BridgeError(code, ErrorCategory.PROVIDER, 503, true, executionState, message)
+        ErrorCode.RATE_LIMITED -> BridgeError(code, ErrorCategory.RESOURCE_LIMIT, 429, true, executionState, message)
+        ErrorCode.TIMEOUT -> BridgeError(code, ErrorCategory.TRANSPORT, 504, false, executionState, message)
+        ErrorCode.OUTCOME_UNKNOWN -> BridgeError(
+            ErrorCode.OUTCOME_UNKNOWN,
+            ErrorCategory.TRANSPORT,
+            504,
+            false,
+            ExecutionState.OUTCOME_UNKNOWN,
+            message,
+        )
         else -> BridgeError(code, ErrorCategory.INTERNAL, 500, false, executionState, message)
     }
 }
@@ -217,4 +410,5 @@ data class RequestRecord(
     val state: RequestState,
     val createdAt: java.time.Instant,
     val completedAt: java.time.Instant? = null,
+    val terminalError: BridgeError? = null,
 )

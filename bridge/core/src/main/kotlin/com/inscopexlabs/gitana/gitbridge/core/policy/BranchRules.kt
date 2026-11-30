@@ -43,22 +43,25 @@ class BranchRules(
     rules: List<BranchRule> = DEFAULT_RULES,
     private val defaultLevel: BranchProtectionLevel = BranchProtectionLevel.ALLOWED,
 ) {
+    // Deterministic rank/pattern ordering makes evaluation permutation-invariant.
     private val compiled: List<Pair<Regex, BranchRule>> =
-        rules.map { it.pattern.toRegex() to it }
+        rules
+            .sortedWith(
+                compareByDescending<BranchRule> { it.level.rank() }
+                    .thenBy { it.pattern }
+                    .thenBy { it.reason },
+            )
+            .map { it.pattern.toRegex() to it }
 
     fun evaluate(branch: String?): BranchDecision {
-        if (branch.isNullOrBlank()) {
-            // Safe default: unknown branch cannot be trusted.
-            return BranchDecision.Default(BranchProtectionLevel.REQUIRES_APPROVAL)
-        }
+        val normalizedBranch = normalizeBranchName(branch)
+            ?: return BranchDecision.Default(BranchProtectionLevel.BLOCKED)
 
         var best: BranchRule? = null
         for ((regex, rule) in compiled) {
-            if (!regex.matches(branch)) continue
-            best = when {
-                best == null -> rule
-                rule.level.rank() > best.level.rank() -> rule
-                else -> best
+            if (!regex.matches(normalizedBranch)) continue
+            if (best == null || rule.level.rank() > best.level.rank()) {
+                best = rule
             }
         }
         return if (best != null) {
@@ -68,6 +71,17 @@ class BranchRules(
         }
     }
 
+    private fun normalizeBranchName(branch: String?): String? {
+        if (branch.isNullOrBlank() || branch.length > 255) return null
+        val stripped = if (branch.startsWith(REFS_HEADS_PREFIX)) {
+            branch.removePrefix(REFS_HEADS_PREFIX)
+        } else {
+            branch
+        }
+        if (!VALID_BRANCH_REF_REGEX.matches(stripped)) return null
+        return stripped
+    }
+
     private fun BranchProtectionLevel.rank(): Int = when (this) {
         BranchProtectionLevel.ALLOWED            -> 0
         BranchProtectionLevel.REQUIRES_APPROVAL  -> 1
@@ -75,7 +89,14 @@ class BranchRules(
     }
 
     companion object {
-        /** Sensible default. Overridable via `PolicyConfig` (B4). */
+        private const val REFS_HEADS_PREFIX = "refs/heads/"
+
+        // Matches git-check-ref-format rules from common.v1.json#/$defs/BranchName.
+        private val VALID_BRANCH_REF_REGEX = Regex(
+            "^(?!/)(?!.*//)(?!.*\\.\\.)(?!.*@\\{)(?!.*[\\x00-\\x20\\x7f~^:?*\\[\\\\])(?!.*(?:^|/)\\.)(?!.*\\.lock(?:/|$))(?!.*[/.]$)(?!@$).+$",
+        )
+
+        /** RTB-D15 / DV-RTB-PROTECTED-BRANCHES defaults. Overridable via PolicyConfig (B4). */
         val DEFAULT_RULES: List<BranchRule> = listOf(
             BranchRule("main",       BranchProtectionLevel.REQUIRES_APPROVAL, "Primary branch"),
             BranchRule("master",     BranchProtectionLevel.REQUIRES_APPROVAL, "Primary branch"),
