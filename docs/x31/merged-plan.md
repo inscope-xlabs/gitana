@@ -50,12 +50,30 @@ On 30 November 2026 the owner changed every authorisation to YES
 
 ### Open items
 
+O5 (`nav_command` and `nav_reply` payload fields) and O6 (per-message MAC) were approved on 29 November 2026 and are closed; both sides implement the drafts in [`proposals-o5-o6.md`](proposals-o5-o6.md).
+
 | ID | Open item | Blocks | Proposed default (not decided) |
 |---|---|---|---|
-| O5 | Approve the `nav_command` and `nav_reply` payload fields ([draft](proposals-o5-o6.md)); type names are decided | E1, E3, E4 | The draft |
-| O6 | Approve the per-message MAC definition ([draft](proposals-o5-o6.md)) | E3, E4 | The draft |
 | O7 | CI deployment trigger and account topology (Q27) | G5 | Manual dispatch only, protected environment, dedicated account |
 | O8 | Test repository, phone, chat apps, account owner and hostname (Q40, Q27) | G5 | Owner provides before the G5 run |
+
+### Defaults adopted before Phase F (1 December 2026)
+
+The owner asked for defaults on these points ("the default"). They are recorded here, not signed in an owner-decisions
+form, and the owner may veto any of them. A default that differs from the code today is marked **code change**.
+
+| # | Point | Default |
+|---|---|---|
+| P1 | Task forbids `write_file` or `create_branch` | Fail closed: S2 refuses the plan and says why; bootstrap does not run. The operator edits the task. **Code change** (bootstrap currently runs regardless). |
+| P2 | `tasks/<slug>/` already exists on the base branch | Bootstrap stops, no session, no URL, nothing is overwritten. F5 offers "edit the task (new slug)" or "abandon". |
+| P3 | Base branch moves after bootstrap | The task branch is treated as foreign and bootstrap stops. The operator makes a new plan. No automatic resume. |
+| P4 | S2 defaults (default branch, local channel) | As implemented in S2: the base is the repository's default branch read at plan time and fixed in the plan digest. |
+| P5 | S5 rules | Declined and expired requests count toward the 20 mutations; `owner:branch` PR heads are refused; `accept` needs a supplied scope. All as implemented. |
+| P6 | Repository allow-list (F5) | Edited only on the setup screen, never during plan approval, so approving a plan cannot widen it. |
+| P7 | Duplicate-detection retention (B8, F4) | `retentionWindowMillis` equals the 24 hour window (`DV-RTB-DUPLICATE-WINDOW-S`). |
+| P8 | Audit retention (F2, RTB-56) | 30 days, with an operator "clear audit" action available at any time. The period is a proposal; the spec states none. |
+| P9 | GitHub credential (F3) | A fine-grained personal access token limited to the test repository, stored in the Keystore-backed vault. |
+| P10 | Foreground service type (F5) | `specialUse`, justified as keeping the loopback and relay listeners alive while a session is active. Final wording is written with F5. |
 
 ## Work order and gates (`Q37` to `Q39`)
 
