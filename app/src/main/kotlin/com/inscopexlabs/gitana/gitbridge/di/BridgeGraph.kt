@@ -23,10 +23,15 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngineImpl
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionPlanRepository
+import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionRepository
+import com.inscopexlabs.gitana.gitbridge.core.session.LocalBearerIssuer
+import com.inscopexlabs.gitana.gitbridge.core.session.PlanChannel
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemoryTaskRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionBootstrapper
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanService
+import com.inscopexlabs.gitana.gitbridge.core.session.SessionRepository
+import com.inscopexlabs.gitana.gitbridge.core.session.SessionService
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskIntake
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskRepository
 import com.inscopexlabs.gitana.gitbridge.github.GitHubBootstrapReader
@@ -132,6 +137,19 @@ class BridgeGraph {
         audit = noopAuditSink,
         writes = writeCoordinator,
         policy = policyConfig,
+        clock = clock,
+    )
+
+    /**
+     * Sessions (S4), held in memory. The relay issuer is added when the relay client is
+     * composed (F1), so only local sessions can be created.
+     */
+    val sessionRepository: SessionRepository = InMemorySessionRepository()
+    val sessionService: SessionService = SessionService(
+        plans = sessionPlanService,
+        intake = taskIntake,
+        sessions = sessionRepository,
+        issuers = mapOf(PlanChannel.LOCAL to LocalBearerIssuer()),
         clock = clock,
     )
 
