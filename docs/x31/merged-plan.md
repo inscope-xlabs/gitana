@@ -500,6 +500,14 @@ command, 900 character URL, 512 commands per session. A per-session command `seq
 digest; the approved content is the dispatched content, and a moved head or file fails the write. Reads are links
 within the grant. No command cancels a committed request.
 
+> **E8 update (1 December 2026): Standard 1 implemented; acceptance still pending.** Phone-side link security is implemented to **Standard 1**, Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md):
+> - `CapabilityRegistry` issues single-use rolling capabilities (`cap_` + 22 base64url, 128-bit entropy) with a 10-minute lifetime and a binding tuple (session, grant digest, node, expected seq, permitted commands).
+> - Fresh presentation is accepted only when the binding matches; the capability is then consumed and the reply is cached on the phone.
+> - A byte-identical retry within 90 seconds returns the cached reply from the phone (never from the relay).
+> - Any other reuse returns `LINK_REUSE` with `suspendSession = true` so the session is suspended and the operator is alerted.
+> - Opening the bare current link (no `cmd`) consumes nothing.
+> Acceptance checks for E8 are Standard 2, Stage 5 work and are **not** delivered by this pass.
+>
 **E8. Link security** (XGN-29). Single-use rolling capabilities, 10 minute lifetime. A byte-identical retry within 90
 seconds returns the reply cached on the phone, never on the relay. Any other reuse suspends the session and alerts the
 operator. Opening the bare current link consumes nothing.
