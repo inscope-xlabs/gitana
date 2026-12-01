@@ -353,6 +353,15 @@ directory (removable) and refuse protected paths. Reject an unapproved repositor
 repository, a protected task branch or a protected task directory. The operator approves on the device; record a
 digest of the plan. Acceptance: a changed plan or task revision cannot use an earlier approval.
 
+> **S3 status (30 November 2026): Standard 1 implemented; acceptance still pending.**
+> `core:session/SessionBootstrapper.kt`, `BootstrapPolicy.kt`, `BootstrapResult.kt`, `TaskFile.kt`,
+> `core:ports/BootstrapReadPort.kt` and `github:GitHubBootstrapReader.kt` are implemented to **Standard 1**, Stages 1–3
+> of [`docs/Coding Standards.md`](../Coding%20Standards.md). Writes go through `RequestPipeline`; reconciliation is by
+> read-back in the bootstrapper, because the B9 reconciler is not wired. Bootstrap uses its own policy for its two
+> writes, because `PolicyEngineImpl` (B5) denies every request without a path, `create_branch` included. It cannot run
+> in the app until F1 joins the GitHub adapter and F3 provides the credential. The acceptance tests are Standard 2,
+> Stage 5 work.
+
 **S3. Bootstrap.** After approval, and with the operator as principal (S5 applies to agent requests only; the plan
 approval satisfies the approval gate): verify the repository is private and
 allow-listed; read the base head; create the task branch from it; commit `TASK.md`; read both back. Reuse

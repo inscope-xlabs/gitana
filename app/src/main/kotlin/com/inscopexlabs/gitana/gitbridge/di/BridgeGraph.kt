@@ -24,10 +24,12 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionPlanRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemoryTaskRepository
+import com.inscopexlabs.gitana.gitbridge.core.session.SessionBootstrapper
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanService
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskIntake
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskRepository
+import com.inscopexlabs.gitana.gitbridge.github.GitHubBootstrapReader
 import com.inscopexlabs.gitana.gitbridge.github.GitHubRepositoryInfoReader
 import com.inscopexlabs.gitana.gitbridge.github.client.GitHubHttpClient
 import com.inscopexlabs.gitana.gitbridge.local.KtorListenerFactory
@@ -88,11 +90,13 @@ class BridgeGraph {
      * Session planning (S2). Until the vault and policy storage exist (Phase F), the default
      * policy approves no repository and the credential store refuses every read.
      */
+    private val gitHubClient = GitHubHttpClient(credentialStore)
+
     val sessionPlanRepository: SessionPlanRepository = InMemorySessionPlanRepository()
     val sessionPlanService: SessionPlanService = SessionPlanService(
         intake = taskIntake,
         plans = sessionPlanRepository,
-        repositories = GitHubRepositoryInfoReader(GitHubHttpClient(credentialStore)),
+        repositories = GitHubRepositoryInfoReader(gitHubClient),
         policy = policyConfig,
         clock = clock,
     )
@@ -115,6 +119,21 @@ class BridgeGraph {
     private val noopAuditSink: AuditSink = object : AuditSink {
         override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
     }
+
+    /**
+     * Bootstrap (S3). Its writes use the same dispatch, audit and serialization as other
+     * requests; the dispatch adapter is joined to GitHub in F1.
+     */
+    val sessionBootstrapper: SessionBootstrapper = SessionBootstrapper(
+        plans = sessionPlanService,
+        intake = taskIntake,
+        reads = GitHubBootstrapReader(gitHubClient),
+        github = unconfiguredGitHubAdapter,
+        audit = noopAuditSink,
+        writes = writeCoordinator,
+        policy = policyConfig,
+        clock = clock,
+    )
 
     val requestPipeline: RequestPipeline = RequestPipeline(
         policyEngine = policyEngine,
