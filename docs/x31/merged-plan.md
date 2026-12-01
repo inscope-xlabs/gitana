@@ -372,6 +372,13 @@ otherwise stop for the operator. Never delete or force-update a branch. Acceptan
 foreign branch, public repository, and lost acknowledgement on each write. Any failure creates no session and no URL.
 Depends on S2, B1, B9, C1.
 
+> **S4 status (30 November 2026): Standard 1 implemented; acceptance still pending.** `core:session/Session.kt`,
+> `SessionRepository.kt`, `SessionService.kt`, `LocalBearerIssuer.kt`, `core:ports/SessionCredentialIssuer.kt` and
+> `relay:RelaySessionCredentialIssuer.kt` are implemented to **Standard 1**, Stages 1–3 of
+> [`docs/Coding Standards.md`](../Coding%20Standards.md). `SessionService.resolve` admits only an `ACTIVE` session;
+> no route calls it until S5, and the local routes still reject every request. Session end is S6. The acceptance tests
+> are Standard 2, Stage 5 work.
+
 **S4. Session and grant.** Only a successful S3 creates them. The grant fixes repository, task branch, task directory,
 base branch, operations, steps and limits. Issue the URL or bearer to the operator only. The session stays locked
 (`LOCKED` in this plan covers the states `CREATED` and `AWAITING_PIN`) until pairing is confirmed on the device. Acceptance: no agent route succeeds before `ACTIVE`.
