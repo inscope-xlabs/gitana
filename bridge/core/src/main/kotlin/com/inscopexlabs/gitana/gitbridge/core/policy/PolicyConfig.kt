@@ -2,6 +2,8 @@
 package com.inscopexlabs.gitana.gitbridge.core.policy
 
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 
 /**
@@ -43,6 +45,46 @@ data class PolicyConfig(
     }
 
     /**
+     * Validates all policy sub-components before persistence or activation.
+     * Returns [PolicyConfigValidationResult.Invalid] if any invariant is violated.
+     */
+    fun validate(): PolicyConfigValidationResult {
+        if (version < 0L) {
+            return PolicyConfigValidationResult.Invalid("PolicyConfig version must be >= 0, was $version")
+        }
+        for (entry in repositoryAllowList.entries) {
+            val check = RepositoryAllowList.canonicalize(entry.pattern)
+            if (check is RepoCanonicalizationResult.Rejected) {
+                return PolicyConfigValidationResult.Invalid(check.reason)
+            }
+        }
+        for (rule in protectedPaths.rules) {
+            if (rule.pattern.isBlank() || rule.pattern.startsWith('/')) {
+                return PolicyConfigValidationResult.Invalid(
+                    "Invalid protected path rule pattern '${rule.pattern}'",
+                )
+            }
+        }
+        for (rule in branchRules.rules) {
+            if (rule.pattern.isBlank() || rule.pattern.startsWith('/') || rule.pattern.endsWith('/')) {
+                return PolicyConfigValidationResult.Invalid(
+                    "Invalid branch rule pattern '${rule.pattern}'",
+                )
+            }
+        }
+        for (rule in confirmationRules.rules) {
+            if (rule.operation.isBlank() ||
+                com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation.fromWireName(rule.operation) == null
+            ) {
+                return PolicyConfigValidationResult.Invalid(
+                    "Unknown confirmation rule operation '${rule.operation}'",
+                )
+            }
+        }
+        return PolicyConfigValidationResult.Valid
+    }
+
+    /**
      * Produces a new config with the given overrides applied and the version
      * incremented. Used by the operator‑facing write path in B11.
      *
@@ -73,7 +115,7 @@ data class PolicyConfig(
          * Safe, working default that a fresh installation starts with.
          *
          *  - Empty allow‑list     → bridge cannot act until configured
-         *  - Default protected paths (`.git/&#42;&#42;`, workflows, …)
+         *  - Default protected paths (`.git/&#42;&#42;`, `.gitana/&#42;&#42;`, workflows, …)
          *  - Default branch rules (main/master/release/&#42;/hotfix/&#42; need approval)
          *  - Default resource limits
          *
@@ -90,6 +132,14 @@ data class PolicyConfig(
             updatedAt = now,
         )
     }
+}
+
+sealed class PolicyConfigValidationResult {
+    object Valid : PolicyConfigValidationResult()
+    data class Invalid(
+        val reason: String,
+        val errorCode: ErrorCode = ErrorCode.VALIDATION_FAILED,
+    ) : PolicyConfigValidationResult()
 }
 
 /** Result of a load/save round‑trip through [PolicyConfigSource]. */
@@ -109,16 +159,58 @@ sealed class PolicyConfigLoadResult {
 
 /**
  * Persistence contract for [PolicyConfig]. B4 declares the shape; B11 provides
- * the real `PolicyDataStore` implementation that backs it with
- * `storage:request/RequestRecordDao`.
+ * the real `PolicyDataStore` implementation backed by DataStore.
  *
- * `save()` is expected to be **compare‑and‑swap** on `config.version`: if the
+ * `save()` enforces validation and **compare‑and‑swap** on `config.version`: if the
  * persisted version is not `config.version - 1`, save returns
  * `Failed(errorCode = POLICY_DENIED, reason = "version conflict")`.
  */
 interface PolicyConfigSource {
     suspend fun load(): PolicyConfigLoadResult
     suspend fun save(config: PolicyConfig): PolicyConfigLoadResult
+}
+
+/**
+ * Non-durable in-memory reference implementation of [PolicyConfigSource] used by
+ * unit tests and pre-B11 wiring. Durable DataStore persistence lives in B11.
+ */
+class InMemoryPolicyConfigSource(
+    initial: PolicyConfig = PolicyConfig.default(),
+) : PolicyConfigSource {
+    private val mutex = Mutex()
+    private var current: PolicyConfig = initial
+
+    init {
+        val validation = initial.validate()
+        require(validation is PolicyConfigValidationResult.Valid) {
+            (validation as PolicyConfigValidationResult.Invalid).reason
+        }
+    }
+
+    override suspend fun load(): PolicyConfigLoadResult = mutex.withLock {
+        PolicyConfigLoadResult.Ok(current)
+    }
+
+    override suspend fun save(config: PolicyConfig): PolicyConfigLoadResult = mutex.withLock {
+        val validation = config.validate()
+        if (validation is PolicyConfigValidationResult.Invalid) {
+            return@withLock PolicyConfigLoadResult.Failed(validation.reason, validation.errorCode)
+        }
+        if (config.version < 1L) {
+            return@withLock PolicyConfigLoadResult.Failed(
+                reason = "PolicyConfig updates must increment version via withChanges()",
+                errorCode = ErrorCode.VALIDATION_FAILED,
+            )
+        }
+        if (current.version != config.version - 1L) {
+            return@withLock PolicyConfigLoadResult.Failed(
+                reason = "Version conflict: expected persisted version ${config.version - 1L}, found ${current.version}",
+                errorCode = ErrorCode.POLICY_DENIED,
+            )
+        }
+        current = config
+        PolicyConfigLoadResult.Ok(current)
+    }
 }
 
 // ---------------------------------------------------------------------

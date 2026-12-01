@@ -10,6 +10,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.CreateBranchArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.DeleteFileArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ReadFileArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
@@ -36,6 +37,7 @@ class RequestPipeline(
     private val writeCoordinator: WriteCoordinator,
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val pathNormalizer: PathNormalizer = PathNormalizer(),
+    private val sessionActiveProvider: () -> Boolean = { false },
 ) {
 
     enum class TransitionOutcome {
@@ -94,7 +96,11 @@ class RequestPipeline(
             null
         }
 
-        val policyDecision = policyEngine.evaluate(request, canonicalPath)
+        val policyDecision = policyEngine.evaluate(
+            request = request,
+            canonicalPath = canonicalPath,
+            sessionActive = sessionActiveProvider(),
+        )
         currentCoroutineContext().ensureActive()
         if (!policyDecision.allowed) {
             return PipelineResult.Reject(policyDecision.reason, policyDecision.errorCode)
@@ -235,9 +241,9 @@ class RequestPipeline(
     }
 
     private fun extractPath(request: RequestEnvelope): String? = when (val args = request.arguments) {
-        is ReadFileArgs -> args.path
-        is WriteFileArgs -> args.path
-        is DeleteFileArgs -> args.path
+        is ReadFileArgs -> if (request.operation == ToolOperation.READ_FILE) args.path else null
+        is WriteFileArgs -> if (request.operation == ToolOperation.WRITE_FILE) args.path else null
+        is DeleteFileArgs -> if (request.operation == ToolOperation.DELETE_FILE) args.path else null
         else -> null
     }
 }

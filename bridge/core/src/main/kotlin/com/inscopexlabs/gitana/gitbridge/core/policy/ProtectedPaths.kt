@@ -18,6 +18,9 @@ data class ProtectedPathRule(
 ) {
     init {
         require(pattern.isNotBlank()) { "Protected path pattern must not be blank" }
+        require(pattern.none { it.code in 0x00..0x1f || it.code == 0x7f || it == '\\' }) {
+            "Protected path pattern contains invalid characters: '$pattern'"
+        }
     }
 }
 
@@ -48,9 +51,11 @@ class ProtectedPaths(
     rules: List<ProtectedPathRule> = DEFAULT_RULES,
     private val pathNormalizer: PathNormalizer = PathNormalizer(),
 ) {
+    val rules: List<ProtectedPathRule> = rules.toList()
+
     // Pre-compile in deterministic rank/pattern order so evaluation is permutation-invariant.
     private val compiled: List<Pair<Regex, ProtectedPathRule>> =
-        rules
+        this.rules
             .sortedWith(
                 compareByDescending<ProtectedPathRule> { it.mode.rank() }
                     .thenBy { it.pattern }

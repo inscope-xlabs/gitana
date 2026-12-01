@@ -8,29 +8,39 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.CreatePullRequestArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.DeleteFileArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ListBranchesArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ReadFileArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolArguments
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import kotlinx.coroutines.CancellationException
 
 /**
- * Standard 1 – Stage 1: Happy‑path decisions for allow‑listed repos, safe
- *                       paths, safe branches and read operations.
- * Standard 1 – Stage 2: Aggregates the four policy subsystems declared in
- *                       B3/B4 plus ConfirmationRules. State (PolicyConfig)
- *                       is supplied via a provider so hot‑reloads are honoured
- *                       on every call.
- * Standard 1 – Stage 3: Every subsystem's rejection branch is honoured:
- *                       allow‑list Denied, protected‑path Blocked, branch
- *                       Blocked, operation Blocked. Null/blank path or
- *                       operation is never allowed. Unexpected exceptions are
- *                       caught and mapped to `allowed = false`.
+ * Standard 1 – Stage 1: Happy-path decisions for allow-listed repos, safe paths,
+ *                       safe branches, and pathless operations.
+ * Standard 1 – Stage 2: Enforces the deterministic 6-step B5 evaluation sequence:
+ *                       1. Repository allow-list
+ *                       2. Path normalization (when operation requires a path)
+ *                       3. Protected branch rules
+ *                       4. Protected path rules (when operation requires a path)
+ *                       5. Operation permission
+ *                       6. Confirmation requirement (including active-session mutations)
+ * Standard 1 – Stage 3: Fail-closed handling for unapproved/malformed repos,
+ *                       unknown/blank operations, mismatched operation/arguments,
+ *                       missing/invalid paths on path-dependent ops, blocked branches,
+ *                       blocked paths, blocked ops, and unexpected exceptions.
  */
 interface PolicyEngine {
     /**
-     * Returns a [PolicyDecision] for [request] given its already‑canonicalized
-     * path. Callers (B1) are expected to run `PathNormalizer` first; a null or
-     * blank [canonicalPath] is nevertheless rejected defensively.
+     * Evaluates [request] with [sessionActive] defaulting to `false`.
+     * Callers inside an active task session (`RTB-D20`) should call the
+     * 3-parameter overload so session mutation approval rules apply.
      */
     suspend fun evaluate(request: RequestEnvelope, canonicalPath: String?): PolicyDecision
+
+    suspend fun evaluate(
+        request: RequestEnvelope,
+        canonicalPath: String?,
+        sessionActive: Boolean,
+    ): PolicyDecision = evaluate(request, canonicalPath)
 }
 
 data class PolicyDecision(
@@ -42,13 +52,22 @@ data class PolicyDecision(
 
 class PolicyEngineImpl(
     private val configProvider: () -> PolicyConfig,
+    private val pathNormalizer: PathNormalizer,
 ) : PolicyEngine {
+
+    constructor(configProvider: () -> PolicyConfig) : this(configProvider, PathNormalizer())
 
     override suspend fun evaluate(
         request: RequestEnvelope,
         canonicalPath: String?,
+    ): PolicyDecision = evaluate(request, canonicalPath, sessionActive = false)
+
+    override suspend fun evaluate(
+        request: RequestEnvelope,
+        canonicalPath: String?,
+        sessionActive: Boolean,
     ): PolicyDecision = try {
-        evaluateInternal(request, canonicalPath)
+        evaluateInternal(request, canonicalPath, sessionActive)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -59,47 +78,108 @@ class PolicyEngineImpl(
         )
     }
 
+    /**
+     * Evaluates a raw wire operation request before/without `ToolOperation` enum binding,
+     * ensuring unknown or blank wire operations always fail closed and are never allowed
+     * or forwarded for approval.
+     */
+    fun evaluateWireOperation(
+        operationWireName: String?,
+        repo: String?,
+        rawPath: String? = null,
+        branch: String? = null,
+        sessionActive: Boolean = false,
+    ): PolicyDecision = try {
+        val config = configProvider()
+
+        // 1. Repository allow-list (fail-closed).
+        when (val allow = config.repositoryAllowList.evaluate(repo)) {
+            is AllowListDecision.Denied -> return deny(allow.reason, allow.errorCode)
+            AllowListDecision.Allowed -> Unit
+        }
+
+        if (operationWireName.isNullOrBlank()) {
+            return deny("Operation must not be null or blank", ErrorCode.VALIDATION_FAILED)
+        }
+        val operation = ToolOperation.fromWireName(operationWireName)
+            ?: return deny(
+                "Unknown operation '$operationWireName' is denied",
+                ErrorCode.VALIDATION_FAILED,
+            )
+
+        if (operation == ToolOperation.LIST_BRANCHES && branch != null) {
+            return deny(
+                "Operation '${operation.wireName}' does not accept a target branch",
+                ErrorCode.VALIDATION_FAILED,
+            )
+        }
+
+        evaluateParsed(
+            config = config,
+            operation = operation,
+            rawOrCanonicalPath = rawPath,
+            branch = branch,
+            sessionActive = sessionActive,
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        deny(
+            reason = "Policy evaluation failed: ${e.message ?: e::class.simpleName}",
+            code = ErrorCode.INTERNAL,
+        )
+    }
+
     private fun evaluateInternal(
         request: RequestEnvelope,
         canonicalPath: String?,
+        sessionActive: Boolean,
     ): PolicyDecision {
         val config = configProvider()
 
-        // 1. Allow-list (fail-closed in RepositoryAllowList).
+        // 1. Repository allow-list (fail-closed in RepositoryAllowList).
         when (val allow = config.repositoryAllowList.evaluate(request.arguments.repo)) {
             is AllowListDecision.Denied -> return deny(allow.reason, allow.errorCode)
-            AllowListDecision.Allowed   -> Unit
+            AllowListDecision.Allowed -> Unit
         }
 
-        // 2. Canonical path must be present (B1 short-circuits earlier;
-        //    this is the defensive re-check required by Standard 1 Stage 3).
-        if (canonicalPath.isNullOrBlank()) {
-            return deny("Path could not be canonicalized", ErrorCode.VALIDATION_FAILED)
+        // Validate operation <-> arguments pairing and contract invariants.
+        val argError = validateOperationAndArguments(request.operation, request.arguments)
+        if (argError != null) {
+            return deny(argError, ErrorCode.VALIDATION_FAILED)
         }
 
-        // 3. Operation-level confirmation.
-        val confirmation = config.confirmationRules.evaluate(request.operation.wireName)
-        if (confirmation is ConfirmationDecision.Blocked) {
-            return deny(
-                "Operation '${request.operation.wireName}' is blocked: ${confirmation.rule.reason}",
-                ErrorCode.POLICY_DENIED,
-            )
+        return evaluateParsed(
+            config = config,
+            operation = request.operation,
+            rawOrCanonicalPath = canonicalPath,
+            branch = extractTargetBranch(request),
+            sessionActive = sessionActive,
+        )
+    }
+
+    private fun evaluateParsed(
+        config: PolicyConfig,
+        operation: ToolOperation,
+        rawOrCanonicalPath: String?,
+        branch: String?,
+        sessionActive: Boolean,
+    ): PolicyDecision {
+        // 2. Path normalization when the operation requires a path.
+        val effectivePath: String? = if (requiresPath(operation)) {
+            if (rawOrCanonicalPath.isNullOrBlank()) {
+                return deny("Path is required and could not be canonicalized", ErrorCode.VALIDATION_FAILED)
+            }
+            when (val normalized = pathNormalizer.normalize(rawOrCanonicalPath)) {
+                is PathNormalizationResult.Normalized -> normalized.path
+                is PathNormalizationResult.Rejected -> return deny(normalized.reason, normalized.errorCode)
+            }
+        } else {
+            null
         }
 
-        // 4. Protected paths.
-        val pathDecision = config.protectedPaths.evaluate(canonicalPath)
-        if (pathDecision is ProtectionDecision.Protected &&
-            pathDecision.rule.mode == ProtectionMode.BLOCKED
-        ) {
-            return deny(
-                "Path '$canonicalPath' is blocked: ${pathDecision.rule.reason}",
-                ErrorCode.POLICY_DENIED,
-            )
-        }
-
-        // 5. Branch rules.
+        // 3. Protected branch rules.
         var branchRequiresApproval = false
-        val branch = extractBranch(request)
         if (branch != null) {
             val level = when (val bd = config.branchRules.evaluate(branch)) {
                 is BranchDecision.Matched -> bd.level
@@ -111,18 +191,40 @@ class PolicyEngineImpl(
                     ErrorCode.POLICY_DENIED,
                 )
                 BranchProtectionLevel.REQUIRES_APPROVAL -> branchRequiresApproval = true
-                BranchProtectionLevel.ALLOWED           -> Unit
+                BranchProtectionLevel.ALLOWED -> Unit
             }
         }
 
-        // 6. Aggregate the approval requirement across all three sources.
-        val operationRequiresApproval = confirmation is ConfirmationDecision.RequiresConfirmation
-        val pathRequiresApproval =
-            pathDecision is ProtectionDecision.Protected &&
-                pathDecision.rule.mode == ProtectionMode.REQUIRES_APPROVAL
+        // 4. Protected paths when the operation is path-dependent.
+        var pathRequiresApproval = false
+        if (effectivePath != null) {
+            val pathDecision = config.protectedPaths.evaluate(effectivePath)
+            if (pathDecision is ProtectionDecision.Protected) {
+                when (pathDecision.rule.mode) {
+                    ProtectionMode.BLOCKED -> return deny(
+                        "Path '$effectivePath' is blocked: ${pathDecision.rule.reason}",
+                        ErrorCode.POLICY_DENIED,
+                    )
+                    ProtectionMode.REQUIRES_APPROVAL -> pathRequiresApproval = true
+                    ProtectionMode.ALLOWED -> Unit
+                }
+            }
+        }
 
+        // 5. Operation permission (blocked/unknown operations denied before approval gating).
+        val confirmation = config.confirmationRules.evaluate(operation.wireName)
+        if (confirmation is ConfirmationDecision.Blocked) {
+            return deny(
+                "Operation '${operation.wireName}' is blocked: ${confirmation.rule.reason}",
+                ErrorCode.POLICY_DENIED,
+            )
+        }
+
+        // 6. Confirmation requirement (operation rules + path + branch + active session mutations).
+        val operationRequiresApproval = confirmation is ConfirmationDecision.RequiresConfirmation
+        val sessionRequiresApproval = sessionActive && operation.mutating
         val requiresApproval =
-            operationRequiresApproval || pathRequiresApproval || branchRequiresApproval
+            operationRequiresApproval || pathRequiresApproval || branchRequiresApproval || sessionRequiresApproval
 
         return if (requiresApproval) {
             PolicyDecision(
@@ -132,6 +234,7 @@ class PolicyEngineImpl(
                     operationRequiresApproval = operationRequiresApproval,
                     pathRequiresApproval = pathRequiresApproval,
                     branchRequiresApproval = branchRequiresApproval,
+                    sessionRequiresApproval = sessionRequiresApproval,
                 ),
             )
         } else {
@@ -139,7 +242,73 @@ class PolicyEngineImpl(
         }
     }
 
-    private fun extractBranch(request: RequestEnvelope): String? = when (val args = request.arguments) {
+    private fun validateOperationAndArguments(
+        operation: ToolOperation,
+        arguments: ToolArguments,
+    ): String? = when (operation) {
+        ToolOperation.LIST_BRANCHES -> when (arguments) {
+            !is ListBranchesArgs ->
+                "Arguments '${arguments::class.simpleName}' are incompatible with operation '${operation.wireName}'"
+            else -> {
+                val page = arguments.page
+                val perPage = arguments.perPage
+                when {
+                    page != null && page < 1 -> "list_branches page must be >= 1"
+                    perPage != null && perPage !in 1..100 -> "list_branches per_page must be in 1..100"
+                    else -> null
+                }
+            }
+        }
+
+        ToolOperation.CREATE_BRANCH -> when (arguments) {
+            !is CreateBranchArgs ->
+                "Arguments '${arguments::class.simpleName}' are incompatible with operation '${operation.wireName}'"
+            else -> when {
+                !isValidBranchName(arguments.base) ->
+                    "Invalid base branch '${arguments.base}' for create_branch"
+                else -> null
+            }
+        }
+
+        ToolOperation.READ_FILE -> if (arguments !is ReadFileArgs) {
+            "Arguments '${arguments::class.simpleName}' are incompatible with operation '${operation.wireName}'"
+        } else {
+            null
+        }
+
+        ToolOperation.WRITE_FILE -> when (arguments) {
+            !is WriteFileArgs ->
+                "Arguments '${arguments::class.simpleName}' are incompatible with operation '${operation.wireName}'"
+            else -> if (arguments.message.isBlank()) {
+                "Commit message must not be blank for write_file"
+            } else {
+                null
+            }
+        }
+
+        ToolOperation.DELETE_FILE -> when (arguments) {
+            !is DeleteFileArgs ->
+                "Arguments '${arguments::class.simpleName}' are incompatible with operation '${operation.wireName}'"
+            else -> if (arguments.message.isBlank()) {
+                "Commit message must not be blank for delete_file"
+            } else {
+                null
+            }
+        }
+
+        ToolOperation.CREATE_PULL_REQUEST -> when (arguments) {
+            !is CreatePullRequestArgs ->
+                "Arguments '${arguments::class.simpleName}' are incompatible with operation '${operation.wireName}'"
+            else -> when {
+                arguments.title.isBlank() -> "Pull request title must not be blank"
+                !isValidPullRequestHead(arguments.head) ->
+                    "Invalid pull request head '${arguments.head}'"
+                else -> null
+            }
+        }
+    }
+
+    private fun extractTargetBranch(request: RequestEnvelope): String? = when (val args = request.arguments) {
         is ReadFileArgs -> args.ref
         is WriteFileArgs -> args.branch
         is DeleteFileArgs -> args.branch
@@ -159,9 +328,42 @@ class PolicyEngineImpl(
         operationRequiresApproval: Boolean,
         pathRequiresApproval: Boolean,
         branchRequiresApproval: Boolean,
+        sessionRequiresApproval: Boolean,
     ): String = buildList {
         if (operationRequiresApproval) add("operation requires confirmation")
-        if (pathRequiresApproval)      add("protected path requires approval")
-        if (branchRequiresApproval)    add("branch requires approval")
+        if (pathRequiresApproval) add("protected path requires approval")
+        if (branchRequiresApproval) add("branch requires approval")
+        if (sessionRequiresApproval) add("active session requires approval for mutations")
     }.joinToString("; ")
+
+    companion object {
+        private val VALID_BRANCH_REGEX = Regex(
+            "^(?!/)(?!.*//)(?!.*\\.\\.)(?!.*@\\{)(?!.*[\\x00-\\x20\\x7f~^:?*\\[\\\\])(?!.*(?:^|/)\\.)(?!.*\\.lock(?:/|$))(?!.*[/.]$)(?!@$).+$",
+        )
+        private val QUALIFIED_PR_HEAD_REGEX = Regex(
+            "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?:(?!/)(?!.*//)(?!.*\\.\\.)(?!.*@\\{)(?!.*[\\x00-\\x20\\x7f~^:?*\\[\\\\])(?!.*(?:^|/)\\.)(?!.*\\.lock(?:/|$))(?!.*[/.]$)(?!@$).+$",
+        )
+
+        /** True only for operations that operate on a repository file path. */
+        fun requiresPath(operation: ToolOperation): Boolean = when (operation) {
+            ToolOperation.READ_FILE,
+            ToolOperation.WRITE_FILE,
+            ToolOperation.DELETE_FILE -> true
+
+            ToolOperation.LIST_BRANCHES,
+            ToolOperation.CREATE_BRANCH,
+            ToolOperation.CREATE_PULL_REQUEST -> false
+        }
+
+        private fun isValidBranchName(branch: String): Boolean {
+            if (branch.isBlank() || branch.length > 255) return false
+            val stripped = branch.removePrefix("refs/heads/")
+            return VALID_BRANCH_REGEX.matches(stripped)
+        }
+
+        private fun isValidPullRequestHead(head: String): Boolean {
+            if (head.isBlank() || head.length > 295) return false
+            return VALID_BRANCH_REGEX.matches(head) || QUALIFIED_PR_HEAD_REGEX.matches(head)
+        }
+    }
 }

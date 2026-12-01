@@ -15,5 +15,7 @@ android {
 dependencies {
   implementation(project(":bridge:contracts"))
   implementation(project(":bridge:core"))
+  implementation(libs.kotlinx.coroutines.core)
   testImplementation(libs.junit)
+  testImplementation(libs.kotlinx.coroutines.test)
 }

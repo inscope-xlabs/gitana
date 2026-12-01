@@ -19,6 +19,9 @@ data class BranchRule(
 ) {
     init {
         require(pattern.isNotBlank()) { "Branch pattern must not be blank" }
+        require(pattern.none { it.isWhitespace() || it.code in 0x00..0x1f || it.code == 0x7f || it == '\\' }) {
+            "Branch pattern contains invalid characters: '$pattern'"
+        }
     }
 }
 
@@ -41,11 +44,13 @@ sealed class BranchDecision {
 
 class BranchRules(
     rules: List<BranchRule> = DEFAULT_RULES,
-    private val defaultLevel: BranchProtectionLevel = BranchProtectionLevel.ALLOWED,
+    val defaultLevel: BranchProtectionLevel = BranchProtectionLevel.ALLOWED,
 ) {
+    val rules: List<BranchRule> = rules.toList()
+
     // Deterministic rank/pattern ordering makes evaluation permutation-invariant.
     private val compiled: List<Pair<Regex, BranchRule>> =
-        rules
+        this.rules
             .sortedWith(
                 compareByDescending<BranchRule> { it.level.rank() }
                     .thenBy { it.pattern }

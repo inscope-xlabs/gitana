@@ -79,4 +79,5 @@ dependencies {
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.kotlinx.coroutines.android)
   testImplementation(libs.junit)
+  testImplementation(libs.kotlinx.coroutines.test)
 }

@@ -1,0 +1,122 @@
+package com.inscopexlabs.gitana.gitbridge.storage.policy
+
+import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
+import com.inscopexlabs.gitana.gitbridge.core.policy.AllowListDecision
+import com.inscopexlabs.gitana.gitbridge.core.policy.BranchProtectionLevel
+import com.inscopexlabs.gitana.gitbridge.core.policy.BranchRule
+import com.inscopexlabs.gitana.gitbridge.core.policy.BranchRules
+import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyConfig
+import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyConfigLoadResult
+import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectedPathRule
+import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectedPaths
+import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectionDecision
+import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectionMode
+import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowList
+import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowListEntry
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+
+class PolicyDataStoreTest {
+
+    @Test
+    fun `uninitialized store loads safe fail-closed default PolicyConfig`() = runTest {
+        val store = PolicyDataStore()
+        val loaded = store.load()
+        assertTrue(loaded is PolicyConfigLoadResult.Ok)
+        val config = (loaded as PolicyConfigLoadResult.Ok).config
+        assertEquals(0L, config.version)
+        assertTrue(config.repositoryAllowList.isEmpty())
+        assertTrue(config.repositoryAllowList.evaluate("Example-Org/Sandbox") is AllowListDecision.Denied)
+    }
+
+    @Test
+    fun `saved PolicyConfig survives store recreation with canonical allow list and rules intact`() = runTest {
+        val backing = InMemoryPolicySnapshotStore()
+        val writer = PolicyDataStore(backing)
+        val initial = (writer.load() as PolicyConfigLoadResult.Ok).config
+        val updated = initial.withChanges(
+            repositoryAllowList = RepositoryAllowList(
+                listOf(RepositoryAllowListEntry("Example-Org/Sandbox", note = "Primary sandbox")),
+            ),
+            protectedPaths = ProtectedPaths(
+                rules = ProtectedPaths.DEFAULT_RULES + ProtectedPathRule("infra/**", "Infra lock", ProtectionMode.BLOCKED),
+            ),
+            branchRules = BranchRules(
+                rules = BranchRules.DEFAULT_RULES + BranchRule("prod/*", BranchProtectionLevel.BLOCKED, "Prod frozen"),
+            ),
+            now = Instant.ofEpochMilli(1_700_000_000_000L),
+        )
+
+        val saveResult = writer.save(updated)
+        assertTrue(saveResult is PolicyConfigLoadResult.Ok)
+
+        // Recreate PolicyDataStore over the same backing store to verify round-trip decode.
+        val reader = PolicyDataStore(backing)
+        val reloadedResult = reader.load()
+        assertTrue(reloadedResult is PolicyConfigLoadResult.Ok)
+        val reloaded = (reloadedResult as PolicyConfigLoadResult.Ok).config
+
+        assertEquals(1L, reloaded.version)
+        assertEquals(Instant.ofEpochMilli(1_700_000_000_000L), reloaded.updatedAt)
+        assertEquals(setOf("example-org/sandbox"), reloaded.repositoryAllowList.canonicalRepositories)
+        assertEquals(AllowListDecision.Allowed, reloaded.repositoryAllowList.evaluate("Example-Org/Sandbox"))
+        assertEquals(
+            ProtectionMode.BLOCKED,
+            (reloaded.protectedPaths.evaluate("infra/main.tf") as ProtectionDecision.Protected).rule.mode,
+        )
+        assertEquals(
+            BranchProtectionLevel.BLOCKED,
+            reloaded.branchRules.evaluate("prod/release").level,
+        )
+    }
+
+    @Test
+    fun `invalid config and version conflicts are rejected without mutating stored state`() = runTest {
+        val store = PolicyDataStore()
+        val v0 = (store.load() as PolicyConfigLoadResult.Ok).config
+
+        val invalid = v0.withChanges(
+            protectedPaths = ProtectedPaths(
+                rules = listOf(ProtectedPathRule("/abs/secret", "Invalid leading slash", ProtectionMode.BLOCKED)),
+            ),
+        )
+        val invalidSave = store.save(invalid)
+        assertTrue(invalidSave is PolicyConfigLoadResult.Failed)
+        assertEquals(ErrorCode.VALIDATION_FAILED, (invalidSave as PolicyConfigLoadResult.Failed).errorCode)
+
+        val v1 = v0.withChanges(
+            repositoryAllowList = RepositoryAllowList(listOf(RepositoryAllowListEntry("Example-Org/Sandbox"))),
+        )
+        assertTrue(store.save(v1) is PolicyConfigLoadResult.Ok)
+
+        val stale = v0.withChanges(
+            repositoryAllowList = RepositoryAllowList(listOf(RepositoryAllowListEntry("Other/Repo"))),
+        )
+        val conflict = store.save(stale)
+        assertTrue(conflict is PolicyConfigLoadResult.Failed)
+        assertEquals(ErrorCode.POLICY_DENIED, (conflict as PolicyConfigLoadResult.Failed).errorCode)
+
+        val current = (store.load() as PolicyConfigLoadResult.Ok).config
+        assertEquals(1L, current.version)
+        assertEquals(AllowListDecision.Allowed, current.repositoryAllowList.evaluate("example-org/sandbox"))
+    }
+
+    @Test
+    fun `corrupt persisted payload fails closed instead of silently falling back`() = runTest {
+        val corruptBacking = InMemoryPolicySnapshotStore("schema=99\nversion=broken\n")
+        val store = PolicyDataStore(corruptBacking)
+
+        val loaded = store.load()
+        assertTrue(loaded is PolicyConfigLoadResult.Failed)
+        assertEquals(ErrorCode.VALIDATION_FAILED, (loaded as PolicyConfigLoadResult.Failed).errorCode)
+    }
+}
+
+private val com.inscopexlabs.gitana.gitbridge.core.policy.BranchDecision.level: BranchProtectionLevel
+    get() = when (this) {
+        is com.inscopexlabs.gitana.gitbridge.core.policy.BranchDecision.Matched -> level
+        is com.inscopexlabs.gitana.gitbridge.core.policy.BranchDecision.Default -> level
+    }
