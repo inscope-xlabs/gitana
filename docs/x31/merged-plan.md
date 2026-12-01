@@ -418,7 +418,16 @@ The branch and pull request remain. Acceptance: tests for each, including revoca
 > duplicate is reported as the new non-fatal `RelayFailure.DuplicateFrame`. Requested directly by the owner for E4
 > only; AUTH-2 otherwise stands, as for C1. **O5 and O6 remain drafts the owner has not approved**; this pass
 > implements them as drafted, so a change to either draft changes this work. The acceptance checks for E4 are
-> Standard 2, Stage 5 work and are **not** delivered by this pass. E5 (`RelayPrincipalMapper.kt`) is untouched.
+> Standard 2, Stage 5 work and are **not** delivered by this pass.
+>
+> **E5 update (1 December 2026): Standard 1 implemented; acceptance still pending.** `RelayPrincipalMapper.kt` is
+> implemented to **Standard 1**, Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md): the mapper is the
+> only place a relay `principal_assertion` or a session-derived identity becomes a canonical `Principal`. An assertion
+> maps to `relay-agent:<agent_id>` with transport `RELAY`; scopes are returned as advisory only and never authorize.
+> Navigation frames must not carry an assertion — the phone supplies the principal from its own session record
+> (RTB-32, RTB-D22, 6b#24). Missing or malformed assertions, untrusted `asserted_by`, forbidden navigation assertions
+> and missing session principals are refused. Requested as Phase E work under AUTH-2. The acceptance checks for E5 are
+> Standard 2, Stage 5 work and are **not** delivered by this pass.
 
 Path B is end to end only when all three parts exist: the relay service, the phone's relay client and the phone's
 navigation adapter. XGN module references show the source of each rule.
