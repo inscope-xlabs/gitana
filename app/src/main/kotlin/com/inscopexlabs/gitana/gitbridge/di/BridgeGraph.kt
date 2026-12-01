@@ -5,7 +5,6 @@ import com.inscopexlabs.gitana.gitbridge.approval.AndroidApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalCoordinator
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotificationReceiver
-import com.inscopexlabs.gitana.gitbridge.approval.NoOpApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.contracts.credential.CredentialClass
 import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
 import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
@@ -49,8 +48,19 @@ import com.inscopexlabs.gitana.gitbridge.local.LocalServer
 /**
  * Manual DI composition root. One coordinator and one BridgeService instance are
  * shared across transports; local transport does not depend on relay (RTB-29).
+ *
+ * Standard 2 – Stage 4: The graph builds no scope and launches nothing; every
+ *                       collaborator it creates runs in the scope of whoever calls
+ *                       it. It holds only the application context, never an
+ *                       Activity, so the graph can outlive a screen.
+ * Standard 2 – Stage 5: The graph is the one place a dependency is bound. The
+ *                       clock, the notifier, the policy source and the transports
+ *                       are all supplied here, and nothing below reads a global:
+ *                       the approval coordinator always gets a real notifier, and
+ *                       the pipeline and the service always get the injected
+ *                       clock.
  */
-class BridgeGraph(context: Context? = null) {
+class BridgeGraph(context: Context) {
     val clock: ClockPort = object : ClockPort {
         override fun nowMillis(): Long = System.currentTimeMillis()
     }
@@ -60,15 +70,11 @@ class BridgeGraph(context: Context? = null) {
 
     val policyEngine: PolicyEngine = PolicyEngineImpl(policyConfig)
 
-    val approvalNotifier: ApprovalNotifier = if (context != null) {
-        AndroidApprovalNotifier(context, clockMillis = clock::nowMillis)
-    } else {
-        NoOpApprovalNotifier
-    }
+    val approvalNotifier: ApprovalNotifier = AndroidApprovalNotifier(context, clock = clock)
 
     val approvalCoordinator: ApprovalCoordinator = ApprovalCoordinator(
         notifier = approvalNotifier,
-        clockMillis = clock::nowMillis,
+        clock = clock,
     )
     val approvalGate: ApprovalGate = approvalCoordinator
     val approvalNotificationReceiver: ApprovalNotificationReceiver =
@@ -172,12 +178,12 @@ class BridgeGraph(context: Context? = null) {
         githubAdapter = unconfiguredGitHubAdapter,
         auditSink = noopAuditSink,
         writeCoordinator = writeCoordinator,
-        clockMillis = clock::nowMillis,
+        clock = clock,
     )
 
     val bridgeService: BridgeService = BridgeService(
         pipeline = requestPipeline,
-        clockMillis = clock::nowMillis,
+        clock = clock,
     ).also { service ->
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
     }

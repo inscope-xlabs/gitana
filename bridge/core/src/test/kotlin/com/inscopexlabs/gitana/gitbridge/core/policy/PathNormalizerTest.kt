@@ -16,6 +16,8 @@ import com.inscopexlabs.gitana.gitbridge.core.application.BridgeService
 import com.inscopexlabs.gitana.gitbridge.core.application.GitHubAdapter
 import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryWriteCoordinator
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.ports.TestClock
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
 import kotlinx.coroutines.test.runTest
@@ -231,8 +233,9 @@ class PathNormalizerTest {
     fun `RequestPipeline consumes shared RTB-49 PathNormalizer semantics`() = runTest {
         val policySeenPath = AtomicReference<String?>()
         val adapterSeenPath = AtomicReference<String?>()
-        val service = BridgeService(
-            RequestPipeline(
+        val clock = TestClock()
+        val service = bridgeService(
+            pipeline = RequestPipeline(
                 policyEngine = object : PolicyEngine {
                     override suspend fun evaluate(
                         request: RequestEnvelope,
@@ -261,7 +264,9 @@ class PathNormalizerTest {
                     override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
                 },
                 writeCoordinator = InMemoryWriteCoordinator(),
+                clock = clock,
             ),
+            clock = clock,
         )
 
         // In-bounds '..' and NFD Unicode are normalized cleanly and shared identically
@@ -327,4 +332,13 @@ class PathNormalizerTest {
         val result = assertIs<PathNormalizationResult.Rejected>(sut.normalize(input))
         assertEquals(ErrorCode.VALIDATION_FAILED, result.errorCode)
     }
+
+    /**
+     * Builds a service over [pipeline] with one clock, so the service and the
+     * pipeline always read the same time.
+     */
+    private fun bridgeService(
+        pipeline: RequestPipeline,
+        clock: ClockPort = TestClock(),
+    ): BridgeService = BridgeService(pipeline = pipeline, clock = clock)
 }

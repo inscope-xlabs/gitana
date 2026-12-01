@@ -1,13 +1,16 @@
 package com.inscopexlabs.gitana.gitbridge.core.policy
 
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RepositoryAllowListAndPolicyConfigTest {
 
     @Test
@@ -135,7 +138,7 @@ class RepositoryAllowListAndPolicyConfigTest {
     }
 
     @Test
-    fun `PolicyConfig validation rejects invalid rules and CAS rejects version conflicts`() = runBlocking {
+    fun `PolicyConfig validation rejects invalid rules and CAS rejects version conflicts`() = runTest(UnconfinedTestDispatcher()) {
         val source = InMemoryPolicyConfigSource()
         val loadedV0 = (source.load() as PolicyConfigLoadResult.Ok).config
         assertEquals(0L, loadedV0.version)

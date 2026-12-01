@@ -260,7 +260,7 @@ class SessionBootstrapper(
             githubAdapter = github,
             auditSink = audit,
             writeCoordinator = writes,
-            clockMillis = clock::nowMillis,
+            clock = clock,
         )
         return pipeline.execute(request) { state ->
             if (state == RequestState.EXECUTING) {

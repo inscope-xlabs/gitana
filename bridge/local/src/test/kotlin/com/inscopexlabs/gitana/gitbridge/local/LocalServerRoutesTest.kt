@@ -129,35 +129,40 @@ class LocalServerRoutesTest {
         }
     }
 
-    private fun fakeBridgeService(): BridgeService = BridgeService(
-        RequestPipeline(
-            policyEngine = object : PolicyEngine {
-                override suspend fun evaluate(request: RequestEnvelope, canonicalPath: String?): PolicyDecision =
-                    PolicyDecision(allowed = true, requiresApproval = false, reason = "ok")
-            },
-            approvalGate = object : ApprovalGate {
-                override suspend fun requestApproval(
-                    request: RequestEnvelope,
-                    reason: String,
-                ): ApprovalResult = ApprovalResult.APPROVED
-            },
-            githubAdapter = object : GitHubAdapter {
-                override suspend fun dispatch(
-                    request: RequestEnvelope,
-                    canonicalPath: String?,
-                ): ToolResult = ToolResult.FileContent(
-                    path = canonicalPath ?: "README.md",
-                    ref = "main",
-                    sha = "abc123",
-                    content = "aGVsbG8=",
-                )
-            },
-            auditSink = object : AuditSink {
-                override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
-            },
-            writeCoordinator = InMemoryWriteCoordinator(),
-        ),
-    )
+    private fun fakeBridgeService(): BridgeService {
+        val clock = clock()
+        return BridgeService(
+            RequestPipeline(
+                policyEngine = object : PolicyEngine {
+                    override suspend fun evaluate(request: RequestEnvelope, canonicalPath: String?): PolicyDecision =
+                        PolicyDecision(allowed = true, requiresApproval = false, reason = "ok")
+                },
+                approvalGate = object : ApprovalGate {
+                    override suspend fun requestApproval(
+                        request: RequestEnvelope,
+                        reason: String,
+                    ): ApprovalResult = ApprovalResult.APPROVED
+                },
+                githubAdapter = object : GitHubAdapter {
+                    override suspend fun dispatch(
+                        request: RequestEnvelope,
+                        canonicalPath: String?,
+                    ): ToolResult = ToolResult.FileContent(
+                        path = canonicalPath ?: "README.md",
+                        ref = "main",
+                        sha = "abc123",
+                        content = "aGVsbG8=",
+                    )
+                },
+                auditSink = object : AuditSink {
+                    override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
+                },
+                writeCoordinator = InMemoryWriteCoordinator(),
+                clock = clock,
+            ),
+            clock = clock,
+        )
+    }
 
     private fun clock(): ClockPort = object : ClockPort {
         override fun nowMillis(): Long = System.currentTimeMillis()

@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.inscopexlabs.gitana.gitbridge.R
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.ui.MainActivity
 
 /**
@@ -19,10 +20,18 @@ import com.inscopexlabs.gitana.gitbridge.ui.MainActivity
  *
  * Notification payloads contain only safe operation/target metadata from [ApprovalSummary]
  * and never carry credentials, PATs, session tokens, or file contents.
+ *
+ * Standard 2 – Stage 4: The adapter holds the application context, never an Activity or
+ *                       a View, so a pending notification cannot leak a screen. It
+ *                       performs no work of its own: it is called from the coordinator
+ *                       in the caller's scope and returns on the same thread.
+ * Standard 2 – Stage 5: The context and the clock are constructor-injected, and every
+ *                       decision is returned as a [NotificationPostResult] rather than
+ *                       thrown, so the adapter can be driven by a fake in tests.
  */
 class AndroidApprovalNotifier(
     context: Context,
-    private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val clock: ClockPort,
 ) : ApprovalNotifier {
 
     private val appContext: Context = context.applicationContext
@@ -35,7 +44,7 @@ class AndroidApprovalNotifier(
 
         return try {
             ensureChannel()
-            val remainingMillis = maxOf(1_000L, summary.deadlineMillis - clockMillis())
+            val remainingMillis = maxOf(1_000L, summary.deadlineMillis - clock.nowMillis())
             val targetDetail = buildList {
                 add(summary.repo)
                 summary.targetBranch?.let { add("branch $it") }

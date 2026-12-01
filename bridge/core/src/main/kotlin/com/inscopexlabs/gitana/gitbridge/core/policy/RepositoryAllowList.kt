@@ -11,6 +11,13 @@ import java.util.Locale
  * Standard 1 – Stage 3: Malformed, wildcard, ambiguous, or non-canonical identifiers fail
  *                       closed with [ErrorCode.VALIDATION_FAILED]; empty allow-lists and
  *                       unknown repositories fail closed with [ErrorCode.POLICY_DENIED].
+ * Standard 2 – Stage 4: The evaluation is a pure function: it starts no coroutine, owns no
+ *                       scope and blocks on nothing, so it is safe to call from the
+ *                       pipeline on any dispatcher.
+ * Standard 2 – Stage 5: The entries are constructor-injected and immutable, and the
+ *                       canonicalization and the fail-closed behaviour are asserted
+ *                       directly in tests with no Android runtime
+ *                       ([RepositoryAllowListAndPolicyConfigTest]).
  *
  * Security posture: **fail-closed** (`RTB-D13`, `common.v1.json#/$defs/RepositoryFullName`).
  */

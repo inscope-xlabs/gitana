@@ -26,7 +26,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,15 +38,29 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.inscopexlabs.gitana.gitbridge.R
 import com.inscopexlabs.gitana.gitbridge.approval.PendingApprovalSnapshot
 
+/**
+ * The operator-facing list of pending approval requests.
+ *
+ * Standard 2 – Stage 4: The pending state is collected with
+ *                       [collectAsStateWithLifecycle], so the screen stops observing
+ *                       when it is not visible and the state it shows is the one the
+ *                       ViewModel holds, not a copy that a configuration change
+ *                       discards.
+ * Standard 2 – Stage 5: The screen takes its ViewModel as a parameter and drives it
+ *                       through its functions, so the whole flow is exercised by a
+ *                       Compose UI test with a fake decider
+ *                       ([ApprovalsScreenTest]).
+ */
 @Composable
 fun ApprovalsScreen(
     viewModel: ApprovalsViewModel,
     modifier: Modifier = Modifier,
 ) {
-    val pending by viewModel.pendingApprovals.collectAsState()
+    val pending by viewModel.pendingApprovals.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var notificationsGranted by remember {
         mutableStateOf(

@@ -19,6 +19,8 @@ import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyDecision
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.ports.TestClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -44,8 +46,8 @@ class BridgeServiceB0Test {
         val dispatchCalls = AtomicInteger(0)
         val enteredPolicy = CompletableDeferred<Unit>()
         val releasePolicy = CompletableDeferred<Unit>()
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 onPolicy = {
                     enteredPolicy.complete(Unit)
                     releasePolicy.await()
@@ -84,8 +86,8 @@ class BridgeServiceB0Test {
         val dispatchCalls = AtomicInteger(0)
         val enteredApproval = CompletableDeferred<Unit>()
         val waiterCleanedUp = AtomicBoolean(false)
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 requiresApproval = true,
                 onApproval = {
                     enteredApproval.complete(Unit)
@@ -129,8 +131,8 @@ class BridgeServiceB0Test {
         val dispatchCalls = AtomicInteger(0)
         val approvalEntered = CompletableDeferred<Unit>()
         val releaseApproval = CompletableDeferred<Unit>()
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 requiresApproval = true,
                 onApproval = {
                     approvalEntered.complete(Unit)
@@ -176,8 +178,8 @@ class BridgeServiceB0Test {
         val firstDispatchCount = AtomicInteger(0)
         val secondDispatchCount = AtomicInteger(0)
 
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 writeCoordinator = writeCoordinator,
                 onDispatch = { request ->
                     if (request.requestId == "req-b0-cancel-mutating") {
@@ -223,8 +225,8 @@ class BridgeServiceB0Test {
         val enteredApproval = CompletableDeferred<Unit>()
         val releaseApproval = CompletableDeferred<Unit>()
         val dispatchCalls = AtomicInteger(0)
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 requiresApproval = true,
                 onApproval = {
                     enteredApproval.complete(Unit)
@@ -261,12 +263,11 @@ class BridgeServiceB0Test {
         val enteredApproval = CompletableDeferred<Unit>()
         val releaseApproval = CompletableDeferred<Unit>()
         val dispatchCalls = AtomicInteger(0)
-        var nowMillis = 1_000L
-        val clock: () -> Long = { nowMillis }
-        val service = BridgeService(
+        val clock = TestClock(1_000L)
+        val service = bridgeService(
             pipeline = pipeline(
                 requiresApproval = true,
-                clockMillis = clock,
+                clock = clock,
                 onApproval = {
                     enteredApproval.complete(Unit)
                     releaseApproval.await()
@@ -277,13 +278,13 @@ class BridgeServiceB0Test {
                     ToolResult.FileWritten("docs/note.md", "deadbeef")
                 },
             ),
-            clockMillis = clock,
+            clock = clock,
         )
         val request = writeRequest("req-b0-late-approval-after-expiry", expiresAtMillis = 5_000L)
 
         val deferred = async { service.submit(request) }
         enteredApproval.await()
-        nowMillis = 5_000L
+        clock.set(5_000L)
         releaseApproval.complete(Unit)
         val response = deferred.await()
 
@@ -301,8 +302,8 @@ class BridgeServiceB0Test {
     @Test
     fun `expired request at submission transitions to EXPIRED instead of REJECTED`() = runTest {
         val dispatchCalls = AtomicInteger(0)
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 onDispatch = {
                     dispatchCalls.incrementAndGet()
                     ToolResult.FileContent("README.md", "main", "abc", "aGVsbG8=")
@@ -322,8 +323,8 @@ class BridgeServiceB0Test {
 
     @Test
     fun `lost upstream acknowledgement BridgeException OUTCOME_UNKNOWN maps to OUTCOME_UNKNOWN not FAILED`() = runTest {
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 onDispatch = {
                     throw BridgeException(
                         BridgeError(
@@ -355,8 +356,8 @@ class BridgeServiceB0Test {
 
     @Test
     fun `unexpected transport exception during mutating dispatch maps to OUTCOME_UNKNOWN not FAILED`() = runTest {
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 onDispatch = {
                     throw IOException("Socket closed before response")
                 },
@@ -376,8 +377,8 @@ class BridgeServiceB0Test {
 
     @Test
     fun `audit failure after mutating dispatch maps to OUTCOME_UNKNOWN not FAILED`() = runTest {
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 onDispatch = {
                     ToolResult.FileWritten("docs/note.md", "deadbeef")
                 },
@@ -400,8 +401,8 @@ class BridgeServiceB0Test {
     @Test
     fun `audit cancellation after mutating dispatch propagates CancellationException and marks OUTCOME_UNKNOWN`() = runTest {
         val enteredAudit = CompletableDeferred<Unit>()
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 onDispatch = {
                     ToolResult.FileWritten("docs/note.md", "deadbeef")
                 },
@@ -433,8 +434,8 @@ class BridgeServiceB0Test {
 
     @Test
     fun `unexpected pre-dispatch policy failure transitions legally to REJECTED`() = runTest {
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 onPolicy = {
                     throw IllegalStateException("Policy store unavailable")
                 },
@@ -452,8 +453,8 @@ class BridgeServiceB0Test {
 
     @Test
     fun `known upstream rejection remains FAILED`() = runTest {
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 onDispatch = {
                     throw BridgeException(
                         BridgeError(
@@ -485,8 +486,8 @@ class BridgeServiceB0Test {
     fun `terminal state cannot be overwritten by late callback or late completion`() = runTest {
         val enteredApproval = CompletableDeferred<Unit>()
         val releaseApproval = CompletableDeferred<Unit>()
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 requiresApproval = true,
                 onApproval = {
                     enteredApproval.complete(Unit)
@@ -527,8 +528,8 @@ class BridgeServiceB0Test {
     @Test
     fun `cancellation of read request does not return FAILED response`() = runTest {
         val enteredDispatch = CompletableDeferred<Unit>()
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 onDispatch = {
                     enteredDispatch.complete(Unit)
                     CompletableDeferred<ToolResult>().await()
@@ -590,7 +591,7 @@ class BridgeServiceB0Test {
     private fun pipeline(
         requiresApproval: Boolean = false,
         writeCoordinator: WriteCoordinator = InMemoryWriteCoordinator(),
-        clockMillis: () -> Long = System::currentTimeMillis,
+        clock: ClockPort = TestClock(),
         onPolicy: suspend (RequestEnvelope) -> PolicyDecision = {
             PolicyDecision(allowed = true, requiresApproval = requiresApproval, reason = "test")
         },
@@ -620,6 +621,15 @@ class BridgeServiceB0Test {
             override suspend fun record(request: RequestEnvelope, result: ToolResult) = onAudit()
         },
         writeCoordinator = writeCoordinator,
-        clockMillis = clockMillis,
+        clock = clock,
     )
+
+    /**
+     * Builds a service over [pipeline] with one clock, so the service and the
+     * pipeline always read the same time.
+     */
+    private fun bridgeService(
+        pipeline: RequestPipeline,
+        clock: ClockPort = TestClock(),
+    ): BridgeService = BridgeService(pipeline = pipeline, clock = clock)
 }

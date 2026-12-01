@@ -10,6 +10,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
 import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.PipelineResult
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.TransitionOutcome
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -25,10 +26,22 @@ import java.util.concurrent.ConcurrentHashMap
  *                       unexpected exception) are caught and returned as a
  *                       ResponseEnvelope with BridgeError; coroutine cancellation
  *                       propagates and unknown outcomes remain OUTCOME_UNKNOWN.
+ * Standard 2 – Stage 4: The service runs entirely in the caller's scope: it
+ *                       launches no coroutine of its own and owns no scope, so a
+ *                       cancelled submit cancels the whole pipeline with it. The
+ *                       cleanup that runs after a cancellation is the only part
+ *                       that leaves the caller's scope, and it runs under
+ *                       [NonCancellable] so the terminal state is still recorded.
+ *                       The clock is injected, so no wall-clock read is hidden
+ *                       in the service.
+ * Standard 2 – Stage 5: The pipeline and the clock are constructor-injected and
+ *                       nothing is read from a global, so the service is driven
+ *                       in tests by a fake pipeline and a fixed clock
+ *                       ([BridgeServiceB0Test], [BridgeServiceCancelTest]).
  */
 class BridgeService(
     private val pipeline: RequestPipeline,
-    private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val clock: ClockPort,
 ) {
 
     // In‑memory store – will be replaced by RequestStorePort in B11.
@@ -95,7 +108,7 @@ class BridgeService(
                     if (current.state.terminal) {
                         return@withLock TransitionOutcome.REJECTED_INVALID_STATE
                     }
-                    if (request.isExpired(clockMillis())) {
+                    if (request.isExpired(clock.nowMillis())) {
                         if (RequestLifecycle.canTransition(current.state, RequestState.EXPIRED)) {
                             store[request.requestId] = current.copy(
                                 state = RequestState.EXPIRED,

@@ -6,6 +6,13 @@ package com.inscopexlabs.gitana.gitbridge.core.policy
  * Standard 1 – Stage 2: rule set is injected via constructor, immutable.
  * Standard 1 – Stage 3: null/blank paths, malformed patterns and empty rule
  *                       sets are all handled explicitly.
+ * Standard 2 – Stage 4: The matcher is a pure decision function: it starts no
+ *                       coroutine, owns no scope and performs no IO, so it never
+ *                       outlives the call that asked for a decision.
+ * Standard 2 – Stage 5: The rule set is constructor-injected and immutable, and
+ *                       the priority order is asserted to be independent of the
+ *                       rule order
+ *                       ([ProtectedPathsAndBranchRulesTest]).
  *
  * A rule's [mode] tells the caller (PolicyEngine, B5) how the matching path
  * must be treated. `ProtectedPaths` itself is a pure decision function – it

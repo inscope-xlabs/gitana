@@ -18,6 +18,14 @@ import java.time.Instant
  * Standard 1 – Stage 3: Invariant violations throw in `init`; load/save
  *                       failures are represented by [PolicyConfigLoadResult.Failed]
  *                       so that callers never have to catch unexpected exceptions.
+ * Standard 2 – Stage 4: The aggregate is immutable and holds no coroutine scope, so a
+ *                       configuration can be read from any dispatcher and can never be
+ *                       cancelled halfway through being applied.
+ * Standard 2 – Stage 5: The aggregate and every policy subsystem inside it are
+ *                       constructor-injected, the change path is an optimistic-concurrency
+ *                       version bump, and both the validation and the conflict behaviour
+ *                       are asserted in tests
+ *                       ([RepositoryAllowListAndPolicyConfigTest], [PolicyDataStoreTest]).
  */
 data class PolicyConfig(
     /** Monotonically increasing version. Used by `PolicyDataStore` (B11) for CAS writes. */

@@ -57,6 +57,15 @@ object ApprovalDeadlines {
  *
  * The implementation belongs to the Android app; this interface remains in core so
  * the core module does not depend on Android UI or notification APIs.
+ *
+ * Standard 2 – Stage 4: The gate suspends in the caller's scope and owns no scope of
+ *                       its own, so a cancelled request releases the waiter with it.
+ *                       The approval window is a deadline inside a live request rather
+ *                       than deferrable work, so it is not moved to `WorkManager`.
+ * Standard 2 – Stage 5: The gate is an interface, so the pipeline is driven in tests by
+ *                       a fake gate that returns each decision in turn, with no Android
+ *                       runtime and no notification channel
+ *                       ([ApprovalGateTest]).
  */
 interface ApprovalGate {
     /**

@@ -13,16 +13,19 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectionDecision
 import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectionMode
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowList
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowListEntry
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PolicyDataStoreTest {
 
     @Test
-    fun `uninitialized store loads safe fail-closed default PolicyConfig`() = runTest {
+    fun `uninitialized store loads safe fail-closed default PolicyConfig`() = runTest(UnconfinedTestDispatcher()) {
         val store = PolicyDataStore()
         val loaded = store.load()
         assertTrue(loaded is PolicyConfigLoadResult.Ok)
@@ -33,7 +36,7 @@ class PolicyDataStoreTest {
     }
 
     @Test
-    fun `saved PolicyConfig survives store recreation with canonical allow list and rules intact`() = runTest {
+    fun `saved PolicyConfig survives store recreation with canonical allow list and rules intact`() = runTest(UnconfinedTestDispatcher()) {
         val backing = InMemoryPolicySnapshotStore()
         val writer = PolicyDataStore(backing)
         val initial = (writer.load() as PolicyConfigLoadResult.Ok).config
@@ -74,7 +77,7 @@ class PolicyDataStoreTest {
     }
 
     @Test
-    fun `invalid config and version conflicts are rejected without mutating stored state`() = runTest {
+    fun `invalid config and version conflicts are rejected without mutating stored state`() = runTest(UnconfinedTestDispatcher()) {
         val store = PolicyDataStore()
         val v0 = (store.load() as PolicyConfigLoadResult.Ok).config
 
@@ -105,7 +108,7 @@ class PolicyDataStoreTest {
     }
 
     @Test
-    fun `corrupt persisted payload fails closed instead of silently falling back`() = runTest {
+    fun `corrupt persisted payload fails closed instead of silently falling back`() = runTest(UnconfinedTestDispatcher()) {
         val corruptBacking = InMemoryPolicySnapshotStore("schema=99\nversion=broken\n")
         val store = PolicyDataStore(corruptBacking)
 

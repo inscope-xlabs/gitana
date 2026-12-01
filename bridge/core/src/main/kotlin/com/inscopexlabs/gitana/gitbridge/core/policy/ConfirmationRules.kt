@@ -12,6 +12,13 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
  * Standard 1 – Stage 3: Null, blank, and non-contract unknown operations always fail
  *                       closed as [ConfirmationDecision.Blocked] — never allowed or
  *                       merely sent for approval.
+ * Standard 2 – Stage 4: The lookup is a pure function: it starts no coroutine, owns no
+ *                       scope and blocks on nothing, so it is safe to call from the
+ *                       pipeline on any dispatcher.
+ * Standard 2 – Stage 5: The rules are constructor-injected and immutable and the
+ *                       decision is a sealed type, so every level is asserted directly
+ *                       in tests with no Android runtime and no network
+ *                       ([PolicyEngineTest]).
  */
 enum class ConfirmationLevel {
     /** Operation may proceed without any user interaction (outside session mutation rules). */

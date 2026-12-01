@@ -13,7 +13,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,8 +21,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.inscopexlabs.gitana.gitbridge.R
-import com.inscopexlabs.gitana.gitbridge.approval.ApprovalCoordinator
+import com.inscopexlabs.gitana.gitbridge.approval.ApprovalDecider
 import com.inscopexlabs.gitana.gitbridge.ui.approvals.ApprovalsScreen
 import com.inscopexlabs.gitana.gitbridge.ui.approvals.ApprovalsViewModel
 import com.inscopexlabs.gitana.gitbridge.ui.status.StatusScreen
@@ -33,14 +36,29 @@ private enum class BridgeDestination {
     APPROVALS,
 }
 
+/**
+ * The application navigation shell.
+ *
+ * Standard 2 – Stage 4: The approvals ViewModel is obtained through
+ *                       [viewModel], so it is kept in the owner's ViewModel store
+ *                       and survives a configuration change instead of being
+ *                       rebuilt with the composition. The pending state is
+ *                       collected with [collectAsStateWithLifecycle], so the shell
+ *                       stops observing when it is not visible.
+ * Standard 2 – Stage 5: The decider is a parameter, so the shell is driven in
+ *                       tests by a fake and the whole approval flow is covered by
+ *                       a Compose UI test ([ApprovalsScreenTest]).
+ */
 @Composable
 fun BridgeNavHost(
-    approvalCoordinator: ApprovalCoordinator = remember { ApprovalCoordinator() },
+    approvalDecider: ApprovalDecider,
 ) {
-    val approvalsViewModel = remember(approvalCoordinator) {
-        ApprovalsViewModel(approvalCoordinator)
-    }
-    val pending by approvalsViewModel.pendingApprovals.collectAsState()
+    val approvalsViewModel: ApprovalsViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer { ApprovalsViewModel(approvalDecider) }
+        },
+    )
+    val pending by approvalsViewModel.pendingApprovals.collectAsStateWithLifecycle()
     var destination by remember { mutableStateOf(BridgeDestination.STATUS) }
 
     BackHandler(enabled = destination != BridgeDestination.STATUS) {

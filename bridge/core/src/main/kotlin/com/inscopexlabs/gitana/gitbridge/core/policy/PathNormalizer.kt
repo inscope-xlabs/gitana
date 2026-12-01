@@ -19,6 +19,13 @@ import java.text.Normalizer
  * Standard 1 – Stage 3: Every invalid, traversal, backslash, control-character, invalid
  *                       percent-encoding, absolute-path, and symlink-escape edge case
  *                       fails closed with [ErrorCode.VALIDATION_FAILED].
+ * Standard 2 – Stage 4: The normalizer is a pure function. It starts no coroutine, owns no
+ *                       scope and blocks on nothing, so it is safe to call from any
+ *                       dispatcher, and it never outlives the call that started it.
+ * Standard 2 – Stage 5: The filesystem root and the bounds are constructor-injected and
+ *                       nothing is read from a global, so the normalizer is exercised
+ *                       directly against the 26 published vectors
+ *                       ([PathNormalizationVectorsTest]).
  */
 sealed class PathNormalizationResult {
 

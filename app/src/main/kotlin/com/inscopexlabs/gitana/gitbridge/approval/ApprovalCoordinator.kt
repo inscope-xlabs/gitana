@@ -5,6 +5,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalDeadlines
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,14 +21,26 @@ import java.util.concurrent.atomic.AtomicReference
  * Coordinates in-process approval requests with bounded deadlines (`RTB-D17` 300s relay,
  * `RTB-D21` 600s local), duplicate-registration protection, race-safe resolution, and
  * Android notification/UI synchronization.
+ *
+ * Standard 2 – Stage 4: The coordinator waits in the caller's scope and launches no
+ *                       coroutine of its own, so a cancelled request cancels the wait
+ *                       with it and the waiter is released in the `finally` block. The
+ *                       bounded wait is a deadline inside a live request, not deferrable
+ *                       work, so it is not moved to `WorkManager`; the pending set is
+ *                       in-process, so it does not survive process death (B11/F4).
+ *                       The clock is injected, so no wall-clock read is hidden here.
+ * Standard 2 – Stage 5: The notifier, the clock, the deadline windows and the token
+ *                       generator are constructor-injected, so every branch is driven
+ *                       in tests by a fake notifier and a fixed clock
+ *                       ([ApprovalCoordinatorB6Test]).
  */
 class ApprovalCoordinator(
-    private val notifier: ApprovalNotifier = NoOpApprovalNotifier,
-    private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val notifier: ApprovalNotifier,
+    private val clock: ClockPort,
     private val relayWindowMillis: Long = ApprovalDeadlines.RELAY_APPROVAL_WINDOW_MILLIS,
     private val localWindowMillis: Long = ApprovalDeadlines.LOCAL_APPROVAL_WINDOW_MILLIS,
     private val tokenGenerator: () -> String = { UUID.randomUUID().toString() },
-) : ApprovalGate {
+) : ApprovalGate, ApprovalDecider {
 
     private class PendingEntry(
         val summary: ApprovalSummary,
@@ -64,7 +77,8 @@ class ApprovalCoordinator(
     private val eligibilityCheck = AtomicReference<(String) -> Boolean>({ true })
 
     private val _pendingApprovals = MutableStateFlow<List<PendingApprovalSnapshot>>(emptyList())
-    val pendingApprovals: StateFlow<List<PendingApprovalSnapshot>> = _pendingApprovals.asStateFlow()
+    override val pendingApprovals: StateFlow<List<PendingApprovalSnapshot>> =
+        _pendingApprovals.asStateFlow()
 
     /**
      * Attaches a fast state-eligibility predicate (for example `BridgeService::isAwaitingApproval`)
@@ -80,7 +94,7 @@ class ApprovalCoordinator(
     ): ApprovalResult = requestApproval(
         request = request,
         reason = reason,
-        acceptedAtMillis = clockMillis(),
+        acceptedAtMillis = clock.nowMillis(),
         sessionExpiresAtMillis = null,
     )
 
@@ -94,7 +108,7 @@ class ApprovalCoordinator(
             return ApprovalResult.DENIED
         }
 
-        val now = clockMillis()
+        val now = clock.nowMillis()
         if (now >= request.expiresAtMillis) {
             return ApprovalResult.EXPIRED
         }
@@ -139,7 +153,7 @@ class ApprovalCoordinator(
             if (outcome != null) {
                 outcome
             } else {
-                val timeoutOutcome = if (clockMillis() >= request.expiresAtMillis) {
+                val timeoutOutcome = if (clock.nowMillis() >= request.expiresAtMillis) {
                     ApprovalResult.EXPIRED
                 } else {
                     ApprovalResult.TIMED_OUT
@@ -162,7 +176,7 @@ class ApprovalCoordinator(
     }
 
     /** Completes a pending request as approved if still live, unexpired, and eligible. */
-    fun approve(requestId: String): Boolean =
+    override fun approve(requestId: String): Boolean =
         resolveDecision(requestId, expectedToken = null, outcome = ApprovalResult.APPROVED)
 
     /** Token-validated approval entry point for notification PendingIntent actions. */
@@ -174,6 +188,9 @@ class ApprovalCoordinator(
     /** Completes a pending request as denied if still live and eligible. */
     fun deny(requestId: String): Boolean =
         resolveDecision(requestId, expectedToken = null, outcome = ApprovalResult.DENIED)
+
+    /** Declines a pending request. The name the operator-facing UI uses. */
+    override fun decline(requestId: String): Boolean = deny(requestId)
 
     /** Token-validated decline entry point for notification PendingIntent actions. */
     fun deny(requestId: String, approvalToken: String): Boolean {
@@ -208,7 +225,7 @@ class ApprovalCoordinator(
             runCatching { notifier.cancelNotification(requestId) }
             return false
         }
-        val now = clockMillis()
+        val now = clock.nowMillis()
         if (now >= entry.summary.expiresAtMillis) {
             entry.resolveTerminal(ApprovalResult.EXPIRED)
             pending.remove(requestId, entry)
