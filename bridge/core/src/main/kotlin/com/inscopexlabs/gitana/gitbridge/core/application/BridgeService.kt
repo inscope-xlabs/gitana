@@ -322,6 +322,14 @@ class BridgeService(
         store[requestId]?.state
     }
 
+    /**
+     * Thread-safe snapshot check used by [com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate]
+     * implementations to ensure late approval actions cannot authorize a cancelled, expired, or
+     * otherwise non-awaiting request.
+     */
+    fun isAwaitingApproval(requestId: String): Boolean =
+        store[requestId]?.state == RequestState.AWAITING_APPROVAL
+
     internal suspend fun seedStateForTest(requestId: String, state: RequestState) {
         mutex.withLock {
             val now = java.time.Instant.now()

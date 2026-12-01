@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Gitana Tool Bridge</string>
+    <string name="approval_channel_name">Tool Approval Requests</string>
+    <string name="approval_channel_description">Notifications for GitHub bridge operations waiting for operator approval.</string>
+    <string name="approval_action_approve">Approve</string>
+    <string name="approval_action_decline">Decline</string>
+    <string name="nav_status">Status</string>
+    <string name="nav_approvals">Approvals</string>
+    <string name="approvals_title">Pending Approvals</string>
+    <string name="approvals_empty_title">No pending approvals</string>
+    <string name="approvals_empty_subtitle">Operations that require confirmation or active-session authorization will appear here.</string>
+    <string name="approvals_notification_permission_missing">Notification permission is off. Pending requests remain available here.</string>
+    <string name="approvals_enable_notifications">Enable Notifications</string>
 </resources>

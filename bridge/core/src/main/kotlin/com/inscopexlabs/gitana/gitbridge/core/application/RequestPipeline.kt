@@ -38,6 +38,7 @@ class RequestPipeline(
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val pathNormalizer: PathNormalizer = PathNormalizer(),
     private val sessionActiveProvider: () -> Boolean = { false },
+    private val sessionExpiresAtMillisProvider: () -> Long? = { null },
 ) {
 
     enum class TransitionOutcome {
@@ -81,7 +82,8 @@ class RequestPipeline(
         val validation = validateEnvelope(request)
         if (validation != null) return validation
 
-        if (request.isExpired(clockMillis())) {
+        val acceptedAtMillis = clockMillis()
+        if (request.isExpired(acceptedAtMillis)) {
             return PipelineResult.Expire("Request expired")
         }
 
@@ -129,14 +131,30 @@ class RequestPipeline(
                 TransitionOutcome.REJECTED_INVALID_STATE ->
                     return PipelineResult.Reject("Request is no longer eligible for approval", ErrorCode.CONFLICT)
             }
-            val approvalResult = approvalGate.requestApproval(request, policyDecision.reason)
+            val approvalResult = approvalGate.requestApproval(
+                request = request,
+                reason = policyDecision.reason,
+                acceptedAtMillis = acceptedAtMillis,
+                sessionExpiresAtMillis = sessionExpiresAtMillisProvider(),
+            )
             currentCoroutineContext().ensureActive()
             when (approvalResult) {
                 ApprovalResult.APPROVED -> Unit
                 ApprovalResult.DENIED ->
                     return PipelineResult.Reject("Approval denied", ErrorCode.APPROVAL_DECLINED)
-                ApprovalResult.TIMED_OUT ->
+                ApprovalResult.TIMED_OUT -> {
+                    if (request.isExpired(clockMillis())) {
+                        return PipelineResult.Expire("Request expired while awaiting approval")
+                    }
                     return PipelineResult.Reject("Approval timed out", ErrorCode.TIMEOUT)
+                }
+                ApprovalResult.EXPIRED ->
+                    return PipelineResult.Expire("Request expired while awaiting approval")
+                ApprovalResult.DUPLICATE_CONFLICT ->
+                    return PipelineResult.Reject(
+                        "Duplicate pending approval request '${request.requestId}'",
+                        ErrorCode.CONFLICT,
+                    )
             }
         }
 

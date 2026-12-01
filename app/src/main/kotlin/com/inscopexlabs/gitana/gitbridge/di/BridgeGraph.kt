@@ -1,7 +1,11 @@
 package com.inscopexlabs.gitana.gitbridge.di
 
+import android.content.Context
+import com.inscopexlabs.gitana.gitbridge.approval.AndroidApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalCoordinator
+import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotificationReceiver
+import com.inscopexlabs.gitana.gitbridge.approval.NoOpApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.contracts.credential.CredentialClass
 import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
 import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
@@ -46,7 +50,7 @@ import com.inscopexlabs.gitana.gitbridge.local.LocalServer
  * Manual DI composition root. One coordinator and one BridgeService instance are
  * shared across transports; local transport does not depend on relay (RTB-29).
  */
-class BridgeGraph {
+class BridgeGraph(context: Context? = null) {
     val clock: ClockPort = object : ClockPort {
         override fun nowMillis(): Long = System.currentTimeMillis()
     }
@@ -56,7 +60,16 @@ class BridgeGraph {
 
     val policyEngine: PolicyEngine = PolicyEngineImpl(policyConfig)
 
-    val approvalCoordinator: ApprovalCoordinator = ApprovalCoordinator()
+    val approvalNotifier: ApprovalNotifier = if (context != null) {
+        AndroidApprovalNotifier(context, clockMillis = clock::nowMillis)
+    } else {
+        NoOpApprovalNotifier
+    }
+
+    val approvalCoordinator: ApprovalCoordinator = ApprovalCoordinator(
+        notifier = approvalNotifier,
+        clockMillis = clock::nowMillis,
+    )
     val approvalGate: ApprovalGate = approvalCoordinator
     val approvalNotificationReceiver: ApprovalNotificationReceiver =
         ApprovalNotificationReceiver(approvalCoordinator)
@@ -159,9 +172,15 @@ class BridgeGraph {
         githubAdapter = unconfiguredGitHubAdapter,
         auditSink = noopAuditSink,
         writeCoordinator = writeCoordinator,
+        clockMillis = clock::nowMillis,
     )
 
-    val bridgeService: BridgeService = BridgeService(requestPipeline)
+    val bridgeService: BridgeService = BridgeService(
+        pipeline = requestPipeline,
+        clockMillis = clock::nowMillis,
+    ).also { service ->
+        approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
+    }
 
     val localDiagnostics: LocalDiagnostics = LocalDiagnostics { _ -> }
 

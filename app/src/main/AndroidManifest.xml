@@ -29,5 +29,9 @@
         <service
             android:name=".service.BridgeForegroundService"
             android:exported="false" />
+
+        <receiver
+            android:name=".approval.ApprovalBroadcastReceiver"
+            android:exported="false" />
     </application>
 </manifest>

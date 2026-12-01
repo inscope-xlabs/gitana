@@ -3,86 +3,411 @@ package com.inscopexlabs.gitana.gitbridge.approval
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.Principal
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
 import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
+import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
+import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
+import com.inscopexlabs.gitana.gitbridge.core.application.AuditSink
+import com.inscopexlabs.gitana.gitbridge.core.application.BridgeService
+import com.inscopexlabs.gitana.gitbridge.core.application.GitHubAdapter
+import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryWriteCoordinator
+import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline
+import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalDeadlines
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
+import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyDecision
+import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
+import com.inscopexlabs.gitana.gitbridge.ui.approvals.ApprovalsViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class ApprovalCoordinatorB6Test {
+
+    private class FakeNotifier(
+        private val nextResult: () -> NotificationPostResult = { NotificationPostResult.Posted },
+    ) : ApprovalNotifier {
+        val shown = CopyOnWriteArrayList<ApprovalSummary>()
+        val cancelled = CopyOnWriteArrayList<String>()
+
+        override fun showApprovalNotification(summary: ApprovalSummary): NotificationPostResult {
+            shown += summary
+            return nextResult()
+        }
+
+        override fun cancelNotification(requestId: String) {
+            cancelled += requestId
+        }
+    }
 
     private fun writeRequest(
         id: String = "req-b6-1",
         transport: TransportKind = TransportKind.LOCALHOST,
-        expiresAtMillis: Long = 10_000_000L,
+        expiresAtMillis: Long = System.currentTimeMillis() + 60_000L,
+        secretContent: String = "SUPER_SECRET_FILE_BODY_NOT_FOR_NOTIFICATION",
     ) = RequestEnvelope(
         contractVersion = ContractVersion.CURRENT,
         requestId = id,
-        issuedAtMillis = 0L,
+        issuedAtMillis = System.currentTimeMillis(),
         expiresAtMillis = expiresAtMillis,
-        principal = Principal("client-1", transport),
+        principal = Principal("local-client:test", transport),
         operation = ToolOperation.WRITE_FILE,
         arguments = WriteFileArgs(
             repo = "acme/widgets",
             path = "docs/hello.md",
-            content = "aGVsbG8=",
+            content = secretContent,
             branch = "feature/test",
             message = "Update docs",
         ),
     )
 
-    @Test
-    fun `requestApproval wait is bounded by deadline and does not hang indefinitely`() = runTest {
-        val coordinator = ApprovalCoordinator()
-        val deferred = async {
-            coordinator.requestApproval(
-                writeRequest(transport = TransportKind.RELAY, expiresAtMillis = 300_000L),
-                "Write requires confirmation",
-            )
+    private fun wiredService(
+        coordinator: ApprovalCoordinator,
+        githubCalls: AtomicInteger,
+        clockMillis: () -> Long = System::currentTimeMillis,
+    ): BridgeService {
+        val pipeline = RequestPipeline(
+            policyEngine = object : PolicyEngine {
+                override suspend fun evaluate(request: RequestEnvelope, canonicalPath: String?): PolicyDecision =
+                    PolicyDecision(allowed = true, requiresApproval = true, reason = "Confirmation required")
+            },
+            approvalGate = coordinator,
+            githubAdapter = object : GitHubAdapter {
+                override suspend fun dispatch(request: RequestEnvelope, canonicalPath: String?): ToolResult {
+                    githubCalls.incrementAndGet()
+                    return ToolResult.FileWritten("docs/hello.md", "deadbeef")
+                }
+            },
+            auditSink = object : AuditSink {
+                override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
+            },
+            writeCoordinator = InMemoryWriteCoordinator(),
+            clockMillis = clockMillis,
+        )
+        return BridgeService(pipeline, clockMillis = clockMillis).also { service ->
+            coordinator.setEligibilityCheck(service::isAwaitingApproval)
         }
-        runCurrent()
-        assertTrue(coordinator.isPending("req-b6-1"))
-
-        // Advance well past 300s relay and 600s local windows: must complete with TIMED_OUT/EXPIRED, not hang.
-        advanceTimeBy(700_000L)
-        runCurrent()
-
-        val result = withTimeoutOrNull(100L) { deferred.await() }
-        assertNotNull("Expected bounded approval wait to terminate", result)
-        assertTrue(result == ApprovalResult.TIMED_OUT || result == ApprovalResult.EXPIRED)
-        assertFalse(coordinator.isPending("req-b6-1"))
     }
 
     @Test
-    fun `duplicate pending requestId does not overwrite live waiter`() = runTest {
-        val coordinator = ApprovalCoordinator()
+    fun `approve before timeout executes GitHub dispatch and cleans up pending notification`() = runBlocking {
+        val notifier = FakeNotifier()
+        val coordinator = ApprovalCoordinator(notifier = notifier)
+        val githubCalls = AtomicInteger(0)
+        val service = wiredService(coordinator, githubCalls)
+        val receiver = ApprovalNotificationReceiver(coordinator)
+
+        val req = writeRequest(id = "req-approve-ok")
+        val job = async { service.submit(req) }
+        while (!coordinator.isPending("req-approve-ok")) {
+            delay(5L)
+        }
+
+        assertEquals(1, notifier.shown.size)
+        val summary = notifier.shown.single()
+        // Credential & file-content isolation check.
+        assertFalse(summary.reason.contains("SUPER_SECRET"))
+        assertFalse(summary.toString().contains("SUPER_SECRET"))
+
+        val approved = receiver.onNotificationIntentAction(
+            action = ApprovalNotificationReceiver.ACTION_APPROVE,
+            requestId = summary.requestId,
+            approvalToken = summary.approvalToken,
+        )
+        assertTrue(approved)
+
+        val response = job.await()
+        assertEquals(RequestState.SUCCEEDED, response.state)
+        assertEquals(1, githubCalls.get())
+        assertFalse(coordinator.isPending("req-approve-ok"))
+        assertTrue(notifier.cancelled.contains("req-approve-ok"))
+    }
+
+    @Test
+    fun `decline before timeout transitions to REJECTED and never calls GitHub`() = runBlocking {
+        val notifier = FakeNotifier()
+        val coordinator = ApprovalCoordinator(notifier = notifier)
+        val githubCalls = AtomicInteger(0)
+        val service = wiredService(coordinator, githubCalls)
+        val receiver = ApprovalNotificationReceiver(coordinator)
+
+        val job = async { service.submit(writeRequest(id = "req-decline")) }
+        while (!coordinator.isPending("req-decline")) {
+            delay(5L)
+        }
+        val token = notifier.shown.single().approvalToken
+
+        assertTrue(
+            receiver.onNotificationIntentAction(
+                action = ApprovalNotificationReceiver.ACTION_DECLINE,
+                requestId = "req-decline",
+                approvalToken = token,
+            ),
+        )
+        val response = job.await()
+        assertEquals(RequestState.REJECTED, response.state)
+        assertEquals(ErrorCode.APPROVAL_DECLINED, response.error?.code)
+        assertEquals(0, githubCalls.get())
+        assertFalse(coordinator.isPending("req-decline"))
+        assertTrue(notifier.cancelled.contains("req-decline"))
+    }
+
+    @Test
+    fun `timeout with no decision enforces bounded approval window and never calls GitHub`() = runBlocking {
+        val notifier = FakeNotifier()
+        val coordinator = ApprovalCoordinator(
+            notifier = notifier,
+            relayWindowMillis = 60L,
+            localWindowMillis = 120L,
+        )
+        val githubCalls = AtomicInteger(0)
+        val service = wiredService(coordinator, githubCalls)
+
+        val now = System.currentTimeMillis()
+        val req = writeRequest(
+            id = "req-timeout",
+            transport = TransportKind.RELAY,
+            expiresAtMillis = now + 10_000L,
+        )
+        val response = withTimeoutOrNull(1_000L) { service.submit(req) }
+        assertNotNull("Timeout must complete cleanly", response)
+        assertEquals(RequestState.REJECTED, response!!.state)
+        assertEquals(ErrorCode.TIMEOUT, response.error?.code)
+        assertEquals(0, githubCalls.get())
+        assertFalse(coordinator.isPending("req-timeout"))
+        assertTrue(notifier.cancelled.contains("req-timeout"))
+    }
+
+    @Test
+    fun `request expiry while waiting transitions to EXPIRED and cancels notification without GitHub call`() = runBlocking {
+        val notifier = FakeNotifier()
+        val coordinator = ApprovalCoordinator(notifier = notifier)
+        val githubCalls = AtomicInteger(0)
+        val service = wiredService(coordinator, githubCalls)
+
+        val now = System.currentTimeMillis()
+        val req = writeRequest(id = "req-expiry", expiresAtMillis = now + 60L)
+        val response = withTimeoutOrNull(1_000L) { service.submit(req) }
+        assertNotNull(response)
+        assertEquals(RequestState.EXPIRED, response!!.state)
+        assertEquals(ErrorCode.EXPIRED, response.error?.code)
+        assertEquals(0, githubCalls.get())
+        assertFalse(coordinator.isPending("req-expiry"))
+        assertTrue(notifier.cancelled.contains("req-expiry"))
+    }
+
+    @Test
+    fun `cancellation while waiting cleans up pending waiter and notification with zero GitHub calls`() = runBlocking {
+        val notifier = FakeNotifier()
+        val coordinator = ApprovalCoordinator(notifier = notifier)
+        val githubCalls = AtomicInteger(0)
+        val service = wiredService(coordinator, githubCalls)
+        val cancellationObserved = AtomicBoolean(false)
+
+        val job = launch {
+            try {
+                service.submit(writeRequest(id = "req-cancel-wait"))
+            } catch (_: CancellationException) {
+                cancellationObserved.set(true)
+            }
+        }
+        while (!coordinator.isPending("req-cancel-wait")) {
+            delay(5L)
+        }
+        job.cancel()
+        job.join()
+
+        assertTrue(cancellationObserved.get())
+        assertEquals(RequestState.CANCELLED, service.getStatus("req-cancel-wait"))
+        assertFalse(coordinator.isPending("req-cancel-wait"))
+        assertEquals(0, githubCalls.get())
+        assertTrue(notifier.cancelled.contains("req-cancel-wait"))
+    }
+
+    @Test
+    fun `duplicate pending requestId does not overwrite live waiter`() = runBlocking {
+        val notifier = FakeNotifier()
+        val coordinator = ApprovalCoordinator(notifier = notifier)
         val first = async {
             coordinator.requestApproval(writeRequest(id = "dup-1"), "First request")
         }
-        runCurrent()
-        assertTrue(coordinator.isPending("dup-1"))
+        while (!coordinator.isPending("dup-1")) {
+            delay(5L)
+        }
 
-        val second = async {
+        val secondResult = withTimeoutOrNull(300L) {
             coordinator.requestApproval(writeRequest(id = "dup-1"), "Duplicate request")
         }
-        runCurrent()
+        assertEquals(ApprovalResult.DUPLICATE_CONFLICT, secondResult)
+        assertTrue(coordinator.isPending("dup-1"))
+        assertEquals(1, notifier.shown.size)
 
-        // Second registration must fail/reject without replacing or cancelling the first live waiter.
-        val secondResult = withTimeoutOrNull(100L) { second.await() }
-        assertNotNull("Duplicate registration must return immediately without replacing live waiter", secondResult)
-        assertFalse("Duplicate registration must not approve", secondResult == ApprovalResult.APPROVED)
-
-        // Approving the live request ID must still complete the FIRST waiter cleanly.
+        // Approving the live request ID completes ONLY the first waiter cleanly.
         assertTrue(coordinator.approve("dup-1"))
         assertEquals(ApprovalResult.APPROVED, first.await())
+    }
+
+    @Test
+    fun `simultaneous approve and decline produces exactly one atomic winner`() = runBlocking {
+        val coordinator = ApprovalCoordinator()
+        val waiter = async {
+            coordinator.requestApproval(writeRequest(id = "race-1"), "Race test")
+        }
+        while (!coordinator.isPending("race-1")) {
+            delay(5L)
+        }
+
+        val gate = CountDownLatch(1)
+        val approveWon = AtomicBoolean(false)
+        val declineWon = AtomicBoolean(false)
+
+        val t1 = Thread {
+            gate.await()
+            approveWon.set(coordinator.approve("race-1"))
+        }
+        val t2 = Thread {
+            gate.await()
+            declineWon.set(coordinator.deny("race-1"))
+        }
+        t1.start()
+        t2.start()
+        gate.countDown()
+        t1.join()
+        t2.join()
+
+        val result = waiter.await()
+        assertTrue("Strictly one thread must win", approveWon.get() xor declineWon.get())
+        if (approveWon.get()) {
+            assertEquals(ApprovalResult.APPROVED, result)
+        } else {
+            assertEquals(ApprovalResult.DENIED, result)
+        }
+    }
+
+    @Test
+    fun `late approval after timeout cancellation or terminal state is rejected and never calls GitHub`() = runBlocking {
+        val notifier = FakeNotifier()
+        val coordinator = ApprovalCoordinator(
+            notifier = notifier,
+            relayWindowMillis = 40L,
+            localWindowMillis = 40L,
+        )
+        val githubCalls = AtomicInteger(0)
+        val service = wiredService(coordinator, githubCalls)
+
+        // 1. After timeout
+        val timedOut = service.submit(writeRequest(id = "late-timeout"))
+        assertEquals(RequestState.REJECTED, timedOut.state)
+        assertFalse(coordinator.approve("late-timeout"))
+
+        // 2. After BridgeService cancel (simulating action arriving while service is cancelled)
+        val coordinator2 = ApprovalCoordinator(notifier = notifier)
+        val service2 = wiredService(coordinator2, githubCalls)
+        val job = async { service2.submit(writeRequest(id = "late-cancel")) }
+        while (!coordinator2.isPending("late-cancel")) {
+            delay(5L)
+        }
+        assertEquals(BridgeService.CancelResult.Ok(RequestState.CANCELLED), service2.cancel("late-cancel"))
+        assertFalse(coordinator2.approve("late-cancel"))
+        assertEquals(RequestState.CANCELLED, job.await().state)
+        assertEquals(0, githubCalls.get())
+    }
+
+    @Test
+    fun `stale or mismatched notification token and unknown request actions fail closed`() = runBlocking {
+        val notifier = FakeNotifier()
+        val coordinator = ApprovalCoordinator(notifier = notifier)
+        val receiver = ApprovalNotificationReceiver(coordinator)
+
+        val firstWaiter = async {
+            coordinator.requestApproval(writeRequest(id = "req-token"), "First")
+        }
+        while (!coordinator.isPending("req-token")) {
+            delay(5L)
+        }
+        val staleToken = notifier.shown.first().approvalToken
+
+        // Unknown / blank / invalid action checks
+        assertFalse(receiver.onNotificationIntentAction(ApprovalNotificationReceiver.ACTION_APPROVE, "unknown-id", staleToken))
+        assertFalse(receiver.onNotificationIntentAction("com.example.BOGUS_ACTION", "req-token", staleToken))
+        assertFalse(receiver.onNotificationIntentAction(ApprovalNotificationReceiver.ACTION_APPROVE, "req-token", null))
+        assertFalse(receiver.onNotificationIntentAction(ApprovalNotificationReceiver.ACTION_APPROVE, "req-token", "wrong-token"))
+        assertTrue(coordinator.isPending("req-token"))
+
+        // Decline first waiter and start a new waiter with the same requestId: stale token from #1 MUST NOT approve #2!
+        assertTrue(receiver.onNotificationIntentAction(ApprovalNotificationReceiver.ACTION_DECLINE, "req-token", staleToken))
+        assertEquals(ApprovalResult.DENIED, firstWaiter.await())
+
+        val secondWaiter = async {
+            coordinator.requestApproval(writeRequest(id = "req-token"), "Second")
+        }
+        while (!coordinator.isPending("req-token")) {
+            delay(5L)
+        }
+        val freshToken = notifier.shown.last().approvalToken
+
+        assertFalse("Stale token from earlier request must not approve live waiter", receiver.onApprove("req-token", staleToken))
+        assertTrue(coordinator.isPending("req-token"))
+        assertTrue(receiver.onApprove("req-token", freshToken))
+        assertEquals(ApprovalResult.APPROVED, secondWaiter.await())
+    }
+
+    @Test
+    fun `notification permission unavailable or delivery failure keeps pending request available in UI`() = runBlocking {
+        val permissionDeniedNotifier = FakeNotifier { NotificationPostResult.PermissionUnavailable }
+        val coordinator1 = ApprovalCoordinator(notifier = permissionDeniedNotifier)
+        val viewModel1 = ApprovalsViewModel(coordinator1)
+
+        val job1 = async {
+            coordinator1.requestApproval(writeRequest(id = "req-no-perm"), "Approve write")
+        }
+        while (!coordinator1.isPending("req-no-perm")) {
+            delay(5L)
+        }
+        val snap1 = viewModel1.pendingApprovals.value.single()
+        assertEquals(NotificationDeliveryState.PERMISSION_UNAVAILABLE, snap1.notificationState)
+        assertTrue(viewModel1.approve("req-no-perm"))
+        assertEquals(ApprovalResult.APPROVED, job1.await())
+
+        val throwingNotifier = object : ApprovalNotifier {
+            override fun showApprovalNotification(summary: ApprovalSummary): NotificationPostResult {
+                throw SecurityException("Notifications blocked by OS")
+            }
+            override fun cancelNotification(requestId: String) = Unit
+        }
+        val coordinator2 = ApprovalCoordinator(notifier = throwingNotifier)
+        val viewModel2 = ApprovalsViewModel(coordinator2)
+
+        val job2 = async {
+            coordinator2.requestApproval(writeRequest(id = "req-notify-fail"), "Approve write")
+        }
+        while (!coordinator2.isPending("req-notify-fail")) {
+            delay(5L)
+        }
+        val snap2 = viewModel2.pendingApprovals.value.single()
+        assertEquals(NotificationDeliveryState.FAILED, snap2.notificationState)
+        assertTrue(viewModel2.decline("req-notify-fail"))
+        assertEquals(ApprovalResult.DENIED, job2.await())
+        assertTrue(viewModel2.pendingApprovals.value.isEmpty())
+    }
+
+    @Test
+    fun `relay and local window defaults match RTB-D17 and RTB-D21`() {
+        assertEquals(300_000L, ApprovalDeadlines.RELAY_APPROVAL_WINDOW_MILLIS)
+        assertEquals(600_000L, ApprovalDeadlines.LOCAL_APPROVAL_WINDOW_MILLIS)
     }
 }

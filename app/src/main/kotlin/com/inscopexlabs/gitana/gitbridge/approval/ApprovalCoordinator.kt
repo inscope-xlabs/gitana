@@ -1,45 +1,264 @@
 package com.inscopexlabs.gitana.gitbridge.approval
 
+import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
 import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
+import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalDeadlines
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Coordinates in-process approval requests.
- *
- * Standard 1, Stage 1: uses an in-memory pending-request map. Durable storage,
- * lifecycle recovery, timeout handling and user-visible error handling are later stages.
+ * Coordinates in-process approval requests with bounded deadlines (`RTB-D17` 300s relay,
+ * `RTB-D21` 600s local), duplicate-registration protection, race-safe resolution, and
+ * Android notification/UI synchronization.
  */
-class ApprovalCoordinator : ApprovalGate {
+class ApprovalCoordinator(
+    private val notifier: ApprovalNotifier = NoOpApprovalNotifier,
+    private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val relayWindowMillis: Long = ApprovalDeadlines.RELAY_APPROVAL_WINDOW_MILLIS,
+    private val localWindowMillis: Long = ApprovalDeadlines.LOCAL_APPROVAL_WINDOW_MILLIS,
+    private val tokenGenerator: () -> String = { UUID.randomUUID().toString() },
+) : ApprovalGate {
 
-    private val pending = ConcurrentHashMap<String, CompletableDeferred<ApprovalResult>>()
+    private class PendingEntry(
+        val summary: ApprovalSummary,
+        val decision: CompletableDeferred<ApprovalResult> = CompletableDeferred(),
+    ) {
+        private val resolved = AtomicBoolean(false)
+
+        @Volatile
+        var notificationState: NotificationDeliveryState = NotificationDeliveryState.PENDING
+
+        @Volatile
+        var notificationNote: String = ""
+
+        fun resolveTerminal(result: ApprovalResult): Boolean {
+            if (!resolved.compareAndSet(false, true)) return false
+            decision.complete(result)
+            return true
+        }
+
+        fun closeIfUnresolved() {
+            resolved.set(true)
+        }
+
+        fun isResolved(): Boolean = resolved.get()
+
+        fun snapshot(): PendingApprovalSnapshot = PendingApprovalSnapshot(
+            summary = summary,
+            notificationState = notificationState,
+            notificationNote = notificationNote,
+        )
+    }
+
+    private val pending = ConcurrentHashMap<String, PendingEntry>()
+    private val eligibilityCheck = AtomicReference<(String) -> Boolean>({ true })
+
+    private val _pendingApprovals = MutableStateFlow<List<PendingApprovalSnapshot>>(emptyList())
+    val pendingApprovals: StateFlow<List<PendingApprovalSnapshot>> = _pendingApprovals.asStateFlow()
 
     /**
-     * Suspends until [approve] or [deny] completes the decision for this request.
+     * Attaches a fast state-eligibility predicate (for example `BridgeService::isAwaitingApproval`)
+     * so late actions cannot authorize requests that have already cancelled, expired, or terminated.
      */
+    fun setEligibilityCheck(check: (String) -> Boolean) {
+        eligibilityCheck.set(check)
+    }
+
     override suspend fun requestApproval(
         request: RequestEnvelope,
         reason: String,
+    ): ApprovalResult = requestApproval(
+        request = request,
+        reason = reason,
+        acceptedAtMillis = clockMillis(),
+        sessionExpiresAtMillis = null,
+    )
+
+    override suspend fun requestApproval(
+        request: RequestEnvelope,
+        reason: String,
+        acceptedAtMillis: Long,
+        sessionExpiresAtMillis: Long?,
     ): ApprovalResult {
-        val decision = CompletableDeferred<ApprovalResult>()
-        pending[request.requestId] = decision
+        if (request.requestId.isBlank()) {
+            return ApprovalResult.DENIED
+        }
+
+        val now = clockMillis()
+        if (now >= request.expiresAtMillis) {
+            return ApprovalResult.EXPIRED
+        }
+
+        val overrideWindow = when (request.principal.transport) {
+            TransportKind.RELAY -> relayWindowMillis
+            TransportKind.LOCALHOST -> localWindowMillis
+        }
+        val deadlineMillis = ApprovalDeadlines.effectiveDeadlineMillis(
+            request = request,
+            acceptedAtMillis = acceptedAtMillis,
+            sessionExpiresAtMillis = sessionExpiresAtMillis,
+            overrideWindowMillis = overrideWindow,
+        )
+        val remainingMillis = deadlineMillis - now
+        if (remainingMillis <= 0L) {
+            return if (now >= request.expiresAtMillis) ApprovalResult.EXPIRED else ApprovalResult.TIMED_OUT
+        }
+
+        val summary = ApprovalSummary.from(
+            request = request,
+            reason = reason,
+            approvalToken = tokenGenerator(),
+            acceptedAtMillis = acceptedAtMillis,
+            deadlineMillis = deadlineMillis,
+        )
+        val entry = PendingEntry(summary = summary)
+
+        // Never overwrite an already-live waiter for the same requestId.
+        val existing = pending.putIfAbsent(request.requestId, entry)
+        if (existing != null) {
+            return ApprovalResult.DUPLICATE_CONFLICT
+        }
+
+        postNotificationSafe(entry)
+        publishSnapshot()
+
         return try {
-            decision.await()
+            val outcome = withTimeoutOrNull(remainingMillis) {
+                entry.decision.await()
+            }
+            if (outcome != null) {
+                outcome
+            } else {
+                val timeoutOutcome = if (clockMillis() >= request.expiresAtMillis) {
+                    ApprovalResult.EXPIRED
+                } else {
+                    ApprovalResult.TIMED_OUT
+                }
+                if (entry.resolveTerminal(timeoutOutcome)) {
+                    timeoutOutcome
+                } else {
+                    entry.decision.await()
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            entry.resolveTerminal(ApprovalResult.DENIED)
+            throw cancelled
         } finally {
-            pending.remove(request.requestId, decision)
+            entry.closeIfUnresolved()
+            pending.remove(request.requestId, entry)
+            publishSnapshot()
+            runCatching { notifier.cancelNotification(request.requestId) }
         }
     }
 
-    /** Completes a pending request as approved. */
+    /** Completes a pending request as approved if still live, unexpired, and eligible. */
     fun approve(requestId: String): Boolean =
-        pending[requestId]?.complete(ApprovalResult.APPROVED) ?: false
+        resolveDecision(requestId, expectedToken = null, outcome = ApprovalResult.APPROVED)
 
-    /** Completes a pending request as denied. */
+    /** Token-validated approval entry point for notification PendingIntent actions. */
+    fun approve(requestId: String, approvalToken: String): Boolean {
+        if (approvalToken.isBlank()) return false
+        return resolveDecision(requestId, expectedToken = approvalToken, outcome = ApprovalResult.APPROVED)
+    }
+
+    /** Completes a pending request as denied if still live and eligible. */
     fun deny(requestId: String): Boolean =
-        pending[requestId]?.complete(ApprovalResult.DENIED) ?: false
+        resolveDecision(requestId, expectedToken = null, outcome = ApprovalResult.DENIED)
 
-    /** Returns whether a request is currently waiting for a decision. */
-    fun isPending(requestId: String): Boolean = pending.containsKey(requestId)
+    /** Token-validated decline entry point for notification PendingIntent actions. */
+    fun deny(requestId: String, approvalToken: String): Boolean {
+        if (approvalToken.isBlank()) return false
+        return resolveDecision(requestId, expectedToken = approvalToken, outcome = ApprovalResult.DENIED)
+    }
+
+    /** Returns whether a live unresolved waiter currently exists for [requestId]. */
+    fun isPending(requestId: String): Boolean {
+        val entry = pending[requestId] ?: return false
+        return !entry.isResolved()
+    }
+
+    private fun resolveDecision(
+        requestId: String,
+        expectedToken: String?,
+        outcome: ApprovalResult,
+    ): Boolean {
+        if (requestId.isBlank()) return false
+        val entry = pending[requestId]
+        if (entry == null) {
+            runCatching { notifier.cancelNotification(requestId) }
+            return false
+        }
+        if (expectedToken != null && entry.summary.approvalToken != expectedToken) {
+            return false
+        }
+        if (!eligibilityCheck.get().invoke(requestId)) {
+            entry.resolveTerminal(ApprovalResult.DENIED)
+            pending.remove(requestId, entry)
+            publishSnapshot()
+            runCatching { notifier.cancelNotification(requestId) }
+            return false
+        }
+        val now = clockMillis()
+        if (now >= entry.summary.expiresAtMillis) {
+            entry.resolveTerminal(ApprovalResult.EXPIRED)
+            pending.remove(requestId, entry)
+            publishSnapshot()
+            runCatching { notifier.cancelNotification(requestId) }
+            return false
+        }
+        if (now >= entry.summary.deadlineMillis) {
+            entry.resolveTerminal(ApprovalResult.TIMED_OUT)
+            pending.remove(requestId, entry)
+            publishSnapshot()
+            runCatching { notifier.cancelNotification(requestId) }
+            return false
+        }
+
+        val won = entry.resolveTerminal(outcome)
+        if (won) {
+            pending.remove(requestId, entry)
+            publishSnapshot()
+            runCatching { notifier.cancelNotification(requestId) }
+        }
+        return won
+    }
+
+    private fun postNotificationSafe(entry: PendingEntry) {
+        val postResult = try {
+            notifier.showApprovalNotification(entry.summary)
+        } catch (e: Exception) {
+            NotificationPostResult.Failed(e.message ?: e::class.simpleName ?: "Notification failed")
+        }
+        when (postResult) {
+            NotificationPostResult.Posted -> {
+                entry.notificationState = NotificationDeliveryState.POSTED
+                entry.notificationNote = ""
+            }
+            NotificationPostResult.PermissionUnavailable -> {
+                entry.notificationState = NotificationDeliveryState.PERMISSION_UNAVAILABLE
+                entry.notificationNote = "Notification permission unavailable"
+            }
+            is NotificationPostResult.Failed -> {
+                entry.notificationState = NotificationDeliveryState.FAILED
+                entry.notificationNote = postResult.reason
+            }
+        }
+    }
+
+    private fun publishSnapshot() {
+        _pendingApprovals.value = pending.values
+            .filter { !it.isResolved() }
+            .map { it.snapshot() }
+            .sortedBy { it.summary.acceptedAtMillis }
+    }
 }
