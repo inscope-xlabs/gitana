@@ -22,9 +22,14 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngineImpl
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
+import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionPlanRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemoryTaskRepository
+import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanRepository
+import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanService
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskIntake
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskRepository
+import com.inscopexlabs.gitana.gitbridge.github.GitHubRepositoryInfoReader
+import com.inscopexlabs.gitana.gitbridge.github.client.GitHubHttpClient
 import com.inscopexlabs.gitana.gitbridge.local.KtorListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalDiagnostics
 import com.inscopexlabs.gitana.gitbridge.local.LocalListenerFactory
@@ -39,7 +44,10 @@ class BridgeGraph {
         override fun nowMillis(): Long = System.currentTimeMillis()
     }
 
-    val policyEngine: PolicyEngine = PolicyEngineImpl { PolicyConfig.default() }
+    /** One policy source for request evaluation and session planning. */
+    private val policyConfig: () -> PolicyConfig = { PolicyConfig.default() }
+
+    val policyEngine: PolicyEngine = PolicyEngineImpl(policyConfig)
 
     val approvalCoordinator: ApprovalCoordinator = ApprovalCoordinator()
     val approvalGate: ApprovalGate = approvalCoordinator
@@ -75,6 +83,19 @@ class BridgeGraph {
 
         override fun revoke(credentialClass: CredentialClass) = Unit
     }
+
+    /**
+     * Session planning (S2). Until the vault and policy storage exist (Phase F), the default
+     * policy approves no repository and the credential store refuses every read.
+     */
+    val sessionPlanRepository: SessionPlanRepository = InMemorySessionPlanRepository()
+    val sessionPlanService: SessionPlanService = SessionPlanService(
+        intake = taskIntake,
+        plans = sessionPlanRepository,
+        repositories = GitHubRepositoryInfoReader(GitHubHttpClient(credentialStore)),
+        policy = policyConfig,
+        clock = clock,
+    )
 
     private val unconfiguredGitHubAdapter: GitHubAdapter = object : GitHubAdapter {
         override suspend fun dispatch(request: RequestEnvelope, canonicalPath: String?): ToolResult {

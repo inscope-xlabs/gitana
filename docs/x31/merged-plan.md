@@ -340,6 +340,13 @@ New code in the `session` package of `bridge/core` (`core:session/`); screens st
 **S1. Task intake.** Wire `:task:contract` into the bridge. Only a `TaskContract` that passes `validate()` can produce a
 plan. Acceptance: an invalid task produces no plan.
 
+> **S2 status (30 November 2026): Standard 1 implemented; acceptance still pending.** `core:session/SessionPlan.kt`,
+> `SessionPlanBuilder.kt`, `SessionPlanRepository.kt`, `SessionPlanService.kt`, `core:ports/RepositoryInfoPort.kt` and
+> `github:GitHubRepositoryInfoReader.kt` are implemented to **Standard 1**, Stages 1–3 of
+> [`docs/Coding Standards.md`](../Coding%20Standards.md), and composed in `BridgeGraph`. The on-device review screen is
+> F5. The default policy approves no repository and the credential store is not implemented, so the app cannot yet
+> produce a plan. The acceptance check and its tests are Standard 2, Stage 5 work.
+
 **S2. Session Plan and approval.** Build the plan from the task. Operations are a subset of
 `TaskAuthority.effectiveOperations`; `forbiddenOperations` always wins. List the readable files or folders: pre-fill the task
 directory (removable) and refuse protected paths. Reject an unapproved repository, a public
