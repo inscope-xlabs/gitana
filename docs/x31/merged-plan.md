@@ -203,6 +203,34 @@ has no Worker code yet.
 ## Phase B: Core (`bridge/core`, plus storage)
 
 > **Phase B status:** Initial scaffolds exist for B1–B11. Scaffold presence does not establish Standard 1 compliance: items with placeholders, disconnected adapters, in-memory substitutes for required persistence, contract mismatches, or unimplemented acceptance behaviour remain `STANDARD_1_IN_PROGRESS` until Stages 1–3, module tests, and contract traceability are evidenced. **B0** (`BridgeService.kt`, `RequestPipeline.kt`, `BridgeServiceB0Test.kt`), **B2** (`PathNormalizer.kt`, `PathNormalizerTest.kt`, `PathNormalizationVectorsTest.kt`), **B3** (`ProtectedPaths.kt`, `BranchRules.kt`, `ProtectedPathsAndBranchRulesTest.kt`), **B5** (`PolicyEngine.kt`, `ConfirmationRules.kt`, `PolicyEngineTest.kt`), and **B6** (`ApprovalGate.kt`, `ApprovalCoordinator.kt`, `ApprovalNotificationReceiver.kt`, `AndroidApprovalNotifier.kt`, `ApprovalBroadcastReceiver.kt`, `ApprovalsViewModel.kt`, `ApprovalsScreen.kt`, `ApprovalGateTest.kt`, `ApprovalCoordinatorB6Test.kt`) are `STANDARD_1_COMPLETE` (reproduced with failing tests first, then verified green across `:app`, `:bridge:contracts`, `:bridge:core`, `:bridge:github`, `:bridge:local`, and `:bridge:storage`).
+>
+> **Phase B Standard 2 (1 December 2026): B1 to B6 brought to Standard 2, Stages 4 and 5.** The Gradle build
+> and the unit tests passed on pull request #30. Every file of B1 to B6 was re-classified against
+> [`docs/Coding Standards.md`](../Coding%20Standards.md), stage by stage, and the gaps were closed rather than
+> asserted. **Stage 4:** the approvals UI now collects
+> its state with `collectAsStateWithLifecycle`, the approvals `ViewModel` is obtained through `viewModel()`
+> so it survives a configuration change instead of being rebuilt with the composition, and `BridgeNavHost`
+> no longer creates a coordinator of its own — it takes the process-wide one, so the badge counts the
+> requests that are really pending. No coroutine scope was introduced anywhere: B1 to B6 launch nothing of
+> their own and every operation runs in the caller's scope. **Stage 5:** the clock is injected through
+> `ClockPort` everywhere it was read from `System::currentTimeMillis` (`BridgeService`, `RequestPipeline`,
+> `ApprovalCoordinator`, `AndroidApprovalNotifier`), so no wall clock is hidden in a default argument; the
+> approvals `ViewModel` depends on the new `ApprovalDecider` interface and is therefore testable with a
+> fake; `NoOpApprovalNotifier` is a class rather than a shared singleton; and the B1 to B6 tests now use
+> `runTest` with `UnconfinedTestDispatcher` instead of `runBlocking`. Two tests were added:
+> `ApprovalsViewModelTest` (ViewModel state transitions against a fake) and `ApprovalsScreenTest` (a Compose
+> UI test of the operator approve and decline flow, run on the JVM through Robolectric, so it runs in CI).
+> B4 also loses its competing duplicate: the unreferenced `storage` `gitbridge.policy` `PolicyConfig` and
+> `PolicyDataStore` models are removed, leaving the single authoritative `core.policy.PolicyConfig`.
+>
+> **Recorded deviations.** (a) The approval wait is a deadline inside a live request, not deferrable work, so
+> it is not moved to `WorkManager`; the pending set is in-process and does not survive process death, which
+> remains B11/F4 work. (b) `ApprovalBroadcastReceiver` is declared in the manifest and is therefore
+> instantiated by the framework, so it reaches the receiver through the application object; the lookup is
+> injectable and the logic is tested in isolation. (c) B1 to B6 start no dispatcher of their own, so the
+> injected-dispatcher requirement has nothing to bind. The acceptance criteria of B1 to B6 are covered by
+> the suites named above and were green on that run; B1 remains open for B11 storage, and B7 to B11 keep their
+> own Standard 2 passes.
 
 **B0. Review defects** *(STANDARD_1_COMPLETE — 29 November 2026)* (before any Phase S bootstrap work). Each fix started with a failing test in `BridgeServiceB0Test.kt`: coroutine `CancellationException` propagates after `NonCancellable` cleanup (releasing `WriteCoordinator` / approval waiters and mapping mid-dispatch mutating cancellation to `OUTCOME_UNKNOWN`), late approval after `CANCELLED` or expiry never dispatches, `EXPIRED` requests enter `RequestState.EXPIRED`, lost upstream acknowledgement / mutating transport or post-dispatch audit failures map to `OUTCOME_UNKNOWN` rather than `FAILED`, and terminal states cannot be overwritten.
 

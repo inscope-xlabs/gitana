@@ -13,6 +13,8 @@ import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyDecision
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.ports.TestClock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -24,7 +26,7 @@ class BridgeServiceCancelTest {
 
     @Test
     fun `cancel unknown request returns NotFound`() = runTest {
-        val service = BridgeService(pipeline())
+        val service = bridgeService(pipeline = pipeline())
         assertEquals(BridgeService.CancelResult.NotFound, service.cancel("missing-id"))
         assertEquals(BridgeService.CancelResult.NotFound, service.cancel("  "))
     }
@@ -37,7 +39,7 @@ class BridgeServiceCancelTest {
             RequestState.AWAITING_APPROVAL,
             RequestState.MANUAL_REVIEW,
         )
-        val service = BridgeService(pipeline())
+        val service = bridgeService(pipeline = pipeline())
         cancellable.forEachIndexed { index, state ->
             val id = "req-cancel-$index"
             service.seedStateForTest(id, state)
@@ -52,7 +54,7 @@ class BridgeServiceCancelTest {
 
     @Test
     fun `cancel already CANCELLED is idempotent Ok`() = runTest {
-        val service = BridgeService(pipeline())
+        val service = bridgeService(pipeline = pipeline())
         service.seedStateForTest("req-already-cancelled", RequestState.CANCELLED)
 
         assertEquals(
@@ -73,7 +75,7 @@ class BridgeServiceCancelTest {
             RequestState.REJECTED,
             RequestState.EXPIRED,
         )
-        val service = BridgeService(pipeline())
+        val service = bridgeService(pipeline = pipeline())
         nonCancellable.forEachIndexed { index, state ->
             val id = "req-conflict-$index"
             service.seedStateForTest(id, state)
@@ -90,8 +92,8 @@ class BridgeServiceCancelTest {
     fun `cancel while awaiting approval keeps CANCELLED state`() = runTest {
         val enteredApproval = CompletableDeferred<Unit>()
         val releaseApproval = CompletableDeferred<Unit>()
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 requiresApproval = true,
                 onApproval = {
                     enteredApproval.complete(Unit)
@@ -133,8 +135,8 @@ class BridgeServiceCancelTest {
     fun `cancel while executing returns Conflict`() = runTest {
         val enteredDispatch = CompletableDeferred<Unit>()
         val releaseDispatch = CompletableDeferred<Unit>()
-        val service = BridgeService(
-            pipeline(
+        val service = bridgeService(
+            pipeline = pipeline(
                 onDispatch = {
                     enteredDispatch.complete(Unit)
                     releaseDispatch.await()
@@ -166,6 +168,7 @@ class BridgeServiceCancelTest {
 
     private fun pipeline(
         requiresApproval: Boolean = false,
+        clock: ClockPort = TestClock(),
         onApproval: suspend () -> ApprovalResult = { ApprovalResult.APPROVED },
         onDispatch: suspend () -> ToolResult = {
             ToolResult.FileContent("README.md", "main", "abc", "aGVsbG8=")
@@ -195,5 +198,15 @@ class BridgeServiceCancelTest {
             override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
         },
         writeCoordinator = InMemoryWriteCoordinator(),
+        clock = clock,
     )
+
+    /**
+     * Builds a service over [pipeline] with one clock, so the service and the
+     * pipeline always read the same time.
+     */
+    private fun bridgeService(
+        pipeline: RequestPipeline,
+        clock: ClockPort = TestClock(),
+    ): BridgeService = BridgeService(pipeline = pipeline, clock = clock)
 }

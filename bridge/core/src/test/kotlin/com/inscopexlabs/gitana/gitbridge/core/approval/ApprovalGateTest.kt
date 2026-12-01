@@ -16,11 +16,16 @@ import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryWriteCoordinat
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyDecision
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
-import kotlinx.coroutines.runBlocking
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.ports.TestClock
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ApprovalGateTest {
 
     private fun writeRequest(
@@ -76,10 +81,11 @@ class ApprovalGateTest {
     }
 
     @Test
-    fun `RequestPipeline maps EXPIRED and DUPLICATE_CONFLICT approval results without invoking GitHub`() = runBlocking {
+    fun `RequestPipeline maps EXPIRED and DUPLICATE_CONFLICT approval results without invoking GitHub`() =
+        runTest(UnconfinedTestDispatcher()) {
         val githubCalls = AtomicInteger(0)
         var nextResult = ApprovalResult.EXPIRED
-        var now = 1_000L
+        val clock = TestClock(1_000L)
 
         val service = BridgeService(
             pipeline = RequestPipeline(
@@ -101,9 +107,9 @@ class ApprovalGateTest {
                     override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
                 },
                 writeCoordinator = InMemoryWriteCoordinator(),
-                clockMillis = { now },
+                clock = clock,
             ),
-            clockMillis = { now },
+            clock = clock,
         )
 
         nextResult = ApprovalResult.EXPIRED

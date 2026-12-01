@@ -18,6 +18,7 @@ import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PathNormalizationResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PathNormalizer
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -28,6 +29,19 @@ import kotlinx.coroutines.ensureActive
  * The caller must inject the shared [WriteCoordinator] from the application
  * composition root. All write dispatches for an identical repository/target
  * are serialized before reaching the GitHub adapter.
+ *
+ * Standard 2 – Stage 4: The pipeline runs in the caller's scope and launches
+ *                       nothing of its own. Every step checks for cancellation
+ *                       before it acts, a cancelled dispatch propagates as
+ *                       cancellation rather than as a mapped failure, and the
+ *                       write lock is released by the coordinator when the
+ *                       dispatch ends. The clock is injected, so the expiry
+ *                       checks read no hidden wall clock.
+ * Standard 2 – Stage 5: The policy engine, the approval gate, the GitHub
+ *                       adapter, the audit sink, the write coordinator and the
+ *                       clock are constructor-injected, so every branch of the
+ *                       pipeline is driven in tests by fakes rather than by a
+ *                       live GitHub or a real clock.
  */
 class RequestPipeline(
     private val policyEngine: PolicyEngine,
@@ -35,7 +49,7 @@ class RequestPipeline(
     private val githubAdapter: GitHubAdapter,
     private val auditSink: AuditSink,
     private val writeCoordinator: WriteCoordinator,
-    private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val clock: ClockPort,
     private val pathNormalizer: PathNormalizer = PathNormalizer(),
     private val sessionActiveProvider: () -> Boolean = { false },
     private val sessionExpiresAtMillisProvider: () -> Long? = { null },
@@ -82,7 +96,7 @@ class RequestPipeline(
         val validation = validateEnvelope(request)
         if (validation != null) return validation
 
-        val acceptedAtMillis = clockMillis()
+        val acceptedAtMillis = clock.nowMillis()
         if (request.isExpired(acceptedAtMillis)) {
             return PipelineResult.Expire("Request expired")
         }
@@ -108,7 +122,7 @@ class RequestPipeline(
             return PipelineResult.Reject(policyDecision.reason, policyDecision.errorCode)
         }
 
-        if (request.isExpired(clockMillis())) {
+        if (request.isExpired(clock.nowMillis())) {
             return PipelineResult.Expire("Request expired")
         }
         when (transition(RequestState.AUTHORIZED)) {
@@ -121,7 +135,7 @@ class RequestPipeline(
 
         if (policyDecision.requiresApproval) {
             currentCoroutineContext().ensureActive()
-            if (request.isExpired(clockMillis())) {
+            if (request.isExpired(clock.nowMillis())) {
                 return PipelineResult.Expire("Request expired")
             }
             when (transition(RequestState.AWAITING_APPROVAL)) {
@@ -143,7 +157,7 @@ class RequestPipeline(
                 ApprovalResult.DENIED ->
                     return PipelineResult.Reject("Approval denied", ErrorCode.APPROVAL_DECLINED)
                 ApprovalResult.TIMED_OUT -> {
-                    if (request.isExpired(clockMillis())) {
+                    if (request.isExpired(clock.nowMillis())) {
                         return PipelineResult.Expire("Request expired while awaiting approval")
                     }
                     return PipelineResult.Reject("Approval timed out", ErrorCode.TIMEOUT)
@@ -159,7 +173,7 @@ class RequestPipeline(
         }
 
         currentCoroutineContext().ensureActive()
-        if (request.isExpired(clockMillis())) {
+        if (request.isExpired(clock.nowMillis())) {
             return PipelineResult.Expire("Request expired")
         }
         when (transition(RequestState.EXECUTING)) {

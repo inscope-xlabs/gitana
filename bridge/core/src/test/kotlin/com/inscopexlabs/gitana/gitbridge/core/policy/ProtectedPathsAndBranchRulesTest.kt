@@ -14,13 +14,18 @@ import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryWriteCoordinat
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
-import kotlinx.coroutines.runBlocking
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.ports.TestClock
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ProtectedPathsAndBranchRulesTest {
 
     @Test
@@ -29,7 +34,7 @@ class ProtectedPathsAndBranchRulesTest {
         assertEquals(ProtectionDecision.NotProtected, protectedPaths.evaluate("docs/hello.md"))
         assertEquals(ProtectionDecision.NotProtected, protectedPaths.evaluate("docs/hello"))
 
-        runBlocking {
+        runTest(UnconfinedTestDispatcher()) {
             val config = PolicyConfig(
                 version = 1L,
                 repositoryAllowList = RepositoryAllowList(listOf(RepositoryAllowListEntry("acme/widgets"))),
@@ -72,7 +77,7 @@ class ProtectedPathsAndBranchRulesTest {
     }
 
     @Test
-    fun `main is denied or gated before any GitHub call`() = runBlocking {
+    fun `main is denied or gated before any GitHub call`() = runTest(UnconfinedTestDispatcher()) {
         val githubCalls = AtomicInteger(0)
         val config = PolicyConfig(
             version = 1L,
@@ -100,6 +105,7 @@ class ProtectedPathsAndBranchRulesTest {
                 override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
             },
             writeCoordinator = InMemoryWriteCoordinator(),
+            clock = TestClock(),
         )
 
         val result = pipeline.execute(writeRequest(path = "docs/hello.md", branch = "main"))
@@ -129,6 +135,7 @@ class ProtectedPathsAndBranchRulesTest {
                 override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
             },
             writeCoordinator = InMemoryWriteCoordinator(),
+            clock = TestClock(),
         )
         val blockedResult = blockedPipeline.execute(writeRequest(path = "docs/hello.md", branch = "main"))
         assertTrue(blockedResult is RequestPipeline.PipelineResult.Reject)
@@ -299,7 +306,7 @@ class ProtectedPathsAndBranchRulesTest {
     }
 
     @Test
-    fun `branch protection and path protection are evaluated separately in PolicyEngine`() = runBlocking {
+    fun `branch protection and path protection are evaluated separately in PolicyEngine`() = runTest(UnconfinedTestDispatcher()) {
         val config = PolicyConfig(
             version = 1L,
             repositoryAllowList = RepositoryAllowList(listOf(RepositoryAllowListEntry("acme/widgets"))),

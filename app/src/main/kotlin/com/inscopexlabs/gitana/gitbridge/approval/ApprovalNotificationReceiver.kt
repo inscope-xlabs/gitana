@@ -6,6 +6,14 @@ package com.inscopexlabs.gitana.gitbridge.approval
  * Notification actions MUST carry a non-blank `approvalToken` matching the currently active
  * pending request so stale or replayed intents can never authorize a subsequent or expired
  * request.
+ *
+ * Standard 2 – Stage 4: The receiver holds no scope and launches nothing; every decision is
+ *                       taken in the caller's thread and a late action is rejected rather
+ *                       than queued.
+ * Standard 2 – Stage 5: The coordinator is constructor-injected and the decisions are
+ *                       returned as booleans, so every path is asserted in tests with a fake
+ *                       coordinator and no Android runtime
+ *                       ([ApprovalCoordinatorB6Test]).
  */
 class ApprovalNotificationReceiver(
     private val coordinator: ApprovalCoordinator,

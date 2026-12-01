@@ -179,7 +179,9 @@ class LoopbackBindingTest {
                     override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
                 },
                 writeCoordinator = InMemoryWriteCoordinator(),
+                clock = clock,
             ),
+            clock = clock,
         )
         return LocalServer(KtorListenerFactory(clock, {}, credentials, bridge), {}, port)
     }

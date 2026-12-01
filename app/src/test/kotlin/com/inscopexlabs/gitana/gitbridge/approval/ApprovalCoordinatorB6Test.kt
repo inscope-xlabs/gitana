@@ -18,12 +18,16 @@ import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalDeadlines
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyDecision
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.ui.approvals.ApprovalsViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,7 +40,19 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ApprovalCoordinatorB6Test {
+
+    /**
+     * A clock that reads the test scheduler's virtual time.
+     *
+     * Standard 2 – Stage 5: The deadline arithmetic and the coroutine timeout
+     *                       read the same clock, so a test states the time it
+     *                       means instead of racing the wall clock.
+     */
+    private class VirtualClock(private val scheduler: TestCoroutineScheduler) : ClockPort {
+        override fun nowMillis(): Long = scheduler.currentTime
+    }
 
     private class FakeNotifier(
         private val nextResult: () -> NotificationPostResult = { NotificationPostResult.Posted },
@@ -55,14 +71,15 @@ class ApprovalCoordinatorB6Test {
     }
 
     private fun writeRequest(
+        clock: ClockPort,
         id: String = "req-b6-1",
         transport: TransportKind = TransportKind.LOCALHOST,
-        expiresAtMillis: Long = System.currentTimeMillis() + 60_000L,
+        expiresAtMillis: Long = clock.nowMillis() + 60_000L,
         secretContent: String = "SUPER_SECRET_FILE_BODY_NOT_FOR_NOTIFICATION",
     ) = RequestEnvelope(
         contractVersion = ContractVersion.CURRENT,
         requestId = id,
-        issuedAtMillis = System.currentTimeMillis(),
+        issuedAtMillis = clock.nowMillis(),
         expiresAtMillis = expiresAtMillis,
         principal = Principal("local-client:test", transport),
         operation = ToolOperation.WRITE_FILE,
@@ -78,7 +95,7 @@ class ApprovalCoordinatorB6Test {
     private fun wiredService(
         coordinator: ApprovalCoordinator,
         githubCalls: AtomicInteger,
-        clockMillis: () -> Long = System::currentTimeMillis,
+        clock: ClockPort,
     ): BridgeService {
         val pipeline = RequestPipeline(
             policyEngine = object : PolicyEngine {
@@ -96,22 +113,23 @@ class ApprovalCoordinatorB6Test {
                 override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
             },
             writeCoordinator = InMemoryWriteCoordinator(),
-            clockMillis = clockMillis,
+            clock = clock,
         )
-        return BridgeService(pipeline, clockMillis = clockMillis).also { service ->
+        return BridgeService(pipeline, clock = clock).also { service ->
             coordinator.setEligibilityCheck(service::isAwaitingApproval)
         }
     }
 
     @Test
-    fun `approve before timeout executes GitHub dispatch and cleans up pending notification`() = runBlocking {
+    fun `approve before timeout executes GitHub dispatch and cleans up pending notification`() = runTest(UnconfinedTestDispatcher()) {
+        val clock = VirtualClock(testScheduler)
         val notifier = FakeNotifier()
-        val coordinator = ApprovalCoordinator(notifier = notifier)
+        val coordinator = ApprovalCoordinator(notifier = notifier, clock = clock)
         val githubCalls = AtomicInteger(0)
-        val service = wiredService(coordinator, githubCalls)
+        val service = wiredService(coordinator, githubCalls, clock)
         val receiver = ApprovalNotificationReceiver(coordinator)
 
-        val req = writeRequest(id = "req-approve-ok")
+        val req = writeRequest(clock, id = "req-approve-ok")
         val job = async { service.submit(req) }
         while (!coordinator.isPending("req-approve-ok")) {
             delay(5L)
@@ -138,14 +156,15 @@ class ApprovalCoordinatorB6Test {
     }
 
     @Test
-    fun `decline before timeout transitions to REJECTED and never calls GitHub`() = runBlocking {
+    fun `decline before timeout transitions to REJECTED and never calls GitHub`() = runTest(UnconfinedTestDispatcher()) {
+        val clock = VirtualClock(testScheduler)
         val notifier = FakeNotifier()
-        val coordinator = ApprovalCoordinator(notifier = notifier)
+        val coordinator = ApprovalCoordinator(notifier = notifier, clock = clock)
         val githubCalls = AtomicInteger(0)
-        val service = wiredService(coordinator, githubCalls)
+        val service = wiredService(coordinator, githubCalls, clock)
         val receiver = ApprovalNotificationReceiver(coordinator)
 
-        val job = async { service.submit(writeRequest(id = "req-decline")) }
+        val job = async { service.submit(writeRequest(clock, id = "req-decline")) }
         while (!coordinator.isPending("req-decline")) {
             delay(5L)
         }
@@ -167,18 +186,20 @@ class ApprovalCoordinatorB6Test {
     }
 
     @Test
-    fun `timeout with no decision enforces bounded approval window and never calls GitHub`() = runBlocking {
+    fun `timeout with no decision enforces bounded approval window and never calls GitHub`() = runTest(UnconfinedTestDispatcher()) {
+        val clock = VirtualClock(testScheduler)
         val notifier = FakeNotifier()
         val coordinator = ApprovalCoordinator(
             notifier = notifier,
+            clock = clock,
             relayWindowMillis = 60L,
             localWindowMillis = 120L,
         )
         val githubCalls = AtomicInteger(0)
-        val service = wiredService(coordinator, githubCalls)
+        val service = wiredService(coordinator, githubCalls, clock)
 
-        val now = System.currentTimeMillis()
-        val req = writeRequest(
+        val now = clock.nowMillis()
+        val req = writeRequest(clock,
             id = "req-timeout",
             transport = TransportKind.RELAY,
             expiresAtMillis = now + 10_000L,
@@ -193,14 +214,15 @@ class ApprovalCoordinatorB6Test {
     }
 
     @Test
-    fun `request expiry while waiting transitions to EXPIRED and cancels notification without GitHub call`() = runBlocking {
+    fun `request expiry while waiting transitions to EXPIRED and cancels notification without GitHub call`() = runTest(UnconfinedTestDispatcher()) {
+        val clock = VirtualClock(testScheduler)
         val notifier = FakeNotifier()
-        val coordinator = ApprovalCoordinator(notifier = notifier)
+        val coordinator = ApprovalCoordinator(notifier = notifier, clock = clock)
         val githubCalls = AtomicInteger(0)
-        val service = wiredService(coordinator, githubCalls)
+        val service = wiredService(coordinator, githubCalls, clock)
 
-        val now = System.currentTimeMillis()
-        val req = writeRequest(id = "req-expiry", expiresAtMillis = now + 60L)
+        val now = clock.nowMillis()
+        val req = writeRequest(clock, id = "req-expiry", expiresAtMillis = now + 60L)
         val response = withTimeoutOrNull(1_000L) { service.submit(req) }
         assertNotNull(response)
         assertEquals(RequestState.EXPIRED, response!!.state)
@@ -211,16 +233,17 @@ class ApprovalCoordinatorB6Test {
     }
 
     @Test
-    fun `cancellation while waiting cleans up pending waiter and notification with zero GitHub calls`() = runBlocking {
+    fun `cancellation while waiting cleans up pending waiter and notification with zero GitHub calls`() = runTest(UnconfinedTestDispatcher()) {
+        val clock = VirtualClock(testScheduler)
         val notifier = FakeNotifier()
-        val coordinator = ApprovalCoordinator(notifier = notifier)
+        val coordinator = ApprovalCoordinator(notifier = notifier, clock = clock)
         val githubCalls = AtomicInteger(0)
-        val service = wiredService(coordinator, githubCalls)
+        val service = wiredService(coordinator, githubCalls, clock)
         val cancellationObserved = AtomicBoolean(false)
 
         val job = launch {
             try {
-                service.submit(writeRequest(id = "req-cancel-wait"))
+                service.submit(writeRequest(clock, id = "req-cancel-wait"))
             } catch (_: CancellationException) {
                 cancellationObserved.set(true)
             }
@@ -239,18 +262,19 @@ class ApprovalCoordinatorB6Test {
     }
 
     @Test
-    fun `duplicate pending requestId does not overwrite live waiter`() = runBlocking {
+    fun `duplicate pending requestId does not overwrite live waiter`() = runTest(UnconfinedTestDispatcher()) {
+        val clock = VirtualClock(testScheduler)
         val notifier = FakeNotifier()
-        val coordinator = ApprovalCoordinator(notifier = notifier)
+        val coordinator = ApprovalCoordinator(notifier = notifier, clock = clock)
         val first = async {
-            coordinator.requestApproval(writeRequest(id = "dup-1"), "First request")
+            coordinator.requestApproval(writeRequest(clock, id = "dup-1"), "First request")
         }
         while (!coordinator.isPending("dup-1")) {
             delay(5L)
         }
 
         val secondResult = withTimeoutOrNull(300L) {
-            coordinator.requestApproval(writeRequest(id = "dup-1"), "Duplicate request")
+            coordinator.requestApproval(writeRequest(clock, id = "dup-1"), "Duplicate request")
         }
         assertEquals(ApprovalResult.DUPLICATE_CONFLICT, secondResult)
         assertTrue(coordinator.isPending("dup-1"))
@@ -262,10 +286,11 @@ class ApprovalCoordinatorB6Test {
     }
 
     @Test
-    fun `simultaneous approve and decline produces exactly one atomic winner`() = runBlocking {
-        val coordinator = ApprovalCoordinator()
+    fun `simultaneous approve and decline produces exactly one atomic winner`() = runTest(UnconfinedTestDispatcher()) {
+        val clock = VirtualClock(testScheduler)
+        val coordinator = ApprovalCoordinator(notifier = FakeNotifier(), clock = clock)
         val waiter = async {
-            coordinator.requestApproval(writeRequest(id = "race-1"), "Race test")
+            coordinator.requestApproval(writeRequest(clock, id = "race-1"), "Race test")
         }
         while (!coordinator.isPending("race-1")) {
             delay(5L)
@@ -299,25 +324,27 @@ class ApprovalCoordinatorB6Test {
     }
 
     @Test
-    fun `late approval after timeout cancellation or terminal state is rejected and never calls GitHub`() = runBlocking {
+    fun `late approval after timeout cancellation or terminal state is rejected and never calls GitHub`() = runTest(UnconfinedTestDispatcher()) {
+        val clock = VirtualClock(testScheduler)
         val notifier = FakeNotifier()
         val coordinator = ApprovalCoordinator(
             notifier = notifier,
+            clock = clock,
             relayWindowMillis = 40L,
             localWindowMillis = 40L,
         )
         val githubCalls = AtomicInteger(0)
-        val service = wiredService(coordinator, githubCalls)
+        val service = wiredService(coordinator, githubCalls, clock)
 
         // 1. After timeout
-        val timedOut = service.submit(writeRequest(id = "late-timeout"))
+        val timedOut = service.submit(writeRequest(clock, id = "late-timeout"))
         assertEquals(RequestState.REJECTED, timedOut.state)
         assertFalse(coordinator.approve("late-timeout"))
 
         // 2. After BridgeService cancel (simulating action arriving while service is cancelled)
-        val coordinator2 = ApprovalCoordinator(notifier = notifier)
-        val service2 = wiredService(coordinator2, githubCalls)
-        val job = async { service2.submit(writeRequest(id = "late-cancel")) }
+        val coordinator2 = ApprovalCoordinator(notifier = notifier, clock = clock)
+        val service2 = wiredService(coordinator2, githubCalls, clock)
+        val job = async { service2.submit(writeRequest(clock, id = "late-cancel")) }
         while (!coordinator2.isPending("late-cancel")) {
             delay(5L)
         }
@@ -328,13 +355,14 @@ class ApprovalCoordinatorB6Test {
     }
 
     @Test
-    fun `stale or mismatched notification token and unknown request actions fail closed`() = runBlocking {
+    fun `stale or mismatched notification token and unknown request actions fail closed`() = runTest(UnconfinedTestDispatcher()) {
+        val clock = VirtualClock(testScheduler)
         val notifier = FakeNotifier()
-        val coordinator = ApprovalCoordinator(notifier = notifier)
+        val coordinator = ApprovalCoordinator(notifier = notifier, clock = clock)
         val receiver = ApprovalNotificationReceiver(coordinator)
 
         val firstWaiter = async {
-            coordinator.requestApproval(writeRequest(id = "req-token"), "First")
+            coordinator.requestApproval(writeRequest(clock, id = "req-token"), "First")
         }
         while (!coordinator.isPending("req-token")) {
             delay(5L)
@@ -353,7 +381,7 @@ class ApprovalCoordinatorB6Test {
         assertEquals(ApprovalResult.DENIED, firstWaiter.await())
 
         val secondWaiter = async {
-            coordinator.requestApproval(writeRequest(id = "req-token"), "Second")
+            coordinator.requestApproval(writeRequest(clock, id = "req-token"), "Second")
         }
         while (!coordinator.isPending("req-token")) {
             delay(5L)
@@ -367,13 +395,14 @@ class ApprovalCoordinatorB6Test {
     }
 
     @Test
-    fun `notification permission unavailable or delivery failure keeps pending request available in UI`() = runBlocking {
+    fun `notification permission unavailable or delivery failure keeps pending request available in UI`() = runTest(UnconfinedTestDispatcher()) {
+        val clock = VirtualClock(testScheduler)
         val permissionDeniedNotifier = FakeNotifier { NotificationPostResult.PermissionUnavailable }
-        val coordinator1 = ApprovalCoordinator(notifier = permissionDeniedNotifier)
+        val coordinator1 = ApprovalCoordinator(notifier = permissionDeniedNotifier, clock = clock)
         val viewModel1 = ApprovalsViewModel(coordinator1)
 
         val job1 = async {
-            coordinator1.requestApproval(writeRequest(id = "req-no-perm"), "Approve write")
+            coordinator1.requestApproval(writeRequest(clock, id = "req-no-perm"), "Approve write")
         }
         while (!coordinator1.isPending("req-no-perm")) {
             delay(5L)
@@ -389,11 +418,11 @@ class ApprovalCoordinatorB6Test {
             }
             override fun cancelNotification(requestId: String) = Unit
         }
-        val coordinator2 = ApprovalCoordinator(notifier = throwingNotifier)
+        val coordinator2 = ApprovalCoordinator(notifier = throwingNotifier, clock = clock)
         val viewModel2 = ApprovalsViewModel(coordinator2)
 
         val job2 = async {
-            coordinator2.requestApproval(writeRequest(id = "req-notify-fail"), "Approve write")
+            coordinator2.requestApproval(writeRequest(clock, id = "req-notify-fail"), "Approve write")
         }
         while (!coordinator2.isPending("req-notify-fail")) {
             delay(5L)

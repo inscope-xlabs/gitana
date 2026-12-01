@@ -1,21 +1,33 @@
 package com.inscopexlabs.gitana.gitbridge.ui.approvals
 
 import androidx.lifecycle.ViewModel
-import com.inscopexlabs.gitana.gitbridge.approval.ApprovalCoordinator
+import com.inscopexlabs.gitana.gitbridge.approval.ApprovalDecider
 import com.inscopexlabs.gitana.gitbridge.approval.PendingApprovalSnapshot
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Backs the operator-facing Approvals UI using the exact same [ApprovalCoordinator]
+ * Backs the operator-facing Approvals UI using the exact same [ApprovalDecider]
  * decision contract as [com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotificationReceiver].
+ *
+ * Standard 2 – Stage 4: The ViewModel holds no Activity, no View and no coroutine
+ *                       scope of its own; the pending state it exposes comes from the
+ *                       injected decider, so it survives a configuration change without
+ *                       a refetch. It launches no coroutine, so there is no scope to
+ *                       leak and no work to cancel.
+ * Standard 2 – Stage 5: The decider is constructor-injected through an interface, so
+ *                       the ViewModel is driven in tests by a fake and needs no
+ *                       Android runtime ([ApprovalsViewModelTest]).
  */
 class ApprovalsViewModel(
-    private val coordinator: ApprovalCoordinator = ApprovalCoordinator(),
+    private val decider: ApprovalDecider,
 ) : ViewModel() {
 
-    val pendingApprovals: StateFlow<List<PendingApprovalSnapshot>> = coordinator.pendingApprovals
+    /** The requests that are waiting for an operator decision. */
+    val pendingApprovals: StateFlow<List<PendingApprovalSnapshot>> = decider.pendingApprovals
 
-    fun approve(requestId: String): Boolean = coordinator.approve(requestId)
+    /** Approves the pending request with [requestId]. */
+    fun approve(requestId: String): Boolean = decider.approve(requestId)
 
-    fun decline(requestId: String): Boolean = coordinator.deny(requestId)
+    /** Declines the pending request with [requestId]. */
+    fun decline(requestId: String): Boolean = decider.decline(requestId)
 }

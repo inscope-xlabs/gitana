@@ -29,6 +29,15 @@ import java.util.Base64
  * B4 establishes the single authoritative [PolicyConfig] model, validation,
  * CAS versioning, and corrupt-payload fail-closed decoding; B11 swaps the
  * default in-memory [PolicySnapshotStore] for durable Android DataStore backing.
+ *
+ * Standard 2 – Stage 4: Every read and write runs in the caller's scope under a
+ *                       mutex, so a cancelled load cancels rather than leaving a
+ *                       half-applied configuration behind, and the store never
+ *                       launches a coroutine or owns a scope of its own.
+ * Standard 2 – Stage 5: The snapshot store is constructor-injected, so the
+ *                       serialization, the validation and the version-conflict
+ *                       behaviour are all driven in tests by an in-memory double
+ *                       with no Android runtime ([PolicyDataStoreTest]).
  */
 interface PolicySnapshotStore {
     suspend fun readRaw(): String?

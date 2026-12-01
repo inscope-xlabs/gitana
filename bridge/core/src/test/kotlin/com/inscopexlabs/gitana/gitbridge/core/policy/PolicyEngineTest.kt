@@ -22,7 +22,11 @@ import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryWriteCoordinat
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
-import kotlinx.coroutines.runBlocking
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.ports.TestClock
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * Standard 1 – Stage 3: every rejection / approval branch, evaluation order,
  *                       and defensive coverage for null/blank/unknown inputs.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PolicyEngineTest {
 
     // ------------------------------------------------------------------
@@ -91,7 +96,7 @@ class PolicyEngineTest {
 
     @Test
     fun `read on allow-listed repo with safe path and branch is allowed without approval`() =
-        runBlocking {
+        runTest(UnconfinedTestDispatcher()) {
             val decision = engine(config()).evaluate(
                 request(operation = ToolOperation.READ_FILE, branch = "feature/x", path = "src/App.kt"),
                 canonicalPath = "src/App.kt",
@@ -101,7 +106,7 @@ class PolicyEngineTest {
         }
 
     @Test
-    fun `confirmation defaults require approval for delete_file and create_pull_request`() = runBlocking {
+    fun `confirmation defaults require approval for delete_file and create_pull_request`() = runTest(UnconfinedTestDispatcher()) {
         val policyEngine = engine(config())
 
         val deleteDecision = policyEngine.evaluate(
@@ -120,7 +125,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `write_file and create_branch follow configured confirmation policy`() = runBlocking {
+    fun `write_file and create_branch follow configured confirmation policy`() = runTest(UnconfinedTestDispatcher()) {
         for (level in ConfirmationLevel.entries) {
             val rules = ConfirmationRules(
                 rules = listOf(
@@ -162,7 +167,7 @@ class PolicyEngineTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `repo not in allow-list is denied`() = runBlocking {
+    fun `repo not in allow-list is denied`() = runTest(UnconfinedTestDispatcher()) {
         val decision = engine(config(allowList = listOf("other/repo")))
             .evaluate(request(repo = "acme/widgets"), canonicalPath = "src/App.kt")
         assertFalse(decision.allowed)
@@ -170,14 +175,14 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `empty allow-list denies everything`() = runBlocking {
+    fun `empty allow-list denies everything`() = runTest(UnconfinedTestDispatcher()) {
         val decision = engine(config(allowList = emptyList()))
             .evaluate(request(), canonicalPath = "src/App.kt")
         assertFalse(decision.allowed)
     }
 
     @Test
-    fun `every path-dependent operation rejects missing or invalid path`() = runBlocking {
+    fun `every path-dependent operation rejects missing or invalid path`() = runTest(UnconfinedTestDispatcher()) {
         val policyEngine = engine(config())
         val pathDependentOps = listOf(
             ToolOperation.READ_FILE,
@@ -197,7 +202,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `blocked operation is denied regardless of path and branch`() = runBlocking {
+    fun `blocked operation is denied regardless of path and branch`() = runTest(UnconfinedTestDispatcher()) {
         val rules = ConfirmationRules(
             rules = ConfirmationRules.DEFAULT_RULES.filterNot {
                 it.operation == ToolOperation.DELETE_FILE.wireName
@@ -284,7 +289,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `pathless operations evaluate without a fabricated path`() = runBlocking {
+    fun `pathless operations evaluate without a fabricated path`() = runTest(UnconfinedTestDispatcher()) {
         val permissiveMutations = ConfirmationRules(
             rules = listOf(
                 ConfirmationRule(ToolOperation.LIST_BRANCHES.wireName, ConfirmationLevel.NONE),
@@ -320,7 +325,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `evaluation order enforces allow-list then path normalization then branch then protected path then operation`() = runBlocking {
+    fun `evaluation order enforces allow-list then path normalization then branch then protected path then operation`() = runTest(UnconfinedTestDispatcher()) {
         val cfg = config(
             allowList = listOf("acme/widgets"),
             confirmationRules = ConfirmationRules(
@@ -382,7 +387,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `unsupported operation and argument combinations are denied with VALIDATION_FAILED`() = runBlocking {
+    fun `unsupported operation and argument combinations are denied with VALIDATION_FAILED`() = runTest(UnconfinedTestDispatcher()) {
         val policyEngine = engine(config())
         val mismatched = RequestEnvelope(
             contractVersion = ContractVersion.CURRENT,
@@ -417,7 +422,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `session active enforces approval on all mutations even when confirmation rules are NONE`() = runBlocking {
+    fun `session active enforces approval on all mutations even when confirmation rules are NONE`() = runTest(UnconfinedTestDispatcher()) {
         val permissiveRules = ConfirmationRules(
             rules = ToolOperation.entries.map {
                 ConfirmationRule(it.wireName, ConfirmationLevel.NONE)
@@ -461,7 +466,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `denied policy decisions never invoke GitHubAdapter or ApprovalGate in RequestPipeline`() = runBlocking {
+    fun `denied policy decisions never invoke GitHubAdapter or ApprovalGate in RequestPipeline`() = runTest(UnconfinedTestDispatcher()) {
         val githubCalls = AtomicInteger(0)
         val approvalCalls = AtomicInteger(0)
         val cfg = config(
@@ -470,6 +475,7 @@ class PolicyEngineTest {
                 rules = listOf(BranchRule("main", BranchProtectionLevel.BLOCKED, "Main blocked")),
             ),
         )
+        val clock = TestClock()
         val service = BridgeService(
             RequestPipeline(
                 policyEngine = PolicyEngineImpl { cfg },
@@ -489,7 +495,9 @@ class PolicyEngineTest {
                     override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
                 },
                 writeCoordinator = InMemoryWriteCoordinator(),
+                clock = clock,
             ),
+            clock = clock,
         )
 
         val unapprovedRepo = service.submit(
@@ -523,7 +531,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `blocked path is denied`() = runBlocking {
+    fun `blocked path is denied`() = runTest(UnconfinedTestDispatcher()) {
         val decision = engine(config()).evaluate(
             request(operation = ToolOperation.READ_FILE, path = ".git/config"),
             canonicalPath = ".git/config",
@@ -532,7 +540,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `blocked branch is denied`() = runBlocking {
+    fun `blocked branch is denied`() = runTest(UnconfinedTestDispatcher()) {
         // default level is ALLOWED, so inject an explicit block rule for `main`
         val rules = BranchRules(
             rules = listOf(
@@ -551,7 +559,7 @@ class PolicyEngineTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `write operation requires approval even on safe path and branch`() = runBlocking {
+    fun `write operation requires approval even on safe path and branch`() = runTest(UnconfinedTestDispatcher()) {
         val decision = engine(config()).evaluate(
             request(operation = ToolOperation.WRITE_FILE, branch = "feature/x", path = "src/App.kt"),
             canonicalPath = "src/App.kt",
@@ -561,7 +569,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `protected path requires approval even for read operations`() = runBlocking {
+    fun `protected path requires approval even for read operations`() = runTest(UnconfinedTestDispatcher()) {
         val decision = engine(config()).evaluate(
             request(operation = ToolOperation.READ_FILE, path = ".github/workflows/ci.yml"),
             canonicalPath = ".github/workflows/ci.yml",
@@ -571,7 +579,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `protected branch requires approval even for read operations`() = runBlocking {
+    fun `protected branch requires approval even for read operations`() = runTest(UnconfinedTestDispatcher()) {
         val decision = engine(config()).evaluate(
             request(operation = ToolOperation.READ_FILE, branch = "main", path = "src/App.kt"),
             canonicalPath = "src/App.kt",
@@ -581,7 +589,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun `approval reasons from multiple sources are concatenated`() = runBlocking {
+    fun `approval reasons from multiple sources are concatenated`() = runTest(UnconfinedTestDispatcher()) {
         val decision = engine(config()).evaluate(
             // write_file → REQUIRED, main → REQUIRES_APPROVAL,
             // .github/workflows/** → REQUIRES_APPROVAL

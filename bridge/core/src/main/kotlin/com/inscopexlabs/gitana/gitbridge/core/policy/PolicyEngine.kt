@@ -27,6 +27,15 @@ import kotlinx.coroutines.CancellationException
  *                       unknown/blank operations, mismatched operation/arguments,
  *                       missing/invalid paths on path-dependent ops, blocked branches,
  *                       blocked paths, blocked ops, and unexpected exceptions.
+ * Standard 2 – Stage 4: The decision runs in the caller's scope. The engine starts no
+ *                       coroutine, owns no scope and blocks on nothing, so a cancelled
+ *                       request cancels the evaluation with it and the engine holds no
+ *                       work of its own to leak.
+ * Standard 2 – Stage 5: The configuration, the allow-list and the rules are
+ *                       constructor-injected and read through the injected source, so
+ *                       every branch of the six-step evaluation is driven in tests by
+ *                       fakes and no GitHub or approval call is made
+ *                       ([PolicyEngineTest]).
  */
 interface PolicyEngine {
     /**
