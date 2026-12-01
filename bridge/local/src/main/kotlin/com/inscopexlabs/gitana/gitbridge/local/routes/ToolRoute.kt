@@ -1,7 +1,9 @@
 package com.inscopexlabs.gitana.gitbridge.local.routes
 
+import com.inscopexlabs.gitana.gitbridge.contracts.envelope.ResponseEnvelope
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
 import com.inscopexlabs.gitana.gitbridge.core.application.BridgeService
+import com.inscopexlabs.gitana.gitbridge.core.application.RequestGuard
 import com.inscopexlabs.gitana.gitbridge.local.mapping.LocalEnvelopeMapper
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -13,13 +15,15 @@ import io.ktor.server.response.respondText
  * POST /api/v1/tools/{operation}
  *
  * Path operation must equal the envelope's `operation`. Only the six canonical tools are routable.
- * Read ops → 200 + ResponseEnvelope; mutating ops → 202 + AcceptedResponse (poll status).
+ * Read ops → 200 + ResponseEnvelope. Mutating ops → 202 + AcceptedResponse as soon as the
+ * request is accepted (poll status); one that finishes without being accepted gets its error
+ * status and a ResponseEnvelope. Every request runs under the session's [RequestGuard].
  */
 class ToolRoute(
     private val bridge: BridgeService,
     private val mapper: LocalEnvelopeMapper = LocalEnvelopeMapper(),
 ) {
-    suspend fun handle(call: ApplicationCall, pathOperation: String) {
+    suspend fun handle(call: ApplicationCall, pathOperation: String, guard: RequestGuard) {
         val operation = ToolOperation.fromWireName(pathOperation)
         if (operation == null) {
             call.respondText(
@@ -40,22 +44,28 @@ class ToolRoute(
                 )
             }
             is LocalEnvelopeMapper.ParseResult.Ok -> {
-                val response = bridge.submit(parsed.envelope)
-                if (operation.mutating) {
+                if (!operation.mutating) {
+                    respond(call, bridge.submit(parsed.envelope, guard), HttpStatusCode.OK)
+                    return
+                }
+                when (val answer = bridge.accept(parsed.envelope, guard)) {
                     // 202 Accepted — client polls GET /api/v1/requests/{id}
-                    call.respondText(
-                        mapper.toAcceptedJson(response.requestId, response.state),
+                    is BridgeService.Acceptance.Accepted -> call.respondText(
+                        mapper.toAcceptedJson(answer.requestId, answer.state),
                         ContentType.Application.Json,
                         HttpStatusCode.Accepted,
                     )
-                } else {
-                    call.respondText(
-                        mapper.toResponseJson(response),
-                        ContentType.Application.Json,
-                        HttpStatusCode.OK,
-                    )
+                    is BridgeService.Acceptance.Completed -> {
+                        val status = answer.response.error?.httpStatus
+                            ?.let { HttpStatusCode.fromValue(it) } ?: HttpStatusCode.OK
+                        respond(call, answer.response, status)
+                    }
                 }
             }
         }
+    }
+
+    private suspend fun respond(call: ApplicationCall, response: ResponseEnvelope, status: HttpStatusCode) {
+        call.respondText(mapper.toResponseJson(response), ContentType.Application.Json, status)
     }
 }

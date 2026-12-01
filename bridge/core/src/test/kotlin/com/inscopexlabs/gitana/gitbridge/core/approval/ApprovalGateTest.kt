@@ -14,6 +14,7 @@ import com.inscopexlabs.gitana.gitbridge.core.application.BridgeService
 import com.inscopexlabs.gitana.gitbridge.core.application.GitHubAdapter
 import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryWriteCoordinator
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline
+import com.inscopexlabs.gitana.gitbridge.core.application.submit
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyDecision
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort

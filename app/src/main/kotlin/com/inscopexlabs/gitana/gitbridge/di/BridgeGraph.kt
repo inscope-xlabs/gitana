@@ -30,6 +30,7 @@ import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.LocalBearerIssuer
 import com.inscopexlabs.gitana.gitbridge.core.session.PlanChannel
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemoryTaskRepository
+import com.inscopexlabs.gitana.gitbridge.core.session.SessionAccessGate
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionBootstrapper
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanService
@@ -44,6 +45,9 @@ import com.inscopexlabs.gitana.gitbridge.local.KtorListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalDiagnostics
 import com.inscopexlabs.gitana.gitbridge.local.LocalListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /**
  * Manual DI composition root. One coordinator and one BridgeService instance are
@@ -172,6 +176,9 @@ class BridgeGraph(context: Context) {
         clock = clock,
     )
 
+    /** The access gate every agent transport uses (S5). */
+    val sessionAccessGate: SessionAccessGate = SessionAccessGate(sessionService, policyConfig)
+
     val requestPipeline: RequestPipeline = RequestPipeline(
         policyEngine = policyEngine,
         approvalGate = approvalGate,
@@ -181,9 +188,13 @@ class BridgeGraph(context: Context) {
         clock = clock,
     )
 
+    /** Where accepted agent requests continue after their route has answered (`RTB-D21`). */
+    val serviceScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     val bridgeService: BridgeService = BridgeService(
         pipeline = requestPipeline,
         clock = clock,
+        scope = serviceScope,
     ).also { service ->
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
     }
@@ -193,7 +204,7 @@ class BridgeGraph(context: Context) {
     val localListenerFactory: LocalListenerFactory = KtorListenerFactory(
         clock = clock,
         diagnostics = localDiagnostics,
-        credentials = credentialStore,
+        agents = sessionAccessGate,
         bridge = bridgeService,
     )
 

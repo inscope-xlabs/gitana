@@ -403,6 +403,14 @@ Depends on S2, B1, B9, C1.
 base branch, operations, steps and limits. Issue the URL or bearer to the operator only. The session stays locked
 (`LOCKED` in this plan covers the states `CREATED` and `AWAITING_PIN`) until pairing is confirmed on the device. Acceptance: no agent route succeeds before `ACTIVE`.
 
+> **S5 status (1 December 2026): Standard 1 implemented for the local path; acceptance still pending.**
+> `core:application/RequestGuard.kt`, `session/GrantRules.kt` and `session/SessionAccessGate.kt` add the gate.
+> `RequestPipeline` checks the guard before policy, after approval and again inside the write lock; `BridgeService`
+> requires a guard, caps in-flight work (2), accepts mutations with `accept` (in a scope supplied by `BridgeGraph`) and
+> scopes status and cancel to the owning session; `LocalAuthPlugin` resolves the session bearer. The relay path has no
+> consumer until the E-phase. The grant rules are checked in `GrantRules`, not in `PolicyEngine`, so the B5 order is
+> unchanged. Tests are Standard 2, Stage 5 work.
+
 **S5. Access gate and grant policy.** Every agent request, on every transport, resolves to one `ACTIVE` session or is
 denied before any GitHub call. Added to `PolicyEngine` ahead of the B5 order, and rechecked before dispatch:
 - repository equals the grant; reads and writes target the task branch; writes fall inside the task directory and reads

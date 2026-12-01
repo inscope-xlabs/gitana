@@ -46,7 +46,8 @@ sealed class SessionAccess {
  *                       Cancellation propagates.
  *
  * [create], [confirmPairing] and [extend] are operator actions on the device. No transport or
- * agent route may call them. Ending a session is S6; applying [resolve] to routes is S5.
+ * agent route may call them. Routes reach [resolve] through [SessionAccessGate]. Ending a
+ * session is S6.
  */
 class SessionService(
     private val plans: SessionPlanService,
@@ -177,18 +178,51 @@ class SessionService(
                 it.credentialHash?.let { hash -> MessageDigest.isEqual(hash, presented) } == true
         } ?: return SessionAccess.Refused(ErrorCode.AUTH_FAILED)
         val record = live(match.session.id) ?: return SessionAccess.Refused(ErrorCode.AUTH_FAILED)
-        return when (record.session.state) {
-            SessionState.EXPIRED -> SessionAccess.Refused(ErrorCode.EXPIRED)
-            SessionState.COMPLETED, SessionState.REVOKED -> SessionAccess.Refused(ErrorCode.AUTH_FAILED)
-            else -> when {
-                clock.nowMillis() >= record.credentialExpiresAtMillis ->
-                    SessionAccess.Refused(ErrorCode.LINK_EXPIRED)
-                record.session.state == SessionState.ACTIVE -> SessionAccess.Active(record.session)
-                record.session.state == SessionState.SUSPENDED ->
-                    SessionAccess.Refused(ErrorCode.SESSION_SUSPENDED)
-                else -> SessionAccess.Refused(ErrorCode.SESSION_LOCKED)
+        val access = accessOf(record.session)
+        val linkLapsed = !record.session.state.terminal &&
+            clock.nowMillis() >= record.credentialExpiresAtMillis
+        return if (linkLapsed) SessionAccess.Refused(ErrorCode.LINK_EXPIRED) else access
+    }
+
+    /**
+     * Whether the session with [sessionId] may act now. Used to check an accepted request again;
+     * it does not look at the credential, so callers must first have used [resolve].
+     */
+    internal fun access(sessionId: String): SessionAccess =
+        try {
+            live(sessionId)?.let { accessOf(it.session) }
+                ?: SessionAccess.Refused(ErrorCode.AUTH_FAILED)
+        } catch (e: Exception) {
+            SessionAccess.Refused(ErrorCode.INTERNAL)
+        }
+
+    /**
+     * Counts one agent mutation request against an active session. False when the session cannot
+     * act or its limit is used up.
+     */
+    internal fun claimMutation(sessionId: String): Boolean {
+        var claimed = false
+        sessions.update(sessionId) {
+            val session = it.session
+            if (session.state == SessionState.ACTIVE && !isExpired(session) &&
+                it.mutationsUsed < session.grant.limits.maxMutations
+            ) {
+                claimed = true
+                it.with(mutationsUsed = it.mutationsUsed + 1)
+            } else {
+                it
             }
         }
+        return claimed
+    }
+
+    private fun accessOf(session: Session): SessionAccess = when (session.state) {
+        SessionState.ACTIVE -> SessionAccess.Active(session)
+        SessionState.EXPIRED -> SessionAccess.Refused(ErrorCode.EXPIRED)
+        SessionState.COMPLETED, SessionState.REVOKED -> SessionAccess.Refused(ErrorCode.AUTH_FAILED)
+        SessionState.SUSPENDED -> SessionAccess.Refused(ErrorCode.SESSION_SUSPENDED)
+        SessionState.CREATED, SessionState.AWAITING_PIN ->
+            SessionAccess.Refused(ErrorCode.SESSION_LOCKED)
     }
 
     private fun open(

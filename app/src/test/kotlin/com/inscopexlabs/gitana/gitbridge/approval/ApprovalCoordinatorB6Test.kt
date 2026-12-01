@@ -11,6 +11,8 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
 import com.inscopexlabs.gitana.gitbridge.core.application.AuditSink
 import com.inscopexlabs.gitana.gitbridge.core.application.BridgeService
+import com.inscopexlabs.gitana.gitbridge.core.application.GuardDecision
+import com.inscopexlabs.gitana.gitbridge.core.application.RequestGuard
 import com.inscopexlabs.gitana.gitbridge.core.application.GitHubAdapter
 import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryWriteCoordinator
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline
@@ -440,3 +442,13 @@ class ApprovalCoordinatorB6Test {
         assertEquals(600_000L, ApprovalDeadlines.LOCAL_APPROVAL_WINDOW_MILLIS)
     }
 }
+
+/** A guard that narrows nothing, so these tests exercise approval and not the session grant. */
+private val openGuard = object : RequestGuard {
+    override val owner: String = "test"
+    override fun check(request: RequestEnvelope, canonicalPath: String?): GuardDecision = GuardDecision.Permit()
+    override fun admit(request: RequestEnvelope): GuardDecision = GuardDecision.Permit()
+    override fun filter(result: ToolResult): ToolResult = result
+}
+
+private suspend fun BridgeService.submit(request: RequestEnvelope) = submit(request, openGuard)
