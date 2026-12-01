@@ -234,37 +234,37 @@ has no Worker code yet.
 
 **B0. Review defects** *(STANDARD_1_COMPLETE — 29 November 2026)* (before any Phase S bootstrap work). Each fix started with a failing test in `BridgeServiceB0Test.kt`: coroutine `CancellationException` propagates after `NonCancellable` cleanup (releasing `WriteCoordinator` / approval waiters and mapping mid-dispatch mutating cancellation to `OUTCOME_UNKNOWN`), late approval after `CANCELLED` or expiry never dispatches, `EXPIRED` requests enter `RequestState.EXPIRED`, lost upstream acknowledgement / mutating transport or post-dispatch audit failures map to `OUTCOME_UNKNOWN` rather than `FAILED`, and terminal states cannot be overwritten.
 
-**B1. Request pipeline** (6a#5, 6b#6). `core:application/BridgeService.kt`, `RequestPipeline.kt`, `RequestLifecycle.kt` *(Standard 1 pre-scaffold in place — `BridgeService.submit`/`getStatus`, `RequestPipeline.execute`, `RequestLifecycle`, with B6/C1/storage placeholders remaining in `RequestPipeline.kt`)*.
+**B1. Request pipeline** *(STANDARD_2_COMPLETE for the core path — 1 December 2026; the storage placeholder in `RequestPipeline.kt` stays open for B11)* (6a#5, 6b#6). `core:application/BridgeService.kt`, `RequestPipeline.kt`, `RequestLifecycle.kt`.
 Order: validate envelope, expiry check, path canonicalize, `PolicyEngine`, `ApprovalGate` if required, GitHub
 dispatch, audit, terminal state. Edges must match `RequestState.kt` and `lifecycle.v1.json` after A3.
 Acceptance: unit tests for each edge, including lost acknowledgement to `OUTCOME_UNKNOWN`.
 
-**B2. Path normalizer** *(STANDARD_1_COMPLETE — 30 November 2026)* (6a#3, 6b#8) `core:policy/PathNormalizer.kt`, `PathNormalizerTest.kt`, `PathNormalizationVectorsTest.kt`. Aligned with A1 (`RTB-49` 8-step rules and all 26 vectors in `path-normalization-test-vectors.v1.json`: C0/DEL control & backslash rejection, raw non-decoding vs single-pass RFC 3986 URI decode preserving `+`, Unicode NFC, case sensitivity, leading-`/` rejection, in-bounds `..` vs root escape, separate case-sensitive symlink containment, and `RequestPipeline` integration).
+**B2. Path normalizer** *(STANDARD_2_COMPLETE — 1 December 2026; Standard 1 complete 30 November 2026)* (6a#3, 6b#8) `core:policy/PathNormalizer.kt`, `PathNormalizerTest.kt`, `PathNormalizationVectorsTest.kt`. Aligned with A1 (`RTB-49` 8-step rules and all 26 vectors in `path-normalization-test-vectors.v1.json`: C0/DEL control & backslash rejection, raw non-decoding vs single-pass RFC 3986 URI decode preserving `+`, Unicode NFC, case sensitivity, leading-`/` rejection, in-bounds `..` vs root escape, separate case-sensitive symlink containment, and `RequestPipeline` integration).
 
-**B3. Protected paths and branch rules** *(STANDARD_1_COMPLETE — 30 November 2026)* (6b#9, 6b#10) `ProtectedPaths.kt`, `BranchRules.kt`, `ProtectedPathsAndBranchRulesTest.kt`. Monotonic deterministic priority (`BLOCKED` > `REQUIRES_APPROVAL` > `ALLOWED`) invariant to rule permutation, segment-aware glob matching, `PathNormalizer` and git-ref normalization with fail-closed defaults, `RTB-D15` defaults (`.git/**`, `.gitana/**`, `.github/workflows/**`, `.github/actions/**`, `CODEOWNERS`; `main`, `master`, `release/*`, `hotfix/*`), and verified pre-GitHub gating (`docs/hello.md` unprotected, `.github/workflows/*` protected, `docs/hello` writable, `main` gated/denied with zero GitHub calls).
+**B3. Protected paths and branch rules** *(STANDARD_2_COMPLETE — 1 December 2026; Standard 1 complete 30 November 2026)* (6b#9, 6b#10) `ProtectedPaths.kt`, `BranchRules.kt`, `ProtectedPathsAndBranchRulesTest.kt`. Monotonic deterministic priority (`BLOCKED` > `REQUIRES_APPROVAL` > `ALLOWED`) invariant to rule permutation, segment-aware glob matching, `PathNormalizer` and git-ref normalization with fail-closed defaults, `RTB-D15` defaults (`.git/**`, `.gitana/**`, `.github/workflows/**`, `.github/actions/**`, `CODEOWNERS`; `main`, `master`, `release/*`, `hotfix/*`), and verified pre-GitHub gating (`docs/hello.md` unprotected, `.github/workflows/*` protected, `docs/hello` writable, `main` gated/denied with zero GitHub calls).
 
-**B4. Allow-list and policy config** *(STANDARD_1_IN_PROGRESS — Core canonicalization/validation/CAS complete 30 November 2026; durable DataStore integration pending B11)* (6b#11) `RepositoryAllowList.kt`, `core:policy/PolicyConfig.kt`, `storage:policy/PolicyDataStore.kt`, `RepositoryAllowListAndPolicyConfigTest.kt`, `PolicyDataStoreTest.kt`. Removed competing duplicate `storage` `PolicyConfig` model; enforced `RTB-D13` / `RepositoryFullName` lowercase canonicalization (`Example-Org/Sandbox` == `example-org/sandbox`), `VALIDATION_FAILED` on malformed/wildcard/ambiguous identifiers, fail-closed `POLICY_DENIED` on empty/unknown allow-lists, config validation, and CAS version-conflict semantics (`PolicyConfigSource` / `PolicyDataStore`). Durable DataStore backing and `BridgeGraph` wiring remain pending B11.
+**B4. Allow-list and policy config** *(STANDARD_1_IN_PROGRESS — core canonicalization/validation/CAS complete 30 November 2026 and the 1 December Standard 2 pass applied to the core; durable DataStore integration pending B11)* (6b#11) `RepositoryAllowList.kt`, `core:policy/PolicyConfig.kt`, `storage:policy/PolicyDataStore.kt`, `RepositoryAllowListAndPolicyConfigTest.kt`, `PolicyDataStoreTest.kt`. Removed competing duplicate `storage` `PolicyConfig` model; enforced `RTB-D13` / `RepositoryFullName` lowercase canonicalization (`Example-Org/Sandbox` == `example-org/sandbox`), `VALIDATION_FAILED` on malformed/wildcard/ambiguous identifiers, fail-closed `POLICY_DENIED` on empty/unknown allow-lists, config validation, and CAS version-conflict semantics (`PolicyConfigSource` / `PolicyDataStore`). Durable DataStore backing and `BridgeGraph` wiring remain pending B11.
 
-**B5. Policy engine and confirmation rules** *(STANDARD_1_COMPLETE — 30 November 2026)* (6a#4, 6b#7) `PolicyEngine.kt`, `ConfirmationRules.kt`, `PolicyConfig.kt`, `RequestPipeline.kt`, `PolicyEngineTest.kt`. Reconciled `ConfirmationRules.DEFAULT_RULES` exclusively with canonical `ToolOperation.wireName` values (`list_branches`, `create_branch`, `read_file`, `write_file`, `delete_file`, `create_pull_request`), removed non-contract ghost rules, changed default `unknownOperationLevel` and unknown/blank handling to fail-closed `Blocked`, enforced the exact 6-step B5 evaluation order (allow-list, path normalization when required, protected branch, protected path when applicable, operation permission, confirmation requirement including active-session mutation approval), modeled pathless vs path-dependent operations cleanly, validated operation/argument pairing, enabled all previously ignored `PolicyEngineTest.kt` cases, and verified zero `GitHubAdapter`/`ApprovalGate` calls on policy denials.
+**B5. Policy engine and confirmation rules** *(STANDARD_2_COMPLETE — 1 December 2026; Standard 1 complete 30 November 2026)* (6a#4, 6b#7) `PolicyEngine.kt`, `ConfirmationRules.kt`, `PolicyConfig.kt`, `RequestPipeline.kt`, `PolicyEngineTest.kt`. Reconciled `ConfirmationRules.DEFAULT_RULES` exclusively with canonical `ToolOperation.wireName` values (`list_branches`, `create_branch`, `read_file`, `write_file`, `delete_file`, `create_pull_request`), removed non-contract ghost rules, changed default `unknownOperationLevel` and unknown/blank handling to fail-closed `Blocked`, enforced the exact 6-step B5 evaluation order (allow-list, path normalization when required, protected branch, protected path when applicable, operation permission, confirmation requirement including active-session mutation approval), modeled pathless vs path-dependent operations cleanly, validated operation/argument pairing, enabled all previously ignored `PolicyEngineTest.kt` cases, and verified zero `GitHubAdapter`/`ApprovalGate` calls on policy denials.
 
-**B6. Approval gating** *(STANDARD_1_COMPLETE — 1 December 2026)* (6a#9, 6b#12) `core:approval/ApprovalGate.kt` (`ApprovalDeadlines`, `ApprovalResult.EXPIRED`/`DUPLICATE_CONFLICT`), `core:application/BridgeService.kt` (`isAwaitingApproval`), `core:application/RequestPipeline.kt`, `app:approval/ApprovalCoordinator.kt`, `ApprovalSummary.kt`, `ApprovalNotificationReceiver.kt`, `AndroidApprovalNotifier.kt`, `ApprovalBroadcastReceiver.kt`, `ui/approvals/ApprovalsViewModel.kt`, `ApprovalsScreen.kt`, `ApprovalGateTest.kt`, `ApprovalCoordinatorB6Test.kt`. Enforces platform-independent `ApprovalGate` contract, `300s` relay (`RTB-D17`) and `600s` local (`RTB-D21`) bounded waits capped by request/session deadlines, `putIfAbsent` duplicate-ID rejection (`DUPLICATE_CONFLICT`), `AtomicBoolean` single-winner decision resolution, eligibility & expiry checks blocking late/stale/unknown notification tokens, Android notification channel + non-exported broadcast actions + `POST_NOTIFICATIONS` UI fallback, credential-free notification payloads, and zero GitHub calls on decline, timeout, cancellation, duplicate conflict, or expiry.
+**B6. Approval gating** *(STANDARD_2_COMPLETE — 1 December 2026)* (6a#9, 6b#12) `core:approval/ApprovalGate.kt` (`ApprovalDeadlines`, `ApprovalResult.EXPIRED`/`DUPLICATE_CONFLICT`), `core:application/BridgeService.kt` (`isAwaitingApproval`), `core:application/RequestPipeline.kt`, `app:approval/ApprovalCoordinator.kt`, `ApprovalSummary.kt`, `ApprovalNotificationReceiver.kt`, `AndroidApprovalNotifier.kt`, `ApprovalBroadcastReceiver.kt`, `ui/approvals/ApprovalsViewModel.kt`, `ApprovalsScreen.kt`, `ApprovalGateTest.kt`, `ApprovalCoordinatorB6Test.kt`. Enforces platform-independent `ApprovalGate` contract, `300s` relay (`RTB-D17`) and `600s` local (`RTB-D21`) bounded waits capped by request/session deadlines, `putIfAbsent` duplicate-ID rejection (`DUPLICATE_CONFLICT`), `AtomicBoolean` single-winner decision resolution, eligibility & expiry checks blocking late/stale/unknown notification tokens, Android notification channel + non-exported broadcast actions + `POST_NOTIFICATIONS` UI fallback, credential-free notification payloads, and zero GitHub calls on decline, timeout, cancellation, duplicate conflict, or expiry.
 
-**B7. Write serialization** (6b#13) `WriteCoordinator.kt`, `WriteCoordinatorTest.kt` *(Standard 1 pre-scaffolds in place — `InMemoryWriteCoordinator` wired into `RequestPipeline.kt` and `BridgeGraph.kt`, with `WriteCoordinatorTest.kt` passing)*. Per-repo, per-path serialization (RTB-48).
+**B7. Write serialization** (6b#13) `WriteCoordinator.kt`, `WriteCoordinatorTest.kt` *(STANDARD_1_IN_PROGRESS — `InMemoryWriteCoordinator` is wired into `RequestPipeline.kt` and `BridgeGraph.kt` and `WriteCoordinatorTest.kt` passes, but no stage-by-stage Standard 1 audit is recorded; Standard 2 pass pending)*. Per-repo, per-path serialization (RTB-48).
 Acceptance: a test asserts ordering of two concurrent writes.
 
-**B8. Duplicate detection** (6b#14) `DuplicateDetector.kt` *(Standard 1 pre-scaffold in place — `DuplicateDetector`, `DuplicateRecordStore`, and `InMemoryDuplicateRecordStore`; `RequestPipeline`/`BridgeService`/B11 wiring, B8 tests, and owner decision for `retentionWindowMillis` remain for B8 execution)*. `request_id` plus operation
+**B8. Duplicate detection** (6b#14) `DuplicateDetector.kt` *(STANDARD_1_IN_PROGRESS — Standard 1 pre-scaffold in place — `DuplicateDetector`, `DuplicateRecordStore`, and `InMemoryDuplicateRecordStore`; `RequestPipeline`/`BridgeService`/B11 wiring, B8 tests, and owner decision for `retentionWindowMillis` remain for B8 execution)*. `request_id` plus operation
 fingerprint (RTB-45) within 24 hours (`DV-RTB-DUPLICATE-WINDOW-S`). Acceptance: replay after `SUCCEEDED` returns the stored result with
 no second GitHub call.
 
-**B9. Outcome reconciliation** (6b#15) `storage:reconciliation/OutcomeReconciler.kt` *(Standard 1 compliant — Standard 1 pre-scaffold in place defining `GitHubReadBackPort`, `ReconciliationTarget`, `ReconciliationOutcome`, and `OutcomeReconciler.reconcile`; core placeholder `core:application/OutcomeReconciler.kt` and C1/pipeline wiring remain for B9 execution)*. Read back the branch, file or
+**B9. Outcome reconciliation** (6b#15) `storage:reconciliation/OutcomeReconciler.kt` *(STANDARD_1_IN_PROGRESS — pre-scaffold only, so not yet compliant: it defines `GitHubReadBackPort`, `ReconciliationTarget`, `ReconciliationOutcome`, and `OutcomeReconciler.reconcile`; core placeholder `core:application/OutcomeReconciler.kt` and C1/pipeline wiring remain for B9 execution)*. Read back the branch, file or
 PR and compare by hash without storing content. Maps to `SUCCEEDED`, `FAILED`, or `MANUAL_REVIEW` per A3. No blind
 replay (RTB-43, RTB-44). Depends on C1.
 
-**B10. Resource limits** (6a#9) `core:limits/ResourceLimits.kt` *(Standard 1 compliant — Standard 1 pre-scaffold in place defining the `ResourceLimits` contract and fail-fast `DefaultResourceLimits`; Appendix D numeric alignment and `PolicyConfig` / `BridgeService` enforcement wiring remain for B10 execution)*. Enforce the Appendix D values (2 MiB request, 4 MiB
+**B10. Resource limits** (6a#9) `core:limits/ResourceLimits.kt` *(STANDARD_1_IN_PROGRESS — pre-scaffold only, so not yet compliant: it defines the `ResourceLimits` contract and fail-fast `DefaultResourceLimits`; Appendix D numeric alignment and `PolicyConfig` / `BridgeService` enforcement wiring remain for B10 execution)*. Enforce the Appendix D values (2 MiB request, 4 MiB
 response, 1 MiB frame, 2 in-flight, timeouts, backoff). Replace the placeholder values. The end-to-end deadline is 420 seconds on the relay path
 and 720 seconds locally (approval window plus 120 seconds).
 
-**B11. Persistence wiring** (gap in both plans) `storage:request/RequestStorePort.kt`, `storage:request/RequestRecordDao.kt`, `storage:policy/PolicyDataStore.kt`, `storage:policy/PolicyConfig.kt` *(Standard 1 compliant — Standard 1 pre-scaffolds in place with metadata-only `RequestMetadata`/`RequestStorePort`, CAS `PolicyConfig`, and `PolicyDataStore`; Room/DataStore backing and B4/B8/B9 wiring remain for B11/F4 execution)*. Confirm `RequestStorePort` has a working implementation over
+**B11. Persistence wiring** (gap in both plans) `storage:request/RequestStorePort.kt`, `storage:request/RequestRecordDao.kt`, `storage:policy/PolicyDataStore.kt`, `storage:policy/PolicyConfig.kt` *(STANDARD_1_IN_PROGRESS — pre-scaffolds only, so not yet compliant: metadata-only `RequestMetadata`/`RequestStorePort`, CAS `PolicyConfig`, and `PolicyDataStore`; Room/DataStore backing and B4/B8/B9 wiring remain for B11/F4 execution)*. Confirm `RequestStorePort` has a working implementation over
 `storage:request/RequestRecordDao`, and that `PolicyDataStore` backs `PolicyConfig`. Duplicate detection (B8) and
 reconciliation (B9) depend on it. Persist bounded metadata only (`RTB-D26`); never tool input, file content, response
 bodies or stored results (RTB-07).
@@ -297,14 +297,14 @@ bodies or stored results (RTB-07).
 > `INTERNAL` (non-retryable): the catalogue's only upstream code, `UPSTREAM_UNAVAILABLE`, is retryable.
 > `x-ratelimit-reset` is not honoured; the spec requires only `Retry-After`.
 
-**C1. Six operations** (6a#6, 6b#16). `ops/ReadFile.kt`, `WriteFile.kt`, `CreateBranch.kt`, `DeleteFile.kt`,
+**C1. Six operations** *(STANDARD_2_COMPLETE — 30 November 2026; joining the adapter to the pipeline is F1)* (6a#6, 6b#16). `ops/ReadFile.kt`, `WriteFile.kt`, `CreateBranch.kt`, `DeleteFile.kt`,
 `ListBranches.kt`, `CreatePullRequest.kt`, plus `GitHubAdapter.kt`, `client/GitHubHttpClient.kt`,
 `codec/Base64Content.kt`. The phone resolves file SHA and base commit SHA itself (RTB-15). Handle empty repos,
 non-text and oversized files, Base64 edge cases (using native `java.util.Base64` per `RTB-D08`/`RTB-D18`, with `minSdk = 26` and `targetSdk = 36` reconciled across Gradle and spec). Pin the API version in `GitHubApiVersion.kt` (RTB-58). Never log
 bodies or the PAT. Depends on A5.
 Acceptance: mocked-REST contract tests for success, 409 conflict and 429 for each operation.
 
-**C2. Rate limits and upstream errors** (6b#17) `client/RateLimitHandler.kt`, `client/UpstreamErrorMapper.kt`.
+**C2. Rate limits and upstream errors** *(STANDARD_2_COMPLETE — 30 November 2026)* (6b#17) `client/RateLimitHandler.kt`, `client/UpstreamErrorMapper.kt`.
 403/429 with rate-limit headers to a retryable typed error honouring `Retry-After` within the A4 bounds; 409/422 to
 conflict with no auto-retry; unmapped to a non-retryable upstream error. Depends on A4.
 
@@ -322,11 +322,11 @@ conflict with no auto-retry; unmapped to a non-retryable upstream error. Depends
 > (RTB-20), rate limiting remains a single global bucket until per-principal keying is wired, and full app/vault/GitHub/relay
 > wiring remains in Phase F.
 
-> **Rework pending (A10, S5):** D2 moves to the per-session bearer, D1 to D3 routes pass the session access gate, D1 caps
+> **Rework done (A10, S5, 1 December 2026):** D2 uses the per-session bearer, D1 to D3 routes pass the session access gate, D1 caps
 > concurrent HTTP requests at 8 (TCP connections stay uncapped, a recorded deviation), and D3 returns `202` on acceptance
-> with processing continuing in the service scope.
+> with processing continuing in the service scope. Standard 2 for Phase D is not started.
 
-**D1. Server, binding, guards and limits** (6a#7, 6b#18) `LocalServer.kt`, `LoopbackBinding.kt`,
+**D1. Server, binding, guards and limits** *(STANDARD_1_COMPLETE — Stages 1–3 of `docs/Coding Standards.md`; reworked by S5 on 1 December 2026)* (6a#7, 6b#18) `LocalServer.kt`, `LoopbackBinding.kt`,
 `HostHeaderGuard.kt`, `limits/LocalLimits.kt`; add the HTTP server dependency in `bridge/local/build.gradle.kts` (a version
 decision is needed; none exists yet). Bind `127.0.0.1:18765` (mandatory) and `::1` when supported; IPv6 failure is
 logged and non-fatal; IPv4 failure prevents start; refuse non-loopback. Appendix D limits. Extend
@@ -357,7 +357,7 @@ New code in the `session` package of `bridge/core` (`core:session/`); screens st
 > `BridgeGraph` composes the intake. A `ValidatedTask` can be created only by passing `validate()`, so S2 must build
 > plans from it. No plan builder exists yet; the acceptance check and its tests are Standard 2, Stage 5 work.
 
-**S1. Task intake.** Wire `:task:contract` into the bridge. Only a `TaskContract` that passes `validate()` can produce a
+**S1. Task intake.** *(STANDARD_1_IMPLEMENTED — 30 November 2026; acceptance pending)* Wire `:task:contract` into the bridge. Only a `TaskContract` that passes `validate()` can produce a
 plan. Acceptance: an invalid task produces no plan.
 
 > **S2 status (30 November 2026): Standard 1 implemented; acceptance still pending.** `core:session/SessionPlan.kt`,
@@ -367,7 +367,7 @@ plan. Acceptance: an invalid task produces no plan.
 > F5. The default policy approves no repository and the credential store is not implemented, so the app cannot yet
 > produce a plan. The acceptance check and its tests are Standard 2, Stage 5 work.
 
-**S2. Session Plan and approval.** Build the plan from the task. Operations are a subset of
+**S2. Session Plan and approval.** *(STANDARD_1_IMPLEMENTED — 30 November 2026; acceptance pending)* Build the plan from the task. Operations are a subset of
 `TaskAuthority.effectiveOperations`; `forbiddenOperations` always wins. List the readable files or folders: pre-fill the task
 directory (removable) and refuse protected paths. Reject an unapproved repository, a public
 repository, a protected task branch or a protected task directory. The operator approves on the device; record a
@@ -382,7 +382,7 @@ digest of the plan. Acceptance: a changed plan or task revision cannot use an ea
 > in the app until F1 joins the GitHub adapter and F3 provides the credential. The acceptance tests are Standard 2,
 > Stage 5 work.
 
-**S3. Bootstrap.** After approval, and with the operator as principal (S5 applies to agent requests only; the plan
+**S3. Bootstrap.** *(STANDARD_1_IMPLEMENTED — 30 November 2026; acceptance pending; cannot run in the app until F1 and F3)* After approval, and with the operator as principal (S5 applies to agent requests only; the plan
 approval satisfies the approval gate): verify the repository is private and
 allow-listed; read the base head; create the task branch from it; commit `TASK.md`; read both back. Reuse
 `CreateBranch` and `WriteFile` through the pipeline, so write serialization, audit and reconciliation apply. The
@@ -399,7 +399,7 @@ Depends on S2, B1, B9, C1.
 > no route calls it until S5, and the local routes still reject every request. Session end is S6. The acceptance tests
 > are Standard 2, Stage 5 work.
 
-**S4. Session and grant.** Only a successful S3 creates them. The grant fixes repository, task branch, task directory,
+**S4. Session and grant.** *(STANDARD_1_IMPLEMENTED — 30 November 2026; acceptance pending)* Only a successful S3 creates them. The grant fixes repository, task branch, task directory,
 base branch, operations, steps and limits. Issue the URL or bearer to the operator only. The session stays locked
 (`LOCKED` in this plan covers the states `CREATED` and `AWAITING_PIN`) until pairing is confirmed on the device. Acceptance: no agent route succeeds before `ACTIVE`.
 
@@ -411,7 +411,7 @@ base branch, operations, steps and limits. Issue the URL or bearer to the operat
 > consumer until the E-phase. The grant rules are checked in `GrantRules`, not in `PolicyEngine`, so the B5 order is
 > unchanged. Tests are Standard 2, Stage 5 work.
 
-**S5. Access gate and grant policy.** Every agent request, on every transport, resolves to one `ACTIVE` session or is
+**S5. Access gate and grant policy.** *(STANDARD_1_IMPLEMENTED for the local path — 1 December 2026; acceptance pending; the relay path waits for Phase E; Standard 2 required before G1 or G2)* Every agent request, on every transport, resolves to one `ACTIVE` session or is
 denied before any GitHub call. Added to `PolicyEngine` ahead of the B5 order, and rechecked before dispatch:
 - repository equals the grant; reads and writes target the task branch; writes fall inside the task directory and reads
   only on files or folders listed in the plan, never protected paths (segment boundary, after RTB-49 normalization);
@@ -421,11 +421,11 @@ denied before any GitHub call. Added to `PolicyEngine` ahead of the B5 order, an
 - `create_pull_request` has head equal to the task branch and base equal to the plan's base;
 - every agent mutation requires operator approval (Navigation Transport §9.3), whatever the policy default.
 Apply the same gate to the Phase D local routes: the bearer resolves the session, so the request envelope is unchanged.
-Acceptance: one test per rule on both paths. D1 to D3 need rework for the session bearer. Because this gate runs
+Acceptance: one test per rule on both paths. D1 to D3 were reworked for the session bearer in S5. Because this gate runs
 first, it can refuse a request before the B5 rules are reached, so B3 to B5 keep direct tests of the allow-list,
 protected branch and protected path rules.
 
-**S6. Session end.** Completion, expiry, suspension and revocation take effect immediately: links and bearer stop
+**S6. Session end.** *(NOT_STARTED)* Completion, expiry, suspension and revocation take effect immediately: links and bearer stop
 working, drafts are dropped, undispatched requests are cancelled. A dispatched request is reconciled, never recalled.
 The branch and pull request remain. Acceptance: tests for each, including revocation during `EXECUTING`.
 
@@ -472,26 +472,26 @@ navigation adapter. XGN module references show the source of each rule.
 Agent --HTTPS GET--> Worker --> Durable Object (device) <--outbound WSS-- Phone: navigation adapter --> BridgeService
 ```
 
-**E1. Relay service** (A12) (XGN-20). Worker plus one Durable Object per device. Routes:
+**E1. Relay service** *(STANDARD_1_IMPLEMENTED — 29 November 2026; acceptance pending)* (A12) (XGN-20). Worker plus one Durable Object per device. Routes:
 `GET /gitana/device/v1/connect`, `GET /gitana/health` and
 `GET /gitana/nav/v1/s`. It checks form only (route, method, parameter names and order, sizes, rate) and never judges
 operations, paths or branches. It persists no content, arguments or replies and logs no query string. One delivery in
 flight per session. Code lives in `relay/worker/`; the device authenticates in the `Authorization` header; ping 30 s,
 timeout 90 s. No queueing: an unreachable phone returns `DEVICE_OFFLINE`. Responses are `no-store`.
 
-**E2. Capability routing** (XGN-20, XGN-29). The phone issues `cap_` plus 22 base64url characters and registers only
+**E2. Capability routing** *(STANDARD_1_IMPLEMENTED — 29 November 2026; acceptance pending; Standard 2 required before G1 or G2)* (XGN-20, XGN-29). The phone issues `cap_` plus 22 base64url characters and registers only
 its hash, device and expiry with the relay. The relay uses the hash to route; the phone's record is authoritative. An
 unknown capability is refused without contacting a device.
 
-**E3. Client and connection** (6a#8, 6b#22) `RelayClient.kt`, `RelayConnectionManager.kt`, `RelayConfig.kt`,
+**E3. Client and connection** *(STANDARD_1_IMPLEMENTED — 29 November 2026; acceptance pending)* (6a#8, 6b#22) `RelayClient.kt`, `RelayConnectionManager.kt`, `RelayConfig.kt`,
 `FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`); pinned at **5.4.0**, because 5.5 needs compileSdk 37 ([owner decision, 30 November](owner-decisions-2026-11-30.md)). Add the per-message MAC (O6, awaiting approval). Outbound WSS only, no inbound listener,
 reconnect with backoff, relay-device credential only. Relay failure does not affect local operation (RTB-29, RTB-53).
 
-**E4. Frames and replay guard** (6b#23, 6b#25) `RelayEnvelopeMapper.kt`, `ReplayGuard.kt`. Add `nav_command` and `nav_reply`
+**E4. Frames and replay guard** *(STANDARD_1_IMPLEMENTED — 30 November 2026; acceptance pending)* (6b#23, 6b#25) `RelayEnvelopeMapper.kt`, `ReplayGuard.kt`. Add `nav_command` and `nav_reply`
 frames that carry no principal assertion (payload fields: O5). Keep the device frame `seq` window (64) and 300 second expiry;
 duplicates and expired frames are dropped. Verify the per-message MAC (O6) and review it before production. Malformed frames never reach the adapter. Depends on A11.
 
-**E5. Principal** (6b#24) `RelayPrincipalMapper.kt` (XGN-02 §4.2). On the navigation path the phone derives principal,
+**E5. Principal** *(STANDARD_1_IMPLEMENTED — 1 December 2026; acceptance pending)* (6b#24) `RelayPrincipalMapper.kt` (XGN-02 §4.2). On the navigation path the phone derives principal,
 session, `request_id` and timestamps from its own session record. The agent and relay supply none of them.
 
 > **E6 update (1 December 2026): Standard 1 implemented; acceptance still pending.** Phone-side surface map and pairing are implemented to **Standard 1**, Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md):
@@ -500,7 +500,7 @@ session, `request_id` and timestamps from its own session record. The agent and 
 > - `NavigationPanelBuilder` produces the five-block panel (STATE, TASK, DRAFT, LAST, COMMANDS) required by XGN-14. The first open (LOCKED) returns onboarding, the grant capabilities, “pairing pending”, and a status link; mutation commands are withheld until pairing is confirmed on the device. Labels are generated only by Gitana; repository content is never used as a label.
 > Acceptance checks for E6 are Standard 2, Stage 5 work and are **not** delivered by this pass.
 >
-**E6. Surface map and pairing** (XGN-03, XGN-05, XGN-14). Phone-side. The first open returns onboarding, the
+**E6. Surface map and pairing** *(STANDARD_1_IMPLEMENTED — 1 December 2026; acceptance pending)* (XGN-03, XGN-05, XGN-14). Phone-side. The first open returns onboarding, the
 capabilities for this grant, "pairing pending", and a status link. A six-digit challenge shows on the device only and
 is never sent to the agent; the operator confirms there. Panels have five blocks (state, task, draft, last result,
 commands), are generated by Gitana, and mark repository content as data. This replaces the chat PIN in Navigation
@@ -511,7 +511,7 @@ Transport §7.
 > - `DraftCommandService` handles `new`, `set`, `append`, `replace`, `unset`, `preview`, `show`, `commit`, `cancel`, `status`. Per-session `seq` advances only on accepted commands; refusals leave `seq` unchanged. One draft and one unresolved request per session. `preview` records digest, path and branch head; `commit` requires that digest. Agent-written content is gated by a per-session opt-in. No command cancels a committed request.
 > Acceptance checks for E7 are Standard 2, Stage 5 work and are **not** delivered by this pass.
 >
-**E7. Commands and drafts** (XGN-07, XGN-28). Agent-written content is off by default and opted in per session, only
+**E7. Commands and drafts** *(STANDARD_1_IMPLEMENTED — 1 December 2026; acceptance pending)* (XGN-07, XGN-28). Agent-written content is off by default and opted in per session, only
 for chat apps that pass E9; the sample task session opts in. Phone-side: `new`, `set`, `append`, `replace`, `unset`, `preview`,
 `show`, `commit`, `cancel`, `status`. One draft and one unresolved request per session; 64 KB draft, 2 KB data per
 command, 900 character URL, 512 commands per session. A per-session command `seq` advances only on accepted commands.
@@ -527,11 +527,11 @@ within the grant. No command cancels a committed request.
 > - Opening the bare current link (no `cmd`) consumes nothing.
 > Acceptance checks for E8 are Standard 2, Stage 5 work and are **not** delivered by this pass.
 >
-**E8. Link security** (XGN-29). Single-use rolling capabilities, 10 minute lifetime. A byte-identical retry within 90
+**E8. Link security** *(STANDARD_1_IMPLEMENTED — 1 December 2026; acceptance pending; Standard 2 required before G1 or G2)* (XGN-29). Single-use rolling capabilities, 10 minute lifetime. A byte-identical retry within 90
 seconds returns the reply cached on the phone, never on the relay. Any other reuse suspends the session and alerts the
 operator. Opening the bare current link consumes nothing.
 
-**E9. Verification** (XGN-20 §12, XGN-30). Prove no content or query strings are stored or logged, offline fails fast,
+**E9. Verification** *(NOT_STARTED)* (XGN-20 §12, XGN-30). Prove no content or query strings are stored or logged, offline fails fast,
 and two concurrent deliveries forward exactly one. Probe each target chat app's fetch tool for composed query strings
 before enabling agent-written content for it.
 
@@ -554,21 +554,21 @@ before enabling agent-written content for it.
 
 ## Phase F: Wiring and audit
 
-**F1. Compose the app** (6a#9, 6b#26) `app/…/di/BridgeGraph.kt` (`app:di/BridgeGraph.kt`). Both transports build the same
+**F1. Compose the app** *(NOT_STARTED)* (6a#9, 6b#26) `app/…/di/BridgeGraph.kt` (`app:di/BridgeGraph.kt`). Both transports build the same
 `BridgeService` with the same policy objects. Acceptance: one test asserts the two transports share one policy graph.
 
-**F2. Audit emission** (6a#9, 6b#27) `storage:audit/RoomAuditSink.kt`, `AuditDao.kt`, `AuditEntity.kt`,
+**F2. Audit emission** *(NOT_STARTED)* (6a#9, 6b#27) `storage:audit/RoomAuditSink.kt`, `AuditDao.kt`, `AuditEntity.kt`,
 `core:ports/AuditSinkPort.kt`. An event is written for every accepted request, metadata only. Validate against
 `audit-event.v1.json`; a test attempting to attach content, a token or a body must fail; `WriteFileArgs.toString()`
 masks content in pipeline logs (RTB-09, RTB-54). Include audit retention and clear (RTB-56).
 
-**F3. Credential vault** (`bridge/vault`, all files are scaffolds). Keystore-backed GitHub token, relay-device
+**F3. Credential vault** *(NOT_STARTED)* (`bridge/vault`, all files are scaffolds). Keystore-backed GitHub token, relay-device
 credential and session secrets. Acceptance: no secret in logs or plain storage.
 
-**F4. Storage** (`bridge/storage`, all files are scaffolds). Room for metadata-only audit and request records and
+**F4. Storage** *(NOT_STARTED)* (`bridge/storage`, all files are scaffolds). Room for metadata-only audit and request records and
 DataStore for policy configuration, latest stable at implementation time, pinned. B11 follows `RTB-D26`.
 
-**F5. Operator app** (`app:ui`, `app:service`, screens are scaffolds). Credential and repository setup, task entry, plan
+**F5. Operator app** *(NOT_STARTED)* (`app:ui`, `app:service`, screens are scaffolds). Credential and repository setup, task entry, plan
 review and approval, bootstrap status, copy URL or bearer, pairing confirmation, request approval with diff,
 pause, revoke, audit view, and the foreground service that keeps both paths alive. Declare the service type `specialUse` with a written justification. Depends on S2, S4, S6.
 
@@ -576,27 +576,27 @@ pause, revoke, audit view, and the foreground service that keeps both paths aliv
 
 ## Phase G: Verification and close-out
 
-**G1. Path A end-to-end** (6a#11, 6b#28). Against a mocked GitHub server: create the sample task, approve the plan,
+**G1. Path A end-to-end** *(NOT_STARTED)* (6a#11, 6b#28). Against a mocked GitHub server: create the sample task, approve the plan,
 bootstrap, pair (the plan lists `TASK.md` among its readable paths), then with the session bearer `read_file` on `TASK.md`, `write_file` on
 `tasks/<task-id>/hello.md` and `create_pull_request`, approving both mutations; complete the session. All reach
 `SUCCEEDED`; audit records exist; no content, token, capability or body in logs.
 
-**G2. Path B end-to-end** (6a#11, 6b#29). The same flow using only HTTPS GET from the session URL, through the real
+**G2. Path B end-to-end** *(NOT_STARTED)* (6a#11, 6b#29). The same flow using only HTTPS GET from the session URL, through the real
 Worker run locally and the phone navigation adapter. A test client follows only links and command templates it was
 given. Nothing in a delivery can widen the grant.
 
-**G3. Failure paths** (6a#11, 6b#29), on both paths where applicable: unapproved plan yields no session; bootstrap
+**G3. Failure paths** *(NOT_STARTED)* (6a#11, 6b#29), on both paths where applicable: unapproved plan yields no session; bootstrap
 failure yields no URL; request before pairing; unapproved repository; path or branch outside the grant; write to a
 protected branch; expired request (including after reconnect); operator declines; revoked or expired session; lost
 acknowledgement on `write_file` (`OUTCOME_UNKNOWN`, `RECONCILING`, then `SUCCEEDED` or `FAILED`); replay of a finished
 `request_id`. Relay only: duplicate frame `seq`, reused link, command `seq` gap, device offline.
 
-**G4. Close out** (6a#12). Tick every exit-task the work closes; add a note to `docs/…exit_tasks.md` and
+**G4. Close out** *(NOT_STARTED)* (6a#12). Tick every exit-task the work closes; add a note to `docs/…exit_tasks.md` and
 `bridge/README.md` that the sample task is executable on both paths once a device is provisioned. Remove the
 "scaffold state" claims in the README that are no longer true. Leave only pure device validation (foreground
 service type, Keystore, Doze, loopback reachability, `androidTest` suites) as open.
 
-**G5. Device and live check.** On a provisioned phone, with a private test repository and a deployed relay, run G2 once
+**G5. Device and live check.** *(NOT_STARTED)* On a provisioned phone, with a private test repository and a deployed relay, run G2 once
 with a real chat app that passed E9. Record the evidence. Use a new private test-only repository, a fine-grained token
 limited to it (contents and pull requests read/write) entered only on the device, and the owner's test phone (O8).
 
