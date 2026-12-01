@@ -19,15 +19,18 @@ data class LocalLimits(
     val requestTimeoutSeconds: Int = 60,
     /** `DV-RTB-RATE-LOCAL`. */
     val rateLimitPerMinute: Int = 30,
-    /** `DV-RTB-MAX-INFLIGHT`. */
-    val maxInFlight: Int = 2,
+    /**
+     * `DV-RTB-LOCAL-HTTP-CONCURRENCY`. Requests being processed by the bridge are limited
+     * separately (`DV-RTB-MAX-INFLIGHT`).
+     */
+    val maxConcurrentRequests: Int = 8,
 ) {
     init {
         require(maxRequestBytes in 1024L..4_194_304L) { "maxRequestBytes out of range" }
         require(maxResponseBytes in 1024L..8_388_608L) { "maxResponseBytes out of range" }
         require(requestTimeoutSeconds in 1..120) { "requestTimeoutSeconds out of range" }
         require(rateLimitPerMinute in 1..600) { "rateLimitPerMinute out of range" }
-        require(maxInFlight >= 1) { "maxInFlight must be positive" }
+        require(maxConcurrentRequests >= 1) { "maxConcurrentRequests must be positive" }
     }
 
     /** Judges the declared body size from every `Content-Length` header value, before any parsing. */

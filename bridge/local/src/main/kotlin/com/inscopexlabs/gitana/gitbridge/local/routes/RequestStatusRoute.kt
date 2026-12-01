@@ -15,14 +15,16 @@ import io.ktor.server.response.respondText
 /**
  * GET  /api/v1/requests/{request_id}
  * POST /api/v1/requests/{request_id}/cancel  (A3: cancel route kept)
+ *
+ * A session sees only its own requests; any other is unknown.
  */
 class RequestStatusRoute(
     private val bridge: BridgeService,
     private val mapper: LocalEnvelopeMapper = LocalEnvelopeMapper(),
 ) {
-    suspend fun status(call: ApplicationCall, requestId: String) {
-        val state = bridge.getStatus(requestId)
-        if (state == null) {
+    suspend fun status(call: ApplicationCall, requestId: String, owner: String) {
+        val view = bridge.status(requestId, owner)
+        if (view == null) {
             call.respondText(
                 mapper.validationErrorJson(
                     BridgeError(
@@ -40,14 +42,14 @@ class RequestStatusRoute(
             return
         }
         call.respondText(
-            mapper.toStatusJson(requestId, state),
+            mapper.toStatusJson(requestId, view.state, view.error),
             ContentType.Application.Json,
             HttpStatusCode.OK,
         )
     }
 
-    suspend fun cancel(call: ApplicationCall, requestId: String) {
-        when (val outcome = bridge.cancel(requestId)) {
+    suspend fun cancel(call: ApplicationCall, requestId: String, owner: String) {
+        when (val outcome = bridge.cancel(requestId, owner)) {
             is BridgeService.CancelResult.Ok -> {
                 call.respondText(
                     mapper.toStatusJson(requestId, outcome.state),

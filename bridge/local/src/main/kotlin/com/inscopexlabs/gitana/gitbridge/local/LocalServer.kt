@@ -5,8 +5,9 @@ import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCategory
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
 import com.inscopexlabs.gitana.gitbridge.core.application.BridgeService
+import com.inscopexlabs.gitana.gitbridge.core.application.RequestGuard
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
-import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
+import com.inscopexlabs.gitana.gitbridge.core.session.AgentAuthenticator
 import com.inscopexlabs.gitana.gitbridge.local.limits.ContentLengthCheck
 import com.inscopexlabs.gitana.gitbridge.local.limits.InFlightLimiter
 import com.inscopexlabs.gitana.gitbridge.local.limits.LocalLimits
@@ -40,6 +41,7 @@ import io.ktor.server.request.queryString
 import io.ktor.server.response.ApplicationSendPipeline
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
+import io.ktor.util.AttributeKey
 import io.ktor.util.pipeline.PipelinePhase
 import java.net.BindException
 import kotlin.coroutines.cancellation.CancellationException
@@ -252,23 +254,25 @@ class LocalListenerStartException(cause: Throwable) : RuntimeException("Listener
  * Ktor CIO implementation of [LocalListenerFactory].
  *
  * Every listener from one factory shares one set of limits, so IPv4 and IPv6 cannot be combined
- * to exceed them. No routes exist until D3: a request that passes the guards gets `NOT_FOUND`.
+ * to exceed them. A request that passes the guards but matches no route gets `NOT_FOUND`.
+ *
+ * Every route except health runs with the guard of the bearer's session (S5).
  *
  * The request timeout cancels the call's coroutine and reports `TIMEOUT`, which the error
- * catalogue reserves for pre-dispatch expiry. D3 must therefore not dispatch a mutating
- * operation inside the call coroutine (RTB-43, RTB-44).
+ * catalogue reserves for pre-dispatch expiry. Mutating operations are therefore processed
+ * outside the call coroutine (RTB-43, RTB-44, [BridgeService.accept]).
  */
 class KtorListenerFactory(
     clock: ClockPort,
     private val diagnostics: LocalDiagnostics,
-    private val credentials: CredentialStorePort,
+    agents: AgentAuthenticator,
     private val bridge: BridgeService,
     private val limits: LocalLimits = LocalLimits(),
 ) : LocalListenerFactory {
     private val guard = HostHeaderGuard()
-    private val auth = LocalAuthPlugin(credentials)
+    private val auth = LocalAuthPlugin(agents)
     private val rateLimiter = LocalRateLimiter(limits.rateLimitPerMinute, clock)
-    private val inFlight = InFlightLimiter(limits.maxInFlight)
+    private val concurrency = InFlightLimiter(limits.maxConcurrentRequests)
     private val mapper = LocalEnvelopeMapper()
     private val healthRoute = HealthRoute(mapper)
     private val capabilitiesRoute = CapabilitiesRoute(mapper)
@@ -325,14 +329,24 @@ class KtorListenerFactory(
                 call.reject(TransportErrors.forbidden)
                 return@intercept finish()
             }
-            when (
+            val decision = try {
                 auth.authenticate(
                     path = call.request.path(),
                     authorizationHeaders = headers.getAll(HttpHeaders.Authorization).orEmpty(),
                     queryString = call.request.queryString().ifEmpty { null },
                 )
-            ) {
-                AuthDecision.Ok -> Unit
+            } catch (cause: Exception) {
+                diagnostics.record("Authentication failed: ${cause.javaClass.simpleName}")
+                call.reject(TransportErrors.internal)
+                return@intercept finish()
+            }
+            when (decision) {
+                AuthDecision.Exempt -> Unit
+                is AuthDecision.Ok -> call.attributes.put(GUARD, decision.guard)
+                is AuthDecision.Refused -> {
+                    call.reject(TransportErrors.refused(decision.errorCode))
+                    return@intercept finish()
+                }
                 AuthDecision.Unauthorized -> {
                     call.reject(TransportErrors.unauthorized)
                     return@intercept finish()
@@ -358,7 +372,7 @@ class KtorListenerFactory(
                 call.reject(TransportErrors.rateLimited, retryAfter)
                 return@intercept finish()
             }
-            if (!inFlight.tryAcquire()) {
+            if (!concurrency.tryAcquire()) {
                 call.reject(TransportErrors.busy, BUSY_RETRY_SECONDS)
                 return@intercept finish()
             }
@@ -379,7 +393,7 @@ class KtorListenerFactory(
                 }
                 finish()
             } finally {
-                inFlight.release()
+                concurrency.release()
             }
         }
 
@@ -418,22 +432,26 @@ class KtorListenerFactory(
         val segments = call.request.path().trim('/').split('/').filter { it.isNotEmpty() }
         if (segments.size < 3 || segments[0] != "api" || segments[1] != "v1") return
 
-        when {
-            method == HttpMethod.Get && segments.size == 3 && segments[2] == "health" ->
-                healthRoute.handle(call)
+        if (method == HttpMethod.Get && segments.size == 3 && segments[2] == "health") {
+            healthRoute.handle(call)
+            return
+        }
+        // Without a session guard no other route runs.
+        val guard = call.attributes.getOrNull(GUARD) ?: return call.reject(TransportErrors.unauthorized)
 
+        when {
             method == HttpMethod.Get && segments.size == 3 && segments[2] == "capabilities" ->
                 capabilitiesRoute.handle(call)
 
             method == HttpMethod.Post && segments.size == 4 && segments[2] == "tools" ->
-                toolRoute.handle(call, segments[3])
+                toolRoute.handle(call, segments[3], guard)
 
             method == HttpMethod.Get && segments.size == 4 && segments[2] == "requests" ->
-                requestStatusRoute.status(call, segments[3])
+                requestStatusRoute.status(call, segments[3], guard.owner)
 
             method == HttpMethod.Post && segments.size == 5 &&
                 segments[2] == "requests" && segments[4] == "cancel" ->
-                requestStatusRoute.cancel(call, segments[3])
+                requestStatusRoute.cancel(call, segments[3], guard.owner)
         }
     }
 
@@ -460,6 +478,7 @@ class KtorListenerFactory(
         const val STOP_GRACE_MILLIS = 1_000L
         const val STOP_TIMEOUT_MILLIS = 2_000L
         const val BUSY_RETRY_SECONDS = 1
+        val GUARD = AttributeKey<RequestGuard>("gitana.session-guard")
     }
 }
 
@@ -509,6 +528,28 @@ internal object TransportErrors {
         ErrorCode.INTERNAL, ErrorCategory.INTERNAL, 500, false,
         ExecutionState.FAILED, "Internal bridge failure.",
     )
+
+    /** The error for a known credential whose session cannot act. */
+    fun refused(code: ErrorCode): BridgeError = when (code) {
+        ErrorCode.SESSION_LOCKED -> error(
+            code, ErrorCategory.AUTHORIZATION, 403, false,
+            ExecutionState.NOT_STARTED, "The session is not yet unlocked.",
+        )
+        ErrorCode.SESSION_SUSPENDED -> error(
+            code, ErrorCategory.AUTHORIZATION, 403, false,
+            ExecutionState.NOT_STARTED, "The session is suspended.",
+        )
+        ErrorCode.EXPIRED -> error(
+            code, ErrorCategory.VALIDATION, 400, false,
+            ExecutionState.NOT_STARTED, "The session has expired.",
+        )
+        ErrorCode.LINK_EXPIRED -> error(
+            code, ErrorCategory.VALIDATION, 410, false,
+            ExecutionState.NOT_STARTED, "The credential has expired.",
+        )
+        ErrorCode.INTERNAL -> internal
+        else -> unauthorized
+    }
 
     private fun error(
         code: ErrorCode,

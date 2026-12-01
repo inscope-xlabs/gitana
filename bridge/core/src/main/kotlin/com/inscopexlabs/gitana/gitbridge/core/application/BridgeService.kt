@@ -12,11 +12,18 @@ import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.Pipeli
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.TransitionOutcome
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Standard 1 – Stage 1: Happy‑path submit/status implemented.
@@ -38,21 +45,116 @@ import java.util.concurrent.ConcurrentHashMap
  *                       nothing is read from a global, so the service is driven
  *                       in tests by a fake pipeline and a fixed clock
  *                       ([BridgeServiceB0Test], [BridgeServiceCancelTest]).
+ *
+ * S5: every agent request carries a [RequestGuard]. [submit] still runs in the caller's
+ * scope. [accept] answers as soon as a request is accepted and finishes it in [scope], which
+ * the composition root supplies and owns, so the service starts no scope itself (`RTB-D21`).
+ *
+ * @param scope where [accept] continues a request; null makes [accept] refuse.
+ * @param maxInFlight requests being processed at once (`DV-RTB-MAX-INFLIGHT`).
  */
 class BridgeService(
     private val pipeline: RequestPipeline,
     private val clock: ClockPort,
+    private val scope: CoroutineScope? = null,
+    private val maxInFlight: Int = DEFAULT_MAX_IN_FLIGHT,
 ) {
 
     // In‑memory store – will be replaced by RequestStorePort in B11.
     private val store = ConcurrentHashMap<String, RequestRecord>()
     private val mutex = Mutex()
+    private val inFlight = AtomicInteger()
+
+    /** Processing started by [accept], so that cancelling a request also ends its wait. */
+    private val jobs = ConcurrentHashMap<String, Job>()
+
+    /** How [accept] answered. */
+    sealed interface Acceptance {
+        /** Accepted; processing continues and the owner polls for the outcome. */
+        data class Accepted(val requestId: String, val state: RequestState) : Acceptance
+
+        /** Finished before it was accepted, normally as a refusal. */
+        data class Completed(val response: ResponseEnvelope) : Acceptance
+    }
+
+    /** What an owner may read about a request. */
+    data class StatusView(val state: RequestState, val error: BridgeError?)
 
     /**
      * Submits a new [RequestEnvelope] and returns the terminal (or [RequestState.OUTCOME_UNKNOWN])
      * [ResponseEnvelope]. Coroutine cancellation is never swallowed and always rethrows.
      */
-    suspend fun submit(request: RequestEnvelope): ResponseEnvelope {
+    suspend fun submit(request: RequestEnvelope, guard: RequestGuard): ResponseEnvelope =
+        process(request, guard)
+
+    /**
+     * Submits [request] and returns once it is accepted (passed the guard and policy) or has
+     * finished without being accepted. Accepted processing runs in [scope], so the caller going
+     * away does not stop it; [cancel] does.
+     */
+    suspend fun accept(request: RequestEnvelope, guard: RequestGuard): Acceptance {
+        val owner = scope ?: return Acceptance.Completed(
+            ResponseEnvelope(
+                requestId = request.requestId,
+                state = RequestState.REJECTED,
+                error = toBridgeError(
+                    code = ErrorCode.INTERNAL,
+                    message = "The service cannot accept requests",
+                    executionState = ExecutionState.NOT_STARTED,
+                ),
+            ),
+        )
+        val answer = CompletableDeferred<Acceptance>()
+        val job = owner.launch {
+            val own = currentCoroutineContext().job
+            try {
+                val response = process(
+                    request = request,
+                    guard = guard,
+                    onInserted = { jobs[request.requestId] = own },
+                    onState = {
+                        if (it == RequestState.AUTHORIZED) {
+                            answer.complete(Acceptance.Accepted(request.requestId, it))
+                        }
+                    },
+                )
+                answer.complete(Acceptance.Completed(response))
+            } finally {
+                jobs.remove(request.requestId, own)
+            }
+        }
+        job.invokeOnCompletion {
+            // Reached only if processing ended without answering: cancelled or crashed.
+            if (!answer.isCompleted) {
+                val state = store[request.requestId]?.state
+                answer.complete(
+                    Acceptance.Completed(
+                        if (state == RequestState.CANCELLED) {
+                            ResponseEnvelope(request.requestId, RequestState.CANCELLED)
+                        } else {
+                            ResponseEnvelope(
+                                requestId = request.requestId,
+                                state = state ?: RequestState.REJECTED,
+                                error = toBridgeError(
+                                    code = ErrorCode.INTERNAL,
+                                    message = "The request could not be processed",
+                                    executionState = ExecutionState.NOT_STARTED,
+                                ),
+                            )
+                        },
+                    ),
+                )
+            }
+        }
+        return answer.await()
+    }
+
+    private suspend fun process(
+        request: RequestEnvelope,
+        guard: RequestGuard,
+        onInserted: () -> Unit = {},
+        onState: (RequestState) -> Unit = {},
+    ): ResponseEnvelope {
         // 1. Basic pre‑check (Stage 3: fail fast on missing ID)
         if (request.requestId.isBlank()) {
             return ResponseEnvelope(
@@ -66,11 +168,38 @@ class BridgeService(
             )
         }
 
+        // Refused before a record exists, so the same request ID can be sent again.
+        if (inFlight.incrementAndGet() > maxInFlight) {
+            inFlight.decrementAndGet()
+            return ResponseEnvelope(
+                requestId = request.requestId,
+                state = RequestState.REJECTED,
+                error = toBridgeError(
+                    code = ErrorCode.RATE_LIMITED,
+                    message = "Too many requests in progress",
+                    executionState = ExecutionState.NOT_STARTED,
+                ),
+            )
+        }
+        return try {
+            run(request, guard, onInserted, onState)
+        } finally {
+            inFlight.decrementAndGet()
+        }
+    }
+
+    private suspend fun run(
+        request: RequestEnvelope,
+        guard: RequestGuard,
+        onInserted: () -> Unit,
+        onState: (RequestState) -> Unit,
+    ): ResponseEnvelope {
         // 2. Reject duplicate request IDs without overwriting active/existing records
         val initialRecord = RequestRecord(
             requestId = request.requestId,
             state = RequestState.RECEIVED,
             createdAt = java.time.Instant.now(),
+            owner = guard.owner,
         )
         val inserted = mutex.withLock {
             if (store.containsKey(request.requestId)) {
@@ -92,11 +221,13 @@ class BridgeService(
             )
         }
 
+        onInserted()
+
         // 3. Run the pipeline – cancellation propagates after NonCancellable cleanup;
         //    other failures map strictly according to current lifecycle state.
         val pipelineResult = try {
-            pipeline.executeChecked(request) { nextState ->
-                mutex.withLock {
+            pipeline.executeChecked(request, guard) { nextState ->
+                val outcome = mutex.withLock {
                     val current = store[request.requestId]
                         ?: return@withLock TransitionOutcome.REJECTED_INVALID_STATE
                     if (current.state == RequestState.CANCELLED) {
@@ -128,6 +259,8 @@ class BridgeService(
                     store[request.requestId] = current.copy(state = nextState)
                     TransitionOutcome.APPLIED
                 }
+                if (outcome == TransitionOutcome.APPLIED) onState(nextState)
+                outcome
             }
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
@@ -310,7 +443,26 @@ class BridgeService(
      * Cancels [requestId] when in a cancellable state (pre-dispatch or [RequestState.MANUAL_REVIEW]).
      * Already-cancelled requests succeed idempotently.
      */
-    suspend fun cancel(requestId: String): CancelResult = mutex.withLock {
+    suspend fun cancel(requestId: String): CancelResult {
+        val result = markCancelled(requestId)
+        // Only a request that has not been dispatched can be marked, so this stops no write.
+        if (result is CancelResult.Ok) jobs[requestId]?.cancel()
+        return result
+    }
+
+    /** [cancel] for an agent: another owner's request is reported as unknown. */
+    suspend fun cancel(requestId: String, owner: String): CancelResult =
+        if (isOwnedBy(requestId, owner)) cancel(requestId) else CancelResult.NotFound
+
+    /** The state and error of [requestId], or null if unknown or not [owner]'s. */
+    suspend fun status(requestId: String, owner: String): StatusView? = mutex.withLock {
+        store[requestId]?.takeIf { it.owner == owner }?.let { StatusView(it.state, it.terminalError) }
+    }
+
+    private suspend fun isOwnedBy(requestId: String, owner: String): Boolean =
+        mutex.withLock { store[requestId]?.owner == owner }
+
+    private suspend fun markCancelled(requestId: String): CancelResult = mutex.withLock {
         if (requestId.isBlank()) return@withLock CancelResult.NotFound
         val current = store[requestId] ?: return@withLock CancelResult.NotFound
         if (current.state == RequestState.CANCELLED) {
@@ -419,7 +571,17 @@ class BridgeService(
             ExecutionState.OUTCOME_UNKNOWN,
             message,
         )
+        ErrorCode.AUTH_FAILED -> BridgeError(code, ErrorCategory.AUTHENTICATION, 401, false, executionState, message)
+        ErrorCode.FORBIDDEN, ErrorCode.SESSION_LOCKED, ErrorCode.SESSION_SUSPENDED ->
+            BridgeError(code, ErrorCategory.AUTHORIZATION, 403, false, executionState, message)
+        ErrorCode.SCOPE_VIOLATION -> BridgeError(code, ErrorCategory.POLICY, 403, false, executionState, message)
+        ErrorCode.LINK_EXPIRED -> BridgeError(code, ErrorCategory.VALIDATION, 410, false, executionState, message)
         else -> BridgeError(code, ErrorCategory.INTERNAL, 500, false, executionState, message)
+    }
+
+    private companion object {
+        /** `DV-RTB-MAX-INFLIGHT`. */
+        const val DEFAULT_MAX_IN_FLIGHT = 2
     }
 }
 
@@ -432,4 +594,6 @@ data class RequestRecord(
     val createdAt: java.time.Instant,
     val completedAt: java.time.Instant? = null,
     val terminalError: BridgeError? = null,
+    /** The [RequestGuard.owner] that submitted it. */
+    val owner: String? = null,
 )

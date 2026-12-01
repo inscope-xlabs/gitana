@@ -1,20 +1,25 @@
 package com.inscopexlabs.gitana.gitbridge.local
 
-import com.inscopexlabs.gitana.gitbridge.contracts.credential.CredentialClass
-import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
+import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
+import com.inscopexlabs.gitana.gitbridge.core.application.RequestGuard
+import com.inscopexlabs.gitana.gitbridge.core.session.AgentAccess
+import com.inscopexlabs.gitana.gitbridge.core.session.AgentAuthenticator
+import com.inscopexlabs.gitana.gitbridge.core.session.PlanChannel
 
 /**
- * Authenticates the local-client credential on every request, even on loopback (RTB-22, RTB-23, RTB-04).
+ * Authenticates the per-session local bearer on every request, even on loopback (RTB-22,
+ * RTB-23, RTB-04, `RTB-D20`), and resolves it to the session's guard.
  *
  * - Credential travels only in the `Authorization` header as `Bearer <43-char token>`.
  * - Token shape: 32 random bytes, base64url without padding → exactly 43 characters of `[A-Za-z0-9_-]`.
- * - Missing or malformed header → [AuthDecision.Unauthorized] (HTTP 401 / AUTH_FAILED).
+ * - Missing, malformed or unknown token → [AuthDecision.Unauthorized] (HTTP 401 / AUTH_FAILED).
+ * - A known token whose session cannot act → [AuthDecision.Refused] with the session's error.
  * - Token present in the query string → [AuthDecision.TokenInQuery] (HTTP 400 / VALIDATION_FAILED).
- * - Health path (`/api/v1/health`) is exempt (OpenAPI `security: []`).
- * - The presented token is never logged or retained beyond the constant-time compare.
+ * - Health path (`/api/v1/health`) is exempt (OpenAPI `security: []`) and yields no guard.
+ * - The presented token is never logged or retained.
  */
 class LocalAuthPlugin(
-    private val credentials: CredentialStorePort,
+    private val agents: AgentAuthenticator,
 ) {
     /**
      * @param path request path (e.g. `/api/v1/health` or `/api/v1/tools/read_file`)
@@ -26,7 +31,7 @@ class LocalAuthPlugin(
         authorizationHeaders: List<String>,
         queryString: String?,
     ): AuthDecision {
-        if (isHealthPath(path)) return AuthDecision.Ok
+        if (isHealthPath(path)) return AuthDecision.Exempt
 
         if (queryContainsToken(queryString)) return AuthDecision.TokenInQuery
 
@@ -35,22 +40,19 @@ class LocalAuthPlugin(
 
         val token = parseBearerToken(header) ?: return AuthDecision.Unauthorized
 
-        val presented = token.toCharArray()
-        return try {
-            if (credentials.verify(CredentialClass.LOCAL_CLIENT, presented)) {
-                AuthDecision.Ok
-            } else {
+        return when (val access = agents.authenticate(token, PlanChannel.LOCAL)) {
+            is AgentAccess.Granted -> AuthDecision.Ok(access.guard)
+            is AgentAccess.Refused -> if (access.errorCode == ErrorCode.AUTH_FAILED) {
                 AuthDecision.Unauthorized
+            } else {
+                AuthDecision.Refused(access.errorCode)
             }
-        } finally {
-            presented.fill('\u0000')
         }
     }
 
-    private fun isHealthPath(path: String): Boolean {
-        val normalized = path.trimEnd('/').lowercase()
-        return normalized == HEALTH_PATH || normalized.endsWith(HEALTH_PATH)
-    }
+    /** An exact match, so that no longer path inherits the exemption. */
+    private fun isHealthPath(path: String): Boolean =
+        path.trimEnd('/').lowercase() == HEALTH_PATH
 
     private fun queryContainsToken(query: String?): Boolean {
         if (query.isNullOrEmpty()) return false
@@ -80,11 +82,17 @@ class LocalAuthPlugin(
 
 /** Outcome of local-client authentication. */
 sealed interface AuthDecision {
-    /** Credential accepted, or health path exempted. */
-    data object Ok : AuthDecision
+    /** The path needs no credential. */
+    data object Exempt : AuthDecision
 
-    /** Missing, malformed, or non-matching Authorization header → 401 AUTH_FAILED. */
+    /** Credential accepted: its session is active, and [guard] limits what it may do. */
+    data class Ok(val guard: RequestGuard) : AuthDecision
+
+    /** Missing, malformed, or unknown credential → 401 AUTH_FAILED. */
     data object Unauthorized : AuthDecision
+
+    /** The credential is known but its session cannot act (locked, suspended or expired). */
+    data class Refused(val errorCode: ErrorCode) : AuthDecision
 
     /** Token appeared in the query string → 400 VALIDATION_FAILED. */
     data object TokenInQuery : AuthDecision

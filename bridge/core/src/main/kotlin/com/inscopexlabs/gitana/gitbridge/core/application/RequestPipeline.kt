@@ -4,6 +4,7 @@ package com.inscopexlabs.gitana.gitbridge.core.application
 import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
 import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
 import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeException
+import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCategory
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
 import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
@@ -24,7 +25,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /**
- * Request pipeline with B7 write serialization.
+ * Request pipeline with B7 write serialization and the agent [RequestGuard] (S5).
  *
  * The caller must inject the shared [WriteCoordinator] from the application
  * composition root. All write dispatches for an identical repository/target
@@ -87,8 +88,13 @@ class RequestPipeline(
         TransitionOutcome.APPLIED
     }
 
+    /**
+     * @param guard narrows an agent request. Null is for operator requests only (bootstrap);
+     *              agent requests enter through [BridgeService], which requires one.
+     */
     suspend fun executeChecked(
         request: RequestEnvelope,
+        guard: RequestGuard? = null,
         transition: suspend (RequestState) -> TransitionOutcome,
     ): PipelineResult {
         currentCoroutineContext().ensureActive()
@@ -112,14 +118,25 @@ class RequestPipeline(
             null
         }
 
+        // The guard runs first, so it can refuse before any other rule.
+        val permit = when (val decision = guard?.check(request, canonicalPath)) {
+            null -> GuardDecision.Permit()
+            is GuardDecision.Permit -> decision
+            is GuardDecision.Deny -> return PipelineResult.Reject(decision.reason, decision.errorCode)
+        }
+
         val policyDecision = policyEngine.evaluate(
             request = request,
             canonicalPath = canonicalPath,
-            sessionActive = sessionActiveProvider(),
+            sessionActive = guard != null || sessionActiveProvider(),
         )
         currentCoroutineContext().ensureActive()
         if (!policyDecision.allowed) {
             return PipelineResult.Reject(policyDecision.reason, policyDecision.errorCode)
+        }
+        val admission = guard?.admit(request)
+        if (admission is GuardDecision.Deny) {
+            return PipelineResult.Reject(admission.reason, admission.errorCode)
         }
 
         if (request.isExpired(clock.nowMillis())) {
@@ -133,7 +150,7 @@ class RequestPipeline(
                 return PipelineResult.Reject("Request is no longer eligible for execution", ErrorCode.CONFLICT)
         }
 
-        if (policyDecision.requiresApproval) {
+        if (policyDecision.requiresApproval || permit.requiresApproval) {
             currentCoroutineContext().ensureActive()
             if (request.isExpired(clock.nowMillis())) {
                 return PipelineResult.Expire("Request expired")
@@ -147,9 +164,12 @@ class RequestPipeline(
             }
             val approvalResult = approvalGate.requestApproval(
                 request = request,
-                reason = policyDecision.reason,
+                reason = policyDecision.reason.ifBlank { "Every agent change needs approval" },
                 acceptedAtMillis = acceptedAtMillis,
-                sessionExpiresAtMillis = sessionExpiresAtMillisProvider(),
+                sessionExpiresAtMillis = listOfNotNull(
+                    sessionExpiresAtMillisProvider(),
+                    permit.sessionExpiresAtMillis,
+                ).minOrNull(),
             )
             currentCoroutineContext().ensureActive()
             when (approvalResult) {
@@ -176,6 +196,10 @@ class RequestPipeline(
         if (request.isExpired(clock.nowMillis())) {
             return PipelineResult.Expire("Request expired")
         }
+        val recheck = guard?.check(request, canonicalPath)
+        if (recheck is GuardDecision.Deny) {
+            return PipelineResult.Reject(recheck.reason, recheck.errorCode)
+        }
         when (transition(RequestState.EXECUTING)) {
             TransitionOutcome.APPLIED -> Unit
             TransitionOutcome.CANCELLED -> return PipelineResult.Cancelled()
@@ -185,9 +209,23 @@ class RequestPipeline(
         }
 
         val dispatchResult = try {
-            dispatchWithWriteSerialization(request, canonicalPath)
+            dispatchWithWriteSerialization(request, canonicalPath, guard)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (refused: DispatchRefused) {
+            // Nothing was sent, so this is a known failure and not an unknown outcome.
+            return PipelineResult.Fail(
+                refused.denial.reason,
+                refused.denial.errorCode,
+                BridgeError(
+                    code = refused.denial.errorCode,
+                    category = ErrorCategory.AUTHORIZATION,
+                    httpStatus = 403,
+                    retryable = false,
+                    executionState = ExecutionState.NOT_STARTED,
+                    message = refused.denial.reason,
+                ),
+            )
         } catch (failure: IllegalArgumentException) {
             return PipelineResult.Fail(
                 failure.message ?: "Invalid write target",
@@ -227,7 +265,7 @@ class RequestPipeline(
             )
         }
 
-        return PipelineResult.Success(dispatchResult)
+        return PipelineResult.Success(guard?.filter(dispatchResult) ?: dispatchResult)
     }
 
     /**
@@ -237,29 +275,49 @@ class RequestPipeline(
     private suspend fun dispatchWithWriteSerialization(
         request: RequestEnvelope,
         canonicalPath: String?,
+        guard: RequestGuard?,
     ): ToolResult = when (val args = request.arguments) {
         is WriteFileArgs -> writeCoordinator.serialize(
             repo = args.repo,
             path = requireNotNull(canonicalPath) { "Write path was not canonicalized" },
         ) {
-            githubAdapter.dispatch(request, canonicalPath)
+            dispatchChecked(request, canonicalPath, guard)
         }
 
         is DeleteFileArgs -> writeCoordinator.serialize(
             repo = args.repo,
             path = requireNotNull(canonicalPath) { "Delete path was not canonicalized" },
         ) {
-            githubAdapter.dispatch(request, canonicalPath)
+            dispatchChecked(request, canonicalPath, guard)
         }
 
         is CreateBranchArgs -> writeCoordinator.serialize(
             repo = args.repo,
             path = "@refs/heads/${args.newBranch}",
         ) {
-            githubAdapter.dispatch(request, canonicalPath)
+            dispatchChecked(request, canonicalPath, guard)
         }
 
-        else -> githubAdapter.dispatch(request, canonicalPath)
+        else -> dispatchChecked(request, canonicalPath, guard)
+    }
+
+    /** The last check, made after any wait for the write lock. */
+    private suspend fun dispatchChecked(
+        request: RequestEnvelope,
+        canonicalPath: String?,
+        guard: RequestGuard?,
+    ): ToolResult {
+        if (guard != null) {
+            val decision = try {
+                guard.check(request, canonicalPath)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                GuardDecision.Deny(ErrorCode.INTERNAL, "The access check failed before dispatch")
+            }
+            if (decision is GuardDecision.Deny) throw DispatchRefused(decision)
+        }
+        return githubAdapter.dispatch(request, canonicalPath)
     }
 
     private fun validateEnvelope(request: RequestEnvelope): PipelineResult.Reject? {
@@ -278,6 +336,8 @@ class RequestPipeline(
         is DeleteFileArgs -> if (request.operation == ToolOperation.DELETE_FILE) args.path else null
         else -> null
     }
+
+    private class DispatchRefused(val denial: GuardDecision.Deny) : RuntimeException(denial.reason)
 }
 
 /** Implemented by the GitHub adapter module. */

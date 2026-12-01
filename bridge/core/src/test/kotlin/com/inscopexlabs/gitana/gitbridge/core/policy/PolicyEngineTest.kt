@@ -20,6 +20,7 @@ import com.inscopexlabs.gitana.gitbridge.core.application.BridgeService
 import com.inscopexlabs.gitana.gitbridge.core.application.GitHubAdapter
 import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryWriteCoordinator
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline
+import com.inscopexlabs.gitana.gitbridge.core.application.submit
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort

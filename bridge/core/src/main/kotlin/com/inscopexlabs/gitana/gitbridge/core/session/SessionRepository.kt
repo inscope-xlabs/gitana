@@ -5,11 +5,13 @@ package com.inscopexlabs.gitana.gitbridge.core.session
  * A stored session. Only the SHA-256 of its credential is kept.
  *
  * @property credentialHash null until a credential is issued.
+ * @property mutationsUsed agent mutation requests accepted so far.
  */
 class SessionRecord(
     val session: Session,
     credentialHash: ByteArray? = null,
     val credentialExpiresAtMillis: Long = 0,
+    val mutationsUsed: Int = 0,
 ) {
     private val hash: ByteArray? = credentialHash?.copyOf()
 
@@ -19,7 +21,8 @@ class SessionRecord(
         session: Session = this.session,
         credentialHash: ByteArray? = hash,
         credentialExpiresAtMillis: Long = this.credentialExpiresAtMillis,
-    ) = SessionRecord(session, credentialHash, credentialExpiresAtMillis)
+        mutationsUsed: Int = this.mutationsUsed,
+    ) = SessionRecord(session, credentialHash, credentialExpiresAtMillis, mutationsUsed)
 
     override fun toString(): String = "SessionRecord(id=${session.id}, state=${session.state})"
 }

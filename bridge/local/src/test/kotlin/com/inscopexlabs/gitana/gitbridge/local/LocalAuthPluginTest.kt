@@ -1,19 +1,17 @@
 package com.inscopexlabs.gitana.gitbridge.local
 
-import com.inscopexlabs.gitana.gitbridge.contracts.credential.CredentialClass
-import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LocalAuthPluginTest {
     private val validToken = "A".repeat(43) // 43 chars of [A-Za-z0-9_-]
-    private val store = FakeCredentialStore(validToken)
-    private val auth = LocalAuthPlugin(store)
+    private val agents = FakeAgentAuthenticator(validToken)
+    private val auth = LocalAuthPlugin(agents)
 
     @Test
     fun happyPathAcceptsValidBearer() {
         assertEquals(
-            AuthDecision.Ok,
+            AuthDecision.Ok(agents.guard),
             auth.authenticate("/api/v1/tools/read_file", listOf("Bearer $validToken"), null),
         )
     }
@@ -21,11 +19,11 @@ class LocalAuthPluginTest {
     @Test
     fun healthPathIsExemptWithoutHeader() {
         assertEquals(
-            AuthDecision.Ok,
+            AuthDecision.Exempt,
             auth.authenticate("/api/v1/health", emptyList(), null),
         )
         assertEquals(
-            AuthDecision.Ok,
+            AuthDecision.Exempt,
             auth.authenticate("/api/v1/health/", emptyList(), null),
         )
     }
@@ -106,27 +104,5 @@ class LocalAuthPluginTest {
             AuthDecision.Unauthorized,
             auth.authenticate("/api/v1/capabilities", listOf("Bearer $bad"), null),
         )
-    }
-
-    private class FakeCredentialStore(private val expected: String) : CredentialStorePort {
-        override fun <T> withGitHubToken(block: (CharArray) -> T): T =
-            error("not used in LocalAuthPlugin tests")
-
-        override fun verify(credentialClass: CredentialClass, presented: CharArray): Boolean {
-            if (credentialClass != CredentialClass.LOCAL_CLIENT) return false
-            val expectedChars = expected.toCharArray()
-            return try {
-                if (presented.size != expectedChars.size) return false
-                var result = 0
-                for (i in presented.indices) {
-                    result = result or (presented[i].code xor expectedChars[i].code)
-                }
-                result == 0
-            } finally {
-                expectedChars.fill('\u0000')
-            }
-        }
-
-        override fun revoke(credentialClass: CredentialClass) = Unit
     }
 }
