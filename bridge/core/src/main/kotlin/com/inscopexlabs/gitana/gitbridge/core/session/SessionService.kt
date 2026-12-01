@@ -8,6 +8,7 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.SessionCredential
 import com.inscopexlabs.gitana.gitbridge.core.ports.SessionCredentialIssuer
 import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Collections
 import java.util.UUID
 import java.util.WeakHashMap
@@ -44,6 +45,9 @@ sealed class SessionAccess {
  * Standard 1 – Stage 3: reused receipts, stale plans, a second open session, issuer and store
  *                       failures, expiry and unknown credentials all fail closed.
  *                       Cancellation propagates.
+ *
+ * E6 (pairing): a six-digit challenge is generated at issue time, stored only on the device,
+ * and cleared on confirmation. It is never returned on the agent plane.
  *
  * [create], [confirmPairing] and [extend] are operator actions on the device. No transport or
  * agent route may call them. Routes reach [resolve] through [SessionAccessGate]. Ending a
@@ -100,7 +104,10 @@ class SessionService(
         val updated = sessions.update(sessionId) {
             if (it.session.state == SessionState.AWAITING_PIN && !isExpired(it.session)) {
                 activated = true
-                it.with(session = it.session.copy(state = SessionState.ACTIVE))
+                it.with(
+                    session = it.session.copy(state = SessionState.ACTIVE),
+                    pairingChallenge = null,
+                )
             } else {
                 it
             }
@@ -265,11 +272,13 @@ class SessionService(
             if (issued.secret.isEmpty() || credentialExpiry <= now) {
                 return refused(ErrorCode.INTERNAL, "The issued credential is not usable.")
             }
+            val challenge = newPairingChallenge()
             val stored = sessions.update(session.id) {
                 it.with(
                     session = it.session.copy(state = SessionState.AWAITING_PIN),
                     credentialHash = sha256(issued.secret),
                     credentialExpiresAtMillis = credentialExpiry,
+                    pairingChallenge = challenge,
                 )
             } ?: return refused(ErrorCode.INTERNAL, "The session could not be stored.", true)
             completed = true
@@ -320,6 +329,23 @@ class SessionService(
 
     private fun sha256(value: String): ByteArray =
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+
+    /**
+     * Returns the six-digit pairing challenge for the operator UI, or null when
+     * the session is not awaiting pairing. The challenge is never placed on an
+     * agent-facing surface (E6).
+     */
+    fun pairingChallengeForOperator(sessionId: String): String? {
+        val held = live(sessionId) ?: return null
+        if (held.session.state != SessionState.AWAITING_PIN || isExpired(held.session)) return null
+        return held.pairingChallenge
+    }
+
+    /** Cryptographically random six-digit challenge (000000–999999). */
+    private fun newPairingChallenge(): String {
+        val n = SecureRandom().nextInt(1_000_000)
+        return n.toString().padStart(6, '0')
+    }
 
     private suspend fun guarded(block: suspend () -> SessionResult): SessionResult =
         try {

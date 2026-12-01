@@ -494,6 +494,12 @@ duplicates and expired frames are dropped. Verify the per-message MAC (O6) and r
 **E5. Principal** (6b#24) `RelayPrincipalMapper.kt` (XGN-02 §4.2). On the navigation path the phone derives principal,
 session, `request_id` and timestamps from its own session record. The agent and relay supply none of them.
 
+> **E6 update (1 December 2026): Standard 1 implemented; acceptance still pending.** Phone-side surface map and pairing are implemented to **Standard 1**, Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md):
+> - `SessionRecord` holds a six-digit `pairingChallenge` generated with `SecureRandom` at credential issue; it is cleared on `confirmPairing` and is never placed on an agent-facing surface.
+> - `SessionService.pairingChallengeForOperator` exposes the challenge only for the operator UI while the session is `AWAITING_PIN`.
+> - `NavigationPanelBuilder` produces the five-block panel (STATE, TASK, DRAFT, LAST, COMMANDS) required by XGN-14. The first open (LOCKED) returns onboarding, the grant capabilities, “pairing pending”, and a status link; mutation commands are withheld until pairing is confirmed on the device. Labels are generated only by Gitana; repository content is never used as a label.
+> Acceptance checks for E6 are Standard 2, Stage 5 work and are **not** delivered by this pass.
+>
 **E6. Surface map and pairing** (XGN-03, XGN-05, XGN-14). Phone-side. The first open returns onboarding, the
 capabilities for this grant, "pairing pending", and a status link. A six-digit challenge shows on the device only and
 is never sent to the agent; the operator confirms there. Panels have five blocks (state, task, draft, last result,
