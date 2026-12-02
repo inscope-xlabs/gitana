@@ -644,7 +644,7 @@ before enabling agent-written content for it.
 >
 > Not done, and why:
 > - **Not built or run.** Gradle could not resolve plugins in the session that wrote this, so the new tests are unrun:
->   `AuditEventValidatorF2Test`, `AuditEmitterF2Test`, `BridgeServiceAuditF2Test` (core) and `RoomAuditSinkF2Test` (storage).
+>   `AuditEventValidatorF2Test`, `AuditEmitterF2Test`, `BridgeServiceAuditF2Test` (core) and `RoomAuditSinkF2Test` (storage, the emitter over the real Room sink; retention, clear and bounds are in `RoomAuditSinkTest`).
 > - Pruning runs at start only, not on a timer, so a service that runs for more than a day keeps expired events until restart.
 > - A cancellation whose sender is no longer in memory (after a restart) cannot be attributed, so it is counted as an audit
 >   failure instead of being recorded with a guessed principal.
