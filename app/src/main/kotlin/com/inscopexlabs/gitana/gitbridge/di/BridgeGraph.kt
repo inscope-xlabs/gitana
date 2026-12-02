@@ -5,6 +5,7 @@ import com.inscopexlabs.gitana.gitbridge.approval.AndroidApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalCoordinator
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotificationReceiver
+import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
 import com.inscopexlabs.gitana.gitbridge.contracts.credential.CredentialClass
 import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
 import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
@@ -16,6 +17,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
 import com.inscopexlabs.gitana.gitbridge.core.application.AuditSink
 import com.inscopexlabs.gitana.gitbridge.core.application.BridgeService
 import com.inscopexlabs.gitana.gitbridge.core.application.DuplicateDetector
+import com.inscopexlabs.gitana.gitbridge.core.application.GitHostDispatcher
 import com.inscopexlabs.gitana.gitbridge.core.application.GitHubAdapter
 import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryDuplicateRecordStore
 import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryWriteCoordinator
@@ -28,6 +30,10 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngineImpl
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
+import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRegistry
+import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRevokeListener
+import com.inscopexlabs.gitana.gitbridge.core.session.DraftCommandService
+import com.inscopexlabs.gitana.gitbridge.core.session.DraftDropListener
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionPlanRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemoryTaskRepository
@@ -42,6 +48,7 @@ import com.inscopexlabs.gitana.gitbridge.core.session.SessionService
 import com.inscopexlabs.gitana.gitbridge.core.session.UndispatchedRequestCanceller
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskIntake
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskRepository
+import com.inscopexlabs.gitana.gitbridge.github.GitHubAdapter as GitHubRestAdapter
 import com.inscopexlabs.gitana.gitbridge.github.GitHubBootstrapReader
 import com.inscopexlabs.gitana.gitbridge.github.GitHubRepositoryInfoReader
 import com.inscopexlabs.gitana.gitbridge.github.client.GitHubHttpClient
@@ -49,6 +56,12 @@ import com.inscopexlabs.gitana.gitbridge.local.KtorListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalDiagnostics
 import com.inscopexlabs.gitana.gitbridge.local.LocalListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalServer
+import com.inscopexlabs.gitana.gitbridge.relay.RelayClient
+import com.inscopexlabs.gitana.gitbridge.relay.RelayConfig
+import com.inscopexlabs.gitana.gitbridge.relay.RelayConnectionManager
+import com.inscopexlabs.gitana.gitbridge.relay.RelayCredentialSource
+import com.inscopexlabs.gitana.gitbridge.relay.RelaySessionCredentialIssuer
+import com.inscopexlabs.gitana.gitbridge.relay.SecureRelayRandom
 import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
 import com.inscopexlabs.gitana.gitbridge.storage.audit.RoomAuditSink
 import com.inscopexlabs.gitana.gitbridge.storage.policy.AndroidPolicySnapshotStore
@@ -58,12 +71,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import okhttp3.OkHttpClient
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Manual DI composition root. One coordinator and one BridgeService instance are
  * shared across transports; local transport does not depend on relay (RTB-29).
+ *
+ * Plan task F1: [localBinding] and [relayBinding] are built from the same bridge, access gate,
+ *               policy engine and policy source, so the two transports share one policy graph.
+ *               The GitHub adapter is joined to the pipeline and to bootstrap through
+ *               [GitHostDispatcher]. Still fail-closed placeholders until their own tasks land:
+ *               the credential store (F3) and the audit sink (F2).
  *
  * Standard 2 – Stage 4: Every collaborator runs in the scope of its caller except
  *                       [serviceScope] (`RTB-D21`) and DataStore IO which are owned
@@ -80,6 +100,9 @@ class BridgeGraph(context: Context) : Closeable {
     val clock: ClockPort = object : ClockPort {
         override fun nowMillis(): Long = System.currentTimeMillis()
     }
+
+    /** Where accepted agent requests continue after their route has answered (`RTB-D21`). */
+    val serviceScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Metadata-only Room database for request lifecycle records and audit history (`RTB-07`). */
     val database: BridgeDatabase = BridgeDatabase.open(appContext)
@@ -140,7 +163,7 @@ class BridgeGraph(context: Context) : Closeable {
     val writeCoordinator: WriteCoordinator = InMemoryWriteCoordinator()
 
     /**
-     * Fail-closed credential store until KeystoreCredentialVault (Phase F/vault) is implemented:
+     * Fail-closed credential store until KeystoreCredentialVault (F3) is implemented:
      * all verify checks return false and GitHub PAT access throws.
      */
     val credentialStore: CredentialStorePort = object : CredentialStorePort {
@@ -176,34 +199,29 @@ class BridgeGraph(context: Context) : Closeable {
         clock = clock,
     )
 
-    private val unconfiguredGitHubAdapter: GitHubAdapter = object : GitHubAdapter {
-        override suspend fun dispatch(request: RequestEnvelope, canonicalPath: String?): ToolResult {
-            throw BridgeException(
-                BridgeError(
-                    code = ErrorCode.NOT_IMPLEMENTED,
-                    category = ErrorCategory.INTERNAL,
-                    httpStatus = 501,
-                    retryable = false,
-                    executionState = ExecutionState.NOT_STARTED,
-                    message = "GitHub adapter is not wired in BridgeGraph.",
-                ),
-            )
-        }
-    }
+    /**
+     * The one dispatch step of the pipeline and of bootstrap (F1). It sends the canonical path to
+     * the GitHub REST adapter. With the credential store above still fail-closed (F3), every call
+     * is refused with `NOT_IMPLEMENTED` before it reaches GitHub.
+     */
+    private val gitHubDispatcher: GitHubAdapter = GitHostDispatcher(
+        GitHubRestAdapter(client = gitHubClient, clock = clock::nowMillis),
+    )
 
+    /** Placeholder until F2 emits audit events; it records nothing. */
     private val noopAuditSink: AuditSink = object : AuditSink {
         override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
     }
 
     /**
      * Bootstrap (S3). Its writes use the same dispatch, audit and serialization as other
-     * requests; the dispatch adapter is joined to GitHub in F1.
+     * requests.
      */
     val sessionBootstrapper: SessionBootstrapper = SessionBootstrapper(
         plans = sessionPlanService,
         intake = taskIntake,
         reads = GitHubBootstrapReader(gitHubClient),
-        github = unconfiguredGitHubAdapter,
+        github = gitHubDispatcher,
         audit = noopAuditSink,
         writes = writeCoordinator,
         policy = policyConfig,
@@ -211,17 +229,58 @@ class BridgeGraph(context: Context) : Closeable {
     )
 
     /**
+     * The relay path (E3), off by default and optional: it never starts here, and its failure never
+     * touches the local path (`RTB-29`, `RTB-53`). The device credential comes from the vault (F3),
+     * which does not exist yet, so the source reports none and a connect attempt fails closed.
+     */
+    val relayConfig: RelayConfig = RelayConfig()
+    private val relayCredentialSource: RelayCredentialSource = object : RelayCredentialSource {
+        override fun readDeviceCredential(): CharArray? = null
+    }
+    val relayClient: RelayClient = RelayClient(
+        httpClient = OkHttpClient(),
+        config = relayConfig,
+        credentialSource = relayCredentialSource,
+        clock = clock,
+        random = SecureRelayRandom(),
+    )
+    val relayConnectionManager: RelayConnectionManager = RelayConnectionManager(
+        client = relayClient,
+        scope = serviceScope,
+        clock = clock,
+        random = SecureRelayRandom(),
+    )
+
+    /**
      * Sessions (S4), held strictly in memory (`Q10`: process/service restart ends all sessions).
-     * The relay issuer is added when the relay client is composed (F1).
+     * Both channels have an issuer. The relay issuer refuses while the relay is not configured.
      */
     val sessionRepository: SessionRepository = InMemorySessionRepository()
     val sessionService: SessionService = SessionService(
         plans = sessionPlanService,
         intake = taskIntake,
         sessions = sessionRepository,
-        issuers = mapOf(PlanChannel.LOCAL to LocalBearerIssuer()),
+        issuers = mapOf(
+            PlanChannel.LOCAL to LocalBearerIssuer(),
+            PlanChannel.RELAY to RelaySessionCredentialIssuer(
+                config = relayConfig,
+                clock = clock,
+                register = { lifetimeMillis -> relayClient.registerCapability(lifetimeMillis) },
+            ),
+        ),
         clock = clock,
     )
+
+    /** Drafts and single-use links (E7, E8), held strictly in memory (`Q10`). */
+    val draftCommandService: DraftCommandService = DraftCommandService(clock = clock)
+    val capabilityRegistry: CapabilityRegistry = CapabilityRegistry(clock = clock)
+
+    init {
+        // S6: ending a session drops its draft and revokes its relay links. The undispatched
+        // request canceller is registered below, once the bridge service exists.
+        sessionService.addEndListener(DraftDropListener(draftCommandService))
+        sessionService.addEndListener(CapabilityRevokeListener(capabilityRegistry))
+    }
 
     /** The access gate every agent transport uses (S5). */
     val sessionAccessGate: SessionAccessGate = SessionAccessGate(sessionService, policyConfig)
@@ -229,14 +288,11 @@ class BridgeGraph(context: Context) : Closeable {
     val requestPipeline: RequestPipeline = RequestPipeline(
         policyEngine = policyEngine,
         approvalGate = approvalGate,
-        githubAdapter = unconfiguredGitHubAdapter,
+        githubAdapter = gitHubDispatcher,
         auditSink = noopAuditSink,
         writeCoordinator = writeCoordinator,
         clock = clock,
     )
-
-    /** Where accepted agent requests continue after their route has answered (`RTB-D21`). */
-    val serviceScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Process-memory duplicate replay cache (`Q33`: stored results never touch disk; `Q34`: 24h window). */
     val duplicateDetector: DuplicateDetector = DuplicateDetector(
@@ -253,19 +309,29 @@ class BridgeGraph(context: Context) : Closeable {
         duplicateDetector = duplicateDetector,
     ).also { service ->
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
-        // S6: when a session ends or is paused, its undispatched requests are cancelled. Drafts and
-        // relay links get their listeners when DraftCommandService and CapabilityRegistry are
-        // composed (E-phase wiring, F1).
+        // S6: when a session ends or is paused, its undispatched requests are cancelled.
         sessionService.addEndListener(UndispatchedRequestCanceller(service, serviceScope))
     }
+
+    /** Builds one transport's view of the shared graph (F1). Nothing here is created per transport. */
+    private fun bind(kind: TransportKind): TransportBinding = TransportBinding(
+        kind = kind,
+        bridge = bridgeService,
+        accessGate = sessionAccessGate,
+        policyEngine = policyEngine,
+        policyConfig = policyConfig,
+    )
+
+    val localBinding: TransportBinding = bind(TransportKind.LOCALHOST)
+    val relayBinding: TransportBinding = bind(TransportKind.RELAY)
 
     val localDiagnostics: LocalDiagnostics = LocalDiagnostics { _ -> }
 
     val localListenerFactory: LocalListenerFactory = KtorListenerFactory(
         clock = clock,
         diagnostics = localDiagnostics,
-        agents = sessionAccessGate,
-        bridge = bridgeService,
+        agents = localBinding.accessGate,
+        bridge = localBinding.bridge,
     )
 
     val localServer: LocalServer = LocalServer(
@@ -274,10 +340,9 @@ class BridgeGraph(context: Context) : Closeable {
     )
 
     override fun close() {
+        relayConnectionManager.stop()
         serviceScope.cancel()
         database.close()
         policySnapshotStore.close()
     }
-
-    // TODO: vault, GitHubAdapter wiring (F1), RelayClient.
 }

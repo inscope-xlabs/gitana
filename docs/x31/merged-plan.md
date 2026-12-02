@@ -452,8 +452,8 @@ protected branch and protected path rules.
 > `BridgeService.cancelUndispatched`, which cancels requests in `RECEIVED`, `AUTHORIZED` or `AWAITING_APPROVAL` and
 > leaves `EXECUTING`, `OUTCOME_UNKNOWN`, `RECONCILING` and `MANUAL_REVIEW` alone, because a dispatched request is
 > reconciled, never recalled. A listener that fails cannot reopen the session; the result says the cleanup was
-> incomplete. `BridgeGraph` registers the request canceller; the draft and link listeners are registered when
-> `DraftCommandService` and `CapabilityRegistry` are composed (F1). Expiry is noticed when a session is next touched, and
+> incomplete. `BridgeGraph` registers the request canceller; the draft and link listeners are registered
+> in `BridgeGraph` too (F1). Expiry is noticed when a session is next touched, and
 > `expireDue` closes the gap, so the service in F5 must call it on a timer. `resume` is not named in the spec; it is
 > the pair of `pause` and re-checks that the plan is still the approved one. Tests are Standard 2, Stage 5 work.
 
@@ -594,8 +594,36 @@ before enabling agent-written content for it.
 
 ## Phase F: Wiring and audit
 
-**F1. Compose the app** *(NOT_STARTED)* (6a#9, 6b#26) `app/…/di/BridgeGraph.kt` (`app:di/BridgeGraph.kt`). Both transports build the same
-`BridgeService` with the same policy objects. Acceptance: one test asserts the two transports share one policy graph.
+> **F1 status (2 December 2026): Standard 1 implemented; acceptance still pending.**
+> `app:di/BridgeGraph.kt` now composes the pieces that earlier phases left as placeholders, and
+> `core:application/GitHostDispatcher.kt` joins the pipeline's `GitHubAdapter` to the GitHub REST adapter
+> (`GitHostPort`). The dispatcher sends the **canonical** path to GitHub, so the path that policy checked is the path
+> that is operated on, and refuses a path operation that has none. Pipeline and bootstrap use this one dispatcher.
+> `DraftCommandService` and `CapabilityRegistry` are composed, and `DraftDropListener` and `CapabilityRevokeListener`
+> are registered (S6). The relay client, connection manager and the `RELAY` session issuer are composed with the relay
+> **off** (`RelayConfig` disabled) and a credential source that reports none, so a relay session is refused and the
+> relay never starts (RTB-29). `TransportBinding` holds what one transport is built from; `localBinding` and
+> `relayBinding` come from the same bridge, access gate, policy engine and policy source, and the local listener is
+> built from `localBinding`.
+>
+> Not done, and why:
+> - **F3 and F4 are not started**, although the dependency table lists them before F1. The credential store stays
+>   fail-closed (every GitHub call is refused with `NOT_IMPLEMENTED` before it reaches GitHub) and the audit sink stays a
+>   no-op until F2. Nothing can reach GitHub from the app until F3.
+> - **No code consumes a relay frame.** `RelayClient`, the mapper, `DraftCommandService` and `NavigationPanelBuilder`
+>   exist, but nothing carries a `nav_command` to them and the reply back (the "navigation adapter" in Phase E's
+>   diagram). `relayBinding` therefore names the objects that adapter must use; it is not yet consumed. This is the
+>   largest gap between F1 and G2.
+> - Two places issue relay links: `RelayClient.registerCapability` (used by the `RELAY` issuer, as that class documents)
+>   and `CapabilityRegistry` (E8). They need reconciling when the adapter is written.
+> - **Not built or run.** The build could not run in the session that wrote this (no network for Gradle), so the new
+>   tests, `GitHostDispatcherF1Test` and `BridgeGraphTransportsF1Test`, are unrun. `app/build.gradle.kts` gains
+>   `implementation(libs.okhttp)` (already pinned) so the app can construct the relay client; CI must confirm it.
+> Tests are Standard 2, Stage 5 work.
+
+**F1. Compose the app** *(STANDARD_1_IMPLEMENTED — 2 December 2026; acceptance pending)* (6a#9, 6b#26) `app/…/di/BridgeGraph.kt` (`app:di/BridgeGraph.kt`). Both transports build the same
+`BridgeService` with the same policy objects. Acceptance: one test asserts the two transports share one policy graph
+(`BridgeGraphTransportsF1Test`, written, not yet run).
 
 **F2. Audit emission** *(NOT_STARTED)* (6a#9, 6b#27) `storage:audit/RoomAuditSink.kt`, `AuditDao.kt`, `AuditEntity.kt`,
 `core:ports/AuditSinkPort.kt`. An event is written for every accepted request, metadata only. Validate against
