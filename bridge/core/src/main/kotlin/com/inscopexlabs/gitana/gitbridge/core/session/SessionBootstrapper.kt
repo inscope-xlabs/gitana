@@ -13,6 +13,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
 import com.inscopexlabs.gitana.gitbridge.core.application.AuditSink
+import com.inscopexlabs.gitana.gitbridge.core.audit.AuditEmitter
 import com.inscopexlabs.gitana.gitbridge.core.application.GitHubAdapter
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.PipelineResult
@@ -57,6 +58,7 @@ class SessionBootstrapper(
     private val policy: () -> PolicyConfig,
     private val clock: ClockPort,
     private val requestIds: () -> String = { UUID.randomUUID().toString() },
+    private val auditEvents: AuditEmitter? = null,
 ) {
 
     private val running: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -262,11 +264,15 @@ class SessionBootstrapper(
             writeCoordinator = writes,
             clock = clock,
         )
-        return pipeline.execute(request) { state ->
+        val outcome = pipeline.execute(request) { state ->
             if (state == RequestState.EXECUTING) {
                 progress.writeSent = true
             }
         }
+        // F2: a bootstrap write is an accepted operation, so it has an audit event like any other. The
+        // pipeline wrote the event of a success through [audit]; the rest are written here.
+        if (outcome !is PipelineResult.Success) auditEvents?.record(request, outcome, null)
+        return outcome
     }
 
     /** Describes a write whose effect was not found when read back. */

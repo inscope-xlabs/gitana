@@ -1,6 +1,7 @@
 // bridge/core/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/core/application/BridgeService.kt
 package com.inscopexlabs.gitana.gitbridge.core.application
 
+import com.inscopexlabs.gitana.gitbridge.contracts.authz.Principal
 import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
 import com.inscopexlabs.gitana.gitbridge.contracts.envelope.ResponseEnvelope
 import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
@@ -16,6 +17,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.PipelineResult
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.TransitionOutcome
+import com.inscopexlabs.gitana.gitbridge.core.audit.AuditEmitter
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepoCanonicalizationResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowList
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
@@ -68,6 +70,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * @param scope where [accept] continues a request; null makes [accept] refuse.
  * @param maxInFlight requests being processed at once (`DV-RTB-MAX-INFLIGHT`).
  * @param requestStore durable metadata-only store ([RequestStorePort]).
+ * @param audit writes one metadata-only event for each accepted request's outcome (F2); null writes none.
  */
 class BridgeService(
     private val pipeline: RequestPipeline,
@@ -80,7 +83,14 @@ class BridgeService(
         retentionWindowMillis = DuplicateDetector.DEFAULT_RETENTION_WINDOW_MILLIS,
         clock = clock,
     ),
+    private val audit: AuditEmitter? = null,
 ) {
+
+    /**
+     * Who sent each request still in flight, so a cancellation by the session can be audited with
+     * the right principal. Held in memory only; an entry ends with the request's terminal event.
+     */
+    private val principals = ConcurrentHashMap<String, Principal>()
 
     private val mutex = Mutex()
     private val inFlight = AtomicInteger()
@@ -330,6 +340,7 @@ class BridgeService(
             AdmissionOutcome.Claimed -> Unit
         }
 
+        principals[request.requestId] = request.principal
         onInserted()
 
         // 3. Run the pipeline – cancellation propagates after NonCancellable cleanup;
@@ -388,6 +399,7 @@ class BridgeService(
             }
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
+                var cleanedUp: RequestState? = null
                 try {
                     mutex.withLock {
                         val current = requestStore.find(request.requestId)
@@ -395,6 +407,7 @@ class BridgeService(
                             val cleanupMillis = clock.nowMillis()
                             when {
                                 RequestLifecycle.canTransition(current.state, RequestState.CANCELLED) -> {
+                                    cleanedUp = RequestState.CANCELLED
                                     requestStore.compareAndSetState(
                                         requestId = request.requestId,
                                         expectedState = current.state,
@@ -407,6 +420,7 @@ class BridgeService(
                                 }
                                 current.state == RequestState.EXECUTING && request.operation.mutating -> {
                                     if (RequestLifecycle.canTransition(current.state, RequestState.OUTCOME_UNKNOWN)) {
+                                        cleanedUp = RequestState.OUTCOME_UNKNOWN
                                         requestStore.compareAndSetState(
                                             requestId = request.requestId,
                                             expectedState = current.state,
@@ -424,6 +438,7 @@ class BridgeService(
                                 }
                                 current.state == RequestState.EXECUTING -> {
                                     if (RequestLifecycle.canTransition(current.state, RequestState.FAILED)) {
+                                        cleanedUp = RequestState.FAILED
                                         requestStore.compareAndSetState(
                                             requestId = request.requestId,
                                             expectedState = current.state,
@@ -452,6 +467,7 @@ class BridgeService(
                 } catch (_: Exception) {
                     // Preserve original CancellationException even if storage fails during cleanup.
                 }
+                cleanedUp?.let { auditRequest(request, it, null, null, canonicalPath) }
             }
             throw cancelled
         } catch (e: Exception) {
@@ -543,7 +559,8 @@ class BridgeService(
             }
         }
 
-        return try {
+        var audited: ResponseEnvelope? = null
+        val finalResponse = try {
             mutex.withLock {
                 val current = requestStore.find(request.requestId)
                 val terminalMillis = clock.nowMillis()
@@ -559,6 +576,7 @@ class BridgeService(
                             ),
                         )
                         syncDuplicateOutcome(request.requestId, fingerprint, finalState, pipelineResult)
+                        audited = responseEnvelope
                         responseEnvelope
                     }
                     current.state.terminal -> {
@@ -576,6 +594,7 @@ class BridgeService(
                         )
                         if (applied) {
                             syncDuplicateOutcome(request.requestId, fingerprint, finalState, pipelineResult)
+                            audited = responseEnvelope
                             responseEnvelope
                         } else {
                             val refreshed = requestStore.find(request.requestId)
@@ -651,6 +670,37 @@ class BridgeService(
                 )
             }
         }
+        // Written outside the lock: the sink may block on storage. Only a write made here is
+        // recorded, so a request already ended by a cancellation is not recorded twice. The event of
+        // a successful dispatch was written by the pipeline, where a failure to write it changes the outcome.
+        audited?.let {
+            if (it.state != RequestState.SUCCEEDED) auditRequest(request, it.state, it.result, it.error, canonicalPath)
+        }
+        if (finalResponse.state.terminal) principals.remove(request.requestId)
+        return finalResponse
+    }
+
+    /** Writes the audit event for [request]; a failure to audit never changes its outcome. */
+    private fun auditRequest(
+        request: RequestEnvelope,
+        state: RequestState,
+        result: ToolResult?,
+        error: BridgeError?,
+        canonicalPath: String?,
+    ) {
+        audit?.record(request, state, result, error, canonicalPath)
+        if (state.terminal) principals.remove(request.requestId)
+    }
+
+    /** Audits a cancellation made by [cancel] or [cancelUndispatched], which hold no envelope. */
+    private fun auditCancelled(record: RequestRecord) {
+        val emitter = audit ?: return
+        val principal = principals.remove(record.requestId)
+        if (principal == null) {
+            emitter.noteFailure()
+            return
+        }
+        emitter.recordStored(record, principal, RequestState.CANCELLED, null)
     }
 
     private fun classifyExistingRecord(
@@ -874,7 +924,7 @@ class BridgeService(
                     runCatching { duplicateDetector.releaseBeforeDispatch(record.requestId, record.fingerprint) }
                 }
             }
-            records.map { it.requestId }
+            records.map { it.requestId }.also { records.forEach(::auditCancelled) }
         }
         // Ends the wait for approval, or the work that follows it.
         cancelled.forEach { jobs[it]?.cancel() }
@@ -924,6 +974,7 @@ class BridgeService(
                     terminalError = null,
                 )
             ) {
+                auditCancelled(current)
                 return@withLock CancelResult.Ok(RequestState.CANCELLED)
             }
             val latest = requestStore.find(requestId)?.state ?: current.state

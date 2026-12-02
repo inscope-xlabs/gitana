@@ -7,13 +7,11 @@ import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotificationReceiver
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
 import com.inscopexlabs.gitana.gitbridge.contracts.credential.CredentialClass
-import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
 import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
 import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeException
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCategory
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
-import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
 import com.inscopexlabs.gitana.gitbridge.core.application.AuditSink
 import com.inscopexlabs.gitana.gitbridge.core.application.BridgeService
 import com.inscopexlabs.gitana.gitbridge.core.application.DuplicateDetector
@@ -30,6 +28,9 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngineImpl
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
+import com.inscopexlabs.gitana.gitbridge.core.audit.AuditEmitter
+import com.inscopexlabs.gitana.gitbridge.core.audit.PipelineAuditSink
+import com.inscopexlabs.gitana.gitbridge.core.audit.ValidatingAuditSink
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRegistry
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRevokeListener
 import com.inscopexlabs.gitana.gitbridge.core.session.DraftCommandService
@@ -83,7 +84,7 @@ import java.util.concurrent.atomic.AtomicReference
  *               policy engine and policy source, so the two transports share one policy graph.
  *               The GitHub adapter is joined to the pipeline and to bootstrap through
  *               [GitHostDispatcher]. Still fail-closed placeholders until their own tasks land:
- *               the credential store (F3) and the audit sink (F2).
+ *               the credential store (F3). Audit events are written through [auditEmitter] (F2).
  *
  * Standard 2 – Stage 4: Every collaborator runs in the scope of its caller except
  *                       [serviceScope] (`RTB-D21`) and DataStore IO which are owned
@@ -108,6 +109,20 @@ class BridgeGraph(context: Context) : Closeable {
     val database: BridgeDatabase = BridgeDatabase.open(appContext)
     val requestStore: RoomRequestStore = RoomRequestStore(database)
     val roomAuditSink: RoomAuditSink = RoomAuditSink(database.auditDao(), clock)
+
+    /**
+     * Audit emission (F2). Every event passes [ValidatingAuditSink] before the Room sink stores it, so
+     * content, a token or a body cannot be written (RTB-09, RTB-54). Retention is 30 days (plan P8,
+     * RTB-56); expired events are removed when the graph is built, and [clearAudit] removes all.
+     */
+    val auditEmitter: AuditEmitter = AuditEmitter(ValidatingAuditSink(roomAuditSink), clock)
+
+    init {
+        runCatching { roomAuditSink.pruneExpired() }
+    }
+
+    /** The operator's "clear audit" action (RTB-56). Returns how many events were removed. */
+    fun clearAudit(): Int = roomAuditSink.clearAll()
 
     /** Durable DataStore-backed policy store (`RTB-07`, `Q30`); defaults fail-closed until loaded. */
     private val policySnapshotStore: AndroidPolicySnapshotStore = AndroidPolicySnapshotStore.create(appContext)
@@ -208,10 +223,12 @@ class BridgeGraph(context: Context) : Closeable {
         GitHubRestAdapter(client = gitHubClient, clock = clock::nowMillis),
     )
 
-    /** Placeholder until F2 emits audit events; it records nothing. */
-    private val noopAuditSink: AuditSink = object : AuditSink {
-        override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
-    }
+    /**
+     * The one audit path into the pipeline and the bootstrapper (F2). It writes the event of a
+     * successful dispatch through [auditEmitter] and fails loudly, so the pipeline can report an
+     * unknown outcome. [BridgeService] and [SessionBootstrapper] write every other outcome.
+     */
+    private val pipelineAuditSink: AuditSink = PipelineAuditSink(auditEmitter)
 
     /**
      * Bootstrap (S3). Its writes use the same dispatch, audit and serialization as other
@@ -222,10 +239,11 @@ class BridgeGraph(context: Context) : Closeable {
         intake = taskIntake,
         reads = GitHubBootstrapReader(gitHubClient),
         github = gitHubDispatcher,
-        audit = noopAuditSink,
+        audit = pipelineAuditSink,
         writes = writeCoordinator,
         policy = policyConfig,
         clock = clock,
+        auditEvents = auditEmitter,
     )
 
     /**
@@ -289,7 +307,7 @@ class BridgeGraph(context: Context) : Closeable {
         policyEngine = policyEngine,
         approvalGate = approvalGate,
         githubAdapter = gitHubDispatcher,
-        auditSink = noopAuditSink,
+        auditSink = pipelineAuditSink,
         writeCoordinator = writeCoordinator,
         clock = clock,
     )
@@ -307,6 +325,7 @@ class BridgeGraph(context: Context) : Closeable {
         scope = serviceScope,
         requestStore = requestStore,
         duplicateDetector = duplicateDetector,
+        audit = auditEmitter,
     ).also { service ->
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
         // S6: when a session ends or is paused, its undispatched requests are cancelled.

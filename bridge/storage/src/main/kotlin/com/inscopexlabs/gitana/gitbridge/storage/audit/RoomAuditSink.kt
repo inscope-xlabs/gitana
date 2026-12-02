@@ -46,6 +46,22 @@ class RoomAuditSink(
     }
 
     /**
+     * Throws if the audit table cannot be reached now, so a caller can refuse work it could not audit.
+     *
+     * @throws AuditStorageException if the database is closed or unreadable.
+     */
+    override fun probe() {
+        try {
+            auditDao.probe()
+        } catch (e: Exception) {
+            throw AuditStorageException(
+                "Audit storage is unavailable: ${e.message ?: e::class.simpleName}",
+                e,
+            )
+        }
+    }
+
+    /**
      * Returns the most recent audit events, newest first, capped at [limit].
      *
      * @throws AuditStorageException if the history cannot be read or a row is corrupt.
