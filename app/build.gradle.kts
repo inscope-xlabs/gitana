@@ -79,6 +79,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.room.runtime)
   implementation(libs.kotlinx.coroutines.android)
+  implementation(libs.okhttp)
 
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
