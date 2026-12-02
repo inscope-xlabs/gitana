@@ -14,9 +14,6 @@ interface RequestRecordDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun insertIfAbsent(entity: RequestRecordEntity): Long
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    fun upsert(entity: RequestRecordEntity)
-
     @Query("SELECT * FROM request_records WHERE requestId = :requestId")
     fun findById(requestId: String): RequestRecordEntity?
 
@@ -52,12 +49,6 @@ interface RequestRecordDao {
     @Query("DELETE FROM request_records WHERE state IN (:terminalStates) AND updatedAtMillis <= :olderThanMillis")
     fun deleteExpiredTerminal(terminalStates: List<String>, olderThanMillis: Long): Int
 
-    @Query("DELETE FROM request_records WHERE requestId = :requestId")
-    fun deleteById(requestId: String): Int
-
     @Query("SELECT * FROM request_records WHERE owner = :owner AND state IN (:states)")
     fun findByOwnerAndStates(owner: String, states: List<String>): List<RequestRecordEntity>
-
-    @Query("SELECT * FROM request_records ORDER BY updatedAtMillis DESC")
-    fun listAll(): List<RequestRecordEntity>
 }

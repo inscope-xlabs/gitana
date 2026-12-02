@@ -282,7 +282,7 @@ replay (RTB-43, RTB-44). Depends on C1.
 response, 1 MiB frame, 2 in-flight, timeouts, backoff). Replace the placeholder values. The end-to-end deadline is 420 seconds on the relay path
 and 720 seconds locally (approval window plus 120 seconds).
 
-**B11. Persistence wiring** (gap in both plans) `storage:request/RequestStorePort.kt`, `storage:request/RequestRecordDao.kt`, `storage:policy/PolicyDataStore.kt`, `storage:policy/PolicyConfig.kt` *(STANDARD_1_IN_PROGRESS — pre-scaffolds only, so not yet compliant: metadata-only `RequestMetadata`/`RequestStorePort`, CAS `PolicyConfig`, and `PolicyDataStore`; Room/DataStore backing and B4/B8/B9 wiring remain for B11/F4 execution)*. Confirm `RequestStorePort` has a working implementation over
+**B11. Persistence wiring** (gap in both plans) `storage:request/RequestRecordDao.kt`, `storage:request/RequestRecordEntity.kt`, `storage:request/RoomRequestStore.kt`, `storage:policy/PolicyDataStore.kt` *(STANDARD_1_IN_PROGRESS — the storage half is delivered and evidenced by the F4 pass of 2 December 2026: a Room-backed `RequestStorePort` over `storage:request/RequestRecordDao` and a DataStore-backed `PolicyDataStore` that backs `core.policy.PolicyConfig`, both bound in `BridgeGraph`; the competing `storage` port (`storage:request/RequestStorePort.kt`, with `RequestMetadata` and `RequestStatus`) is removed, so `core:ports/RequestStorePort` is the single persistence contract; the B4, B8 and B9 wiring and the duplicate-record store remain)*. Confirm `RequestStorePort` has a working implementation over
 `storage:request/RequestRecordDao`, and that `PolicyDataStore` backs `PolicyConfig`. Duplicate detection (B8) and
 reconciliation (B9) depend on it. Persist bounded metadata only (`RTB-D26`); never tool input, file content, response
 bodies or stored results (RTB-07).
@@ -605,8 +605,41 @@ masks content in pipeline logs (RTB-09, RTB-54). Include audit retention and cle
 **F3. Credential vault** *(NOT_STARTED)* (`bridge/vault`, all files are scaffolds). Keystore-backed GitHub token, relay-device
 credential and session secrets. Acceptance: no secret in logs or plain storage.
 
-**F4. Storage** *(NOT_STARTED)* (`bridge/storage`, all files are scaffolds). Room for metadata-only audit and request records and
-DataStore for policy configuration, latest stable at implementation time, pinned. B11 follows `RTB-D26`.
+> **F4 status (2 December 2026): Standard 1 implemented; acceptance still pending.** The entry below said every file in
+> `bridge/storage` was a scaffold. That was stale: the B11 pass (29 November 2026) and the S6 pass (2 December 2026)
+> already implemented the Room database, the DAOs, the audit sink, the request store and the DataStore-backed policy
+> store, and `BridgeGraph` binds them. This pass audited the module against
+> [`docs/Coding Standards.md`](../Coding%20Standards.md) and closed the gaps rather than rebuilding it.
+>
+> - **Stage 3 (failure modes).** `RoomAuditSink` now checks every field against the bound declared in
+>   `audit-event.v1.json` and `common.v1.json` before it writes, so file content, a token or a body cannot reach an
+>   audit row through a metadata field; a storage failure, an unknown transport value or a closed database fails closed
+>   with the new typed `AuditStorageException` instead of a raw SQLite error. `RoomRequestStore` already failed closed
+>   on a corrupt row (`RequestStorageException`).
+> - **Stage 2 (state and data wired).** The audit and request records are real Room tables and the policy configuration
+>   is a real DataStore file; `BridgeGraph` opens the database and the snapshot store and hands the same objects to the
+>   request pipeline and the policy engine.
+> - **Retention and clear (`RTB-56`, owner default P8).** The audit retention window is 30 days by default and
+>   configurable on the sink; `pruneExpired()` prunes and `clearAll()` empties the history at any time. The operator
+>   action and the scheduling of the prune stay with F2 and F5.
+> - **Pinned dependencies.** Room `2.8.5` and DataStore `1.3.0` were checked against the Google Maven metadata on
+>   2 December 2026 and are the latest stable releases, so the pin is unchanged.
+> - **One authoritative persistence contract.** The competing `storage` port (`storage.request.RequestStorePort` with
+>   `RequestMetadata` and `RequestStatus`) is removed: it duplicated `core.ports.RequestStorePort`, and its `save()`
+>   rewrote the canonical row with empty fields. The B9 pre-scaffold `OutcomeReconciler` now reads through the core
+>   port.
+> - **Evidence.** `RoomAuditSinkTest` (Robolectric) covers the round trip across a close and reopen, the metadata bounds,
+>   the retention prune, the clear, the bounded listing, a corrupt transport value, a closed database and the
+>   metadata-only schema; `OutcomeReconcilerTest` covers the three reconciliation outcomes.
+> - **Gaps.** The F4 acceptance check is Standard 2, Stage 5 work and is not delivered by this pass. The Room DAOs are
+>   still blocking calls behind `allowMainThreadQueries()`; moving them to `suspend` with an injected dispatcher is
+>   Stage 4 work and would change the core port contract. A durable duplicate-record store (owner default P7, the 24 h
+>   window `DV-RTB-DUPLICATE-WINDOW-S`) needs a schema version bump and a regenerated Room schema export, so it is
+>   left to B8.
+
+**F4. Storage** *(STANDARD_1_IMPLEMENTED — 2 December 2026; acceptance pending)* (`bridge/storage`). Room for metadata-only audit and request records and
+DataStore for policy configuration, latest stable at implementation time, pinned (Room `2.8.5` and DataStore `1.3.0`,
+both verified as the latest stable release on 2 December 2026). B11 follows `RTB-D26`.
 
 **F5. Operator app** *(NOT_STARTED)* (`app:ui`, `app:service`, screens are scaffolds). Credential and repository setup, task entry, plan
 review and approval, bootstrap status, copy URL or bearer, pairing confirmation, request approval with diff,
