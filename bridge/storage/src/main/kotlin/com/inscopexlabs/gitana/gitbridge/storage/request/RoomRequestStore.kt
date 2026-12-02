@@ -109,6 +109,47 @@ class RoomRequestStore(
             )
         }
 
+    override fun cancelOwnedInStates(
+        owner: String,
+        states: Set<RequestState>,
+        atMillis: Long,
+    ): List<RequestRecord> {
+        if (owner.isBlank() || states.isEmpty()) return emptyList()
+        val legalStates = states.filter { RequestLifecycle.canTransition(it, RequestState.CANCELLED) }
+        if (legalStates.isEmpty()) return emptyList()
+        return inStorageTransaction("cancelOwnedInStates") {
+            val matching = dao.findByOwnerAndStates(owner, legalStates.map { it.name })
+            val cancelled = mutableListOf<RequestRecord>()
+            for (entity in matching) {
+                val currentState = decodeState(entity.state)
+                if (currentState !in legalStates || !RequestLifecycle.canTransition(currentState, RequestState.CANCELLED)) {
+                    continue
+                }
+                val updatedRows = dao.compareAndSetStateRow(
+                    requestId = entity.requestId,
+                    expectedState = currentState.name,
+                    nextState = RequestState.CANCELLED.name,
+                    updatedAtMillis = atMillis,
+                    completedAtMillis = atMillis,
+                    terminalErrorCode = null,
+                    terminalErrorCategory = null,
+                    terminalErrorHttpStatus = null,
+                    terminalErrorRetryable = null,
+                    terminalErrorExecutionState = null,
+                    terminalErrorMessage = null,
+                )
+                if (updatedRows == 1) {
+                    cancelled += entity.toDomain().copy(
+                        state = RequestState.CANCELLED,
+                        updatedAtMillis = atMillis,
+                        completedAtMillis = atMillis,
+                    )
+                }
+            }
+            cancelled
+        }
+    }
+
     // ---- ReconciliationRequestStorePort compatibility ----
 
     override fun save(metadata: RequestMetadata) {

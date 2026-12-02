@@ -867,17 +867,14 @@ class BridgeService(
      */
     suspend fun cancelUndispatched(owner: String): Int {
         val cancelled = mutex.withLock {
-            val now = java.time.Instant.now()
-            store.values
-                .filter { it.owner == owner && it.state in UNDISPATCHED }
-                .map { current ->
-                    store[current.requestId] = current.copy(
-                        state = RequestState.CANCELLED,
-                        completedAt = now,
-                        terminalError = null,
-                    )
-                    current.requestId
+            val nowMillis = clock.nowMillis()
+            val records = requestStore.cancelOwnedInStates(owner, UNDISPATCHED, nowMillis)
+            records.forEach { record ->
+                if (record.fingerprint.isNotEmpty()) {
+                    runCatching { duplicateDetector.releaseBeforeDispatch(record.requestId, record.fingerprint) }
                 }
+            }
+            records.map { it.requestId }
         }
         // Ends the wait for approval, or the work that follows it.
         cancelled.forEach { jobs[it]?.cancel() }

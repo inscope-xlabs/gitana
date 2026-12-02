@@ -73,6 +73,18 @@ interface RequestStorePort {
      * `MANUAL_REVIEW`). Returns the count of deleted records.
      */
     fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int
+
+    /**
+     * Atomically transitions every record owned by [owner] whose current state is in [states]
+     * to [RequestState.CANCELLED] at [atMillis] (with `completedAtMillis = atMillis` and
+     * `terminalError = null`) when [RequestLifecycle.canTransition] permits it, and returns
+     * the transitioned [RequestRecord]s.
+     */
+    fun cancelOwnedInStates(
+        owner: String,
+        states: Set<RequestState>,
+        atMillis: Long,
+    ): List<RequestRecord>
 }
 
 /**
@@ -135,5 +147,31 @@ class InMemoryRequestStore : RequestStorePort {
             }
         }
         removed
+    }
+
+    override fun cancelOwnedInStates(
+        owner: String,
+        states: Set<RequestState>,
+        atMillis: Long,
+    ): List<RequestRecord> = synchronized(lock) {
+        if (owner.isBlank() || states.isEmpty()) return emptyList()
+        val cancelled = mutableListOf<RequestRecord>()
+        for (entry in records.entries) {
+            val current = entry.value
+            if (current.owner == owner &&
+                current.state in states &&
+                RequestLifecycle.canTransition(current.state, RequestState.CANCELLED)
+            ) {
+                val updated = current.copy(
+                    state = RequestState.CANCELLED,
+                    updatedAtMillis = atMillis,
+                    completedAtMillis = atMillis,
+                    terminalError = null,
+                )
+                entry.setValue(updated)
+                cancelled += updated
+            }
+        }
+        cancelled
     }
 }

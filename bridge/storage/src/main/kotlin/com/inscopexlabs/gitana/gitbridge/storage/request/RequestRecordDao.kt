@@ -55,6 +55,9 @@ interface RequestRecordDao {
     @Query("DELETE FROM request_records WHERE requestId = :requestId")
     fun deleteById(requestId: String): Int
 
+    @Query("SELECT * FROM request_records WHERE owner = :owner AND state IN (:states)")
+    fun findByOwnerAndStates(owner: String, states: List<String>): List<RequestRecordEntity>
+
     @Query("SELECT * FROM request_records ORDER BY updatedAtMillis DESC")
     fun listAll(): List<RequestRecordEntity>
 }

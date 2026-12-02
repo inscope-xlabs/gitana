@@ -442,6 +442,11 @@ class DuplicateDetectionB8Test {
                     throw RequestStorageException("Disk I/O error")
                 override fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int =
                     throw RequestStorageException("Disk I/O error")
+                override fun cancelOwnedInStates(
+                    owner: String,
+                    states: Set<RequestState>,
+                    atMillis: Long,
+                ): List<RequestRecord> = throw RequestStorageException("Disk I/O error")
             }
 
             val service = BridgeService(
