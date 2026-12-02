@@ -625,10 +625,37 @@ before enabling agent-written content for it.
 `BridgeService` with the same policy objects. Acceptance: one test asserts the two transports share one policy graph
 (`BridgeGraphTransportsF1Test`, written, not yet run).
 
-**F2. Audit emission** *(NOT_STARTED)* (6a#9, 6b#27) `storage:audit/RoomAuditSink.kt`, `AuditDao.kt`, `AuditEntity.kt`,
+> **F2 status (2 December 2026): Standard 1 implemented; acceptance still pending.**
+> Stacked on F1 (it edits `BridgeGraph`). The Room sink, DAO and entity already existed from earlier scaffolding; F2 adds
+> the emission and the checks around it.
+> - `core:audit/AuditEmitter.kt` builds one metadata-only `AuditEvent` per accepted request outcome: who, transport,
+>   repository, operation, branch, canonical path, decision (`allowed`, `denied`, `expired`, `cancelled`), outcome, upstream
+>   status category (`2xx`, `4xx`, ...), commit SHA and pull request number. It reads no file content, body or message.
+> - `BridgeService` calls it only where it wrote the terminal state itself (including cancellation cleanup, `cancel` and
+>   `cancelUndispatched`), so a request is recorded once and an idempotent replay is not recorded again. `SessionBootstrapper`
+>   records its writes the same way. The pipeline's own `AuditSink` stays empty so there is no second event.
+> - `core:audit/ValidatingAuditSink.kt` and `AuditEventValidator.kt` refuse an event whose fields break
+>   `audit-event.v1.json` or look like a credential, and a free-text `decision` or `outcome`. The refusal names fields,
+>   never values. `AuditEventWire.kt` maps the event to the schema's property names; a test compares them with the schema.
+> - An event that is refused or cannot be stored never changes the request's outcome: it is counted in
+>   `AuditEmitter.failureCount`. Nothing yet shows that count to the operator.
+> - Retention is 30 days (P8): `BridgeGraph` prunes expired events when it is built, and `BridgeGraph.clearAudit()` removes
+>   all events. The setup-screen "clear audit" button belongs to the UI phase and is not built.
+>
+> Not done, and why:
+> - **Not built or run.** Gradle could not resolve plugins in the session that wrote this, so the new tests are unrun:
+>   `AuditEventValidatorF2Test`, `AuditEmitterF2Test`, `BridgeServiceAuditF2Test` (core) and `RoomAuditSinkF2Test` (storage).
+> - Pruning runs at start only, not on a timer, so a service that runs for more than a day keeps expired events until restart.
+> - A cancellation whose sender is no longer in memory (after a restart) cannot be attributed, so it is counted as an audit
+>   failure instead of being recorded with a guessed principal.
+> - Rejections made before a request is claimed (a failed access gate, a malformed envelope) are not accepted requests and are
+>   not recorded here.
+> - The audit table is unchanged, so no Room migration is needed.
+
+**F2. Audit emission** *(STANDARD_1_IMPLEMENTED — 2 December 2026; acceptance pending)* (6a#9, 6b#27) `storage:audit/RoomAuditSink.kt`, `AuditDao.kt`, `AuditEntity.kt`,
 `core:ports/AuditSinkPort.kt`. An event is written for every accepted request, metadata only. Validate against
 `audit-event.v1.json`; a test attempting to attach content, a token or a body must fail; `WriteFileArgs.toString()`
-masks content in pipeline logs (RTB-09, RTB-54). Include audit retention and clear (RTB-56).
+masks content in pipeline logs (RTB-09, RTB-54). Include audit retention and clear (RTB-56). Tests: `AuditEventValidatorF2Test` (content, token and body are refused), `AuditEmitterF2Test`, `BridgeServiceAuditF2Test`, `RoomAuditSinkF2Test`; written, not yet run.
 
 **F3. Credential vault** *(NOT_STARTED)* (`bridge/vault`, all files are scaffolds). Keystore-backed GitHub token, relay-device
 credential and session secrets. Acceptance: no secret in logs or plain storage.

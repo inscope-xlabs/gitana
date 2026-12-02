@@ -1,0 +1,158 @@
+package com.inscopexlabs.gitana.gitbridge.core.audit
+
+import com.inscopexlabs.gitana.gitbridge.contracts.audit.AuditEvent
+import com.inscopexlabs.gitana.gitbridge.contracts.authz.Principal
+import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
+import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
+import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
+import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCategory
+import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
+import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
+import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.CreatePullRequestArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
+import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.PipelineResult
+import com.inscopexlabs.gitana.gitbridge.core.ports.AuditSinkPort
+import com.inscopexlabs.gitana.gitbridge.core.ports.TestClock
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** Plan task F2: one metadata-only event per accepted outcome, and a failed audit never changes the outcome. */
+class AuditEmitterF2Test {
+
+    private val sha = "0123456789abcdef0123456789abcdef01234567"
+    private val secret = "SECRET_FILE_CONTENT_F2"
+    private val clock = TestClock()
+
+    private class Collector : AuditSinkPort {
+        val events = mutableListOf<AuditEvent>()
+        override fun record(event: AuditEvent) {
+            events += event
+        }
+    }
+
+    private fun emitter(collector: Collector) = AuditEmitter(ValidatingAuditSink(collector), clock)
+
+    private fun write(requestId: String = "req-f2-write-1") = RequestEnvelope(
+        contractVersion = ContractVersion.CURRENT,
+        requestId = requestId,
+        issuedAtMillis = clock.nowMillis(),
+        expiresAtMillis = clock.nowMillis() + 60_000L,
+        principal = Principal("relay-agent:f2", TransportKind.RELAY),
+        operation = ToolOperation.WRITE_FILE,
+        arguments = WriteFileArgs("Example-Org/Sandbox", "docs/hello.md", secret, "task/t1", "commit message"),
+    )
+
+    @Test
+    fun `a successful write is recorded with its commit, status category and transport`() {
+        val sink = Collector()
+        emitter(sink).record(write(), PipelineResult.Success(ToolResult.FileWritten("docs/hello.md", sha)), "docs/hello.md")
+
+        val event = sink.events.single()
+        assertEquals("req-f2-write-1", event.requestId)
+        assertEquals("relay-agent:f2", event.principalId)
+        assertEquals(TransportKind.RELAY, event.transport)
+        assertEquals("example-org/sandbox", event.repo)
+        assertEquals("write_file", event.operation)
+        assertEquals("task/t1", event.branch)
+        assertEquals("docs/hello.md", event.path)
+        assertEquals("allowed", event.decision)
+        assertEquals("succeeded", event.outcome)
+        assertEquals("2xx", event.upstreamStatusCategory)
+        assertEquals(sha, event.commitSha)
+        assertEquals(clock.nowMillis(), event.timestampMillis)
+    }
+
+    @Test
+    fun `file content and the commit message never appear in the event`() {
+        val sink = Collector()
+        emitter(sink).record(write(), PipelineResult.Success(ToolResult.FileWritten("docs/hello.md", sha)), "docs/hello.md")
+
+        val text = sink.events.single().toString() + AuditEventWire.toMap(sink.events.single())
+        assertFalse(text.contains(secret))
+        assertFalse(text.contains("commit message"))
+    }
+
+    @Test
+    fun `a refusal, an expiry, a cancellation and an unknown outcome are each recorded`() {
+        val sink = Collector()
+        val audit = emitter(sink)
+        audit.record(write("req-f2-denied-1"), PipelineResult.Reject("no", ErrorCode.POLICY_DENIED), null)
+        audit.record(write("req-f2-expired-1"), PipelineResult.Expire(), null)
+        audit.record(write("req-f2-cancelled-1"), PipelineResult.Cancelled(), null)
+        audit.record(write("req-f2-unknown-1"), PipelineResult.OutcomeUnknown("lost ack"), null)
+
+        assertEquals(
+            listOf("denied" to "rejected", "expired" to "expired", "cancelled" to "cancelled", "allowed" to "outcome_unknown"),
+            sink.events.map { it.decision to it.outcome },
+        )
+        assertNull(sink.events[0].upstreamStatusCategory)
+        assertNull(sink.events[0].commitSha)
+    }
+
+    @Test
+    fun `a provider failure records the status category and not the message`() {
+        val sink = Collector()
+        val error = BridgeError(
+            code = ErrorCode.INTERNAL,
+            category = ErrorCategory.PROVIDER,
+            httpStatus = 422,
+            retryable = false,
+            executionState = ExecutionState.FAILED,
+            message = "Validation failed: $secret",
+        )
+        emitter(sink).record(write(), PipelineResult.Fail("failed", ErrorCode.INTERNAL, error), null)
+
+        val event = sink.events.single()
+        assertEquals("failed", event.outcome)
+        assertEquals("4xx", event.upstreamStatusCategory)
+        assertFalse(event.toString().contains(secret))
+    }
+
+    @Test
+    fun `a pull request number is recorded and not its title or body`() {
+        val sink = Collector()
+        val request = write("req-f2-pr-1").copy(
+            operation = ToolOperation.CREATE_PULL_REQUEST,
+            arguments = CreatePullRequestArgs("example-org/sandbox", "task/t1", "main", "Title $secret", "Body $secret"),
+        )
+        emitter(sink).record(request, PipelineResult.Success(ToolResult.PullRequestCreated(12, "https://example.test/pr/12")), null)
+
+        val event = sink.events.single()
+        assertEquals(12, event.pullRequestNumber)
+        assertEquals("task/t1", event.branch)
+        assertFalse(event.toString().contains(secret))
+    }
+
+    @Test
+    fun `a repository or branch that breaks the schema is left out and the event is still written`() {
+        val sink = Collector()
+        val request = write("req-f2-badname-1").copy(
+            arguments = WriteFileArgs("not a repo", "docs/hello.md", secret, "bad branch name", "m"),
+        )
+        emitter(sink).record(request, PipelineResult.Reject("no", ErrorCode.VALIDATION_FAILED), null)
+
+        val event = sink.events.single()
+        assertNull(event.repo)
+        assertNull(event.branch)
+        assertEquals("rejected", event.outcome)
+    }
+
+    @Test
+    fun `an event the sink cannot store is counted and never thrown`() {
+        val failing = object : AuditSinkPort {
+            override fun record(event: AuditEvent) = throw IllegalStateException("disk full")
+        }
+        val audit = AuditEmitter(ValidatingAuditSink(failing), clock)
+
+        audit.record(write(), RequestState.SUCCEEDED, ToolResult.FileWritten("docs/hello.md", sha), null, "docs/hello.md")
+        audit.noteFailure()
+
+        assertEquals(2, audit.failureCount)
+    }
+}

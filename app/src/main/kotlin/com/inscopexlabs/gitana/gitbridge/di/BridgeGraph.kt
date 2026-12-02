@@ -30,6 +30,8 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngineImpl
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
+import com.inscopexlabs.gitana.gitbridge.core.audit.AuditEmitter
+import com.inscopexlabs.gitana.gitbridge.core.audit.ValidatingAuditSink
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRegistry
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRevokeListener
 import com.inscopexlabs.gitana.gitbridge.core.session.DraftCommandService
@@ -83,7 +85,7 @@ import java.util.concurrent.atomic.AtomicReference
  *               policy engine and policy source, so the two transports share one policy graph.
  *               The GitHub adapter is joined to the pipeline and to bootstrap through
  *               [GitHostDispatcher]. Still fail-closed placeholders until their own tasks land:
- *               the credential store (F3) and the audit sink (F2).
+ *               the credential store (F3). Audit events are written through [auditEmitter] (F2).
  *
  * Standard 2 – Stage 4: Every collaborator runs in the scope of its caller except
  *                       [serviceScope] (`RTB-D21`) and DataStore IO which are owned
@@ -108,6 +110,20 @@ class BridgeGraph(context: Context) : Closeable {
     val database: BridgeDatabase = BridgeDatabase.open(appContext)
     val requestStore: RoomRequestStore = RoomRequestStore(database)
     val roomAuditSink: RoomAuditSink = RoomAuditSink(database.auditDao(), clock)
+
+    /**
+     * Audit emission (F2). Every event passes [ValidatingAuditSink] before the Room sink stores it, so
+     * content, a token or a body cannot be written (RTB-09, RTB-54). Retention is 30 days (plan P8,
+     * RTB-56); expired events are removed when the graph is built, and [clearAudit] removes all.
+     */
+    val auditEmitter: AuditEmitter = AuditEmitter(ValidatingAuditSink(roomAuditSink), clock)
+
+    init {
+        runCatching { roomAuditSink.pruneExpired() }
+    }
+
+    /** The operator's "clear audit" action (RTB-56). Returns how many events were removed. */
+    fun clearAudit(): Int = roomAuditSink.clearAll()
 
     /** Durable DataStore-backed policy store (`RTB-07`, `Q30`); defaults fail-closed until loaded. */
     private val policySnapshotStore: AndroidPolicySnapshotStore = AndroidPolicySnapshotStore.create(appContext)
@@ -208,7 +224,10 @@ class BridgeGraph(context: Context) : Closeable {
         GitHubRestAdapter(client = gitHubClient, clock = clock::nowMillis),
     )
 
-    /** Placeholder until F2 emits audit events; it records nothing. */
+    /**
+     * The pipeline's own sink stays empty: [BridgeService] and [SessionBootstrapper] write the audit
+     * event through [auditEmitter], once per outcome, so the pipeline must not write a second one.
+     */
     private val noopAuditSink: AuditSink = object : AuditSink {
         override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
     }
@@ -226,6 +245,7 @@ class BridgeGraph(context: Context) : Closeable {
         writes = writeCoordinator,
         policy = policyConfig,
         clock = clock,
+        auditEvents = auditEmitter,
     )
 
     /**
@@ -307,6 +327,7 @@ class BridgeGraph(context: Context) : Closeable {
         scope = serviceScope,
         requestStore = requestStore,
         duplicateDetector = duplicateDetector,
+        audit = auditEmitter,
     ).also { service ->
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
         // S6: when a session ends or is paused, its undispatched requests are cancelled.
