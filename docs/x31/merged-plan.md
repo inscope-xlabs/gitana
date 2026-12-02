@@ -563,6 +563,14 @@ within the grant. No command cancels a committed request.
 seconds returns the reply cached on the phone, never on the relay. Any other reuse suspends the session and alerts the
 operator. Opening the bare current link consumes nothing.
 
+> **E9 update (2 December 2026): Standard 1 implemented; acceptance still pending.** Phone-side verification and channel qualification are implemented to **Standard 1**, Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md):
+> - `ChannelQualificationService` records probe outcomes PRB-01…PRB-28, applies the XGN-30 §4 decision matrix, and grants channel tier A / B / C.
+> - Agent-written content is enabled only when the application reaches tier C **and** the implementation probes qualify.
+> - By construction this component stores and logs neither content nor query strings (notes are sanitized; capability values and query-like segments are redacted).
+> - Offline → fail-fast: every probe is recorded `INCONCLUSIVE` and agent content stays off; concurrent-delivery claims are rejected.
+> - Two concurrent deliveries of the same capability forward exactly one (`claimDelivery` / `releaseDelivery`).
+> Acceptance checks for E9 are Standard 2, Stage 5 work and are **not** delivered by this pass.
+>
 **E9. Verification** *(NOT_STARTED)* (XGN-20 §12, XGN-30). Prove no content or query strings are stored or logged, offline fails fast,
 and two concurrent deliveries forward exactly one. Probe each target chat app's fetch tool for composed query strings
 before enabling agent-written content for it.
