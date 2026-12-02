@@ -1,0 +1,176 @@
+package com.inscopexlabs.gitana.gitbridge.core.audit
+
+import com.inscopexlabs.gitana.gitbridge.contracts.audit.AuditEvent
+import com.inscopexlabs.gitana.gitbridge.contracts.authz.Principal
+import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
+import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
+import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.CreateBranchArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.CreatePullRequestArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.DeleteFileArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ReadFileArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
+import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.PipelineResult
+import com.inscopexlabs.gitana.gitbridge.core.ports.AuditSinkPort
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Builds and stores one audit event per accepted request outcome (plan task F2, RTB-09, RTB-T29).
+ *
+ * Standard 1 – Stage 1: turns a request and its outcome into a metadata-only [AuditEvent]:
+ *                       who, what, where, the decision, the outcome, the upstream status
+ *                       category, the commit SHA and the pull request number. Refusals, expiry,
+ *                       cancellation, failure and an unknown outcome are all recorded.
+ * Standard 1 – Stage 2: the sink and clock are injected. Production passes a
+ *                       [ValidatingAuditSink] over the Room sink.
+ * Standard 1 – Stage 3: no file content, branch contents or response body is read. A repository,
+ *                       branch or path that breaks the schema is left out of the event instead of
+ *                       losing the whole event. An event the sink refuses or cannot store never
+ *                       changes the outcome of a request, which has already happened: it is
+ *                       counted in [failureCount] and the caller carries on.
+ */
+class AuditEmitter(
+    private val sink: AuditSinkPort,
+    private val clock: ClockPort,
+) {
+    private val failures = AtomicInteger()
+
+    /** How many events were refused or could not be stored. Never decreases. */
+    val failureCount: Int get() = failures.get()
+
+    /** Counts an event that could not be built, for example a cancellation with no known sender. */
+    fun noteFailure() {
+        failures.incrementAndGet()
+    }
+
+    /** Records the outcome of [request]; [canonicalPath] is the normalized path, if one exists. */
+    fun record(
+        request: RequestEnvelope,
+        state: RequestState,
+        result: ToolResult?,
+        error: BridgeError?,
+        canonicalPath: String?,
+    ) {
+        val args = request.arguments
+        val branch = when (args) {
+            is ReadFileArgs -> args.ref
+            is WriteFileArgs -> args.branch
+            is DeleteFileArgs -> args.branch
+            is CreateBranchArgs -> args.newBranch
+            is CreatePullRequestArgs -> args.head
+            else -> null
+        }
+        val path = canonicalPath ?: when (args) {
+            is ReadFileArgs -> args.path
+            is WriteFileArgs -> args.path
+            is DeleteFileArgs -> args.path
+            else -> null
+        }
+        emit(
+            build(
+                requestId = request.requestId,
+                principal = request.principal,
+                operation = request.operation.wireName,
+                repo = args.repo,
+                branch = branch,
+                path = path,
+                state = state,
+                result = result,
+                error = error,
+            ),
+        )
+    }
+
+    /** Records the outcome of a request that ran through [RequestPipeline] without a service. */
+    fun record(request: RequestEnvelope, outcome: PipelineResult, canonicalPath: String?) {
+        when (outcome) {
+            is PipelineResult.Success ->
+                record(request, RequestState.SUCCEEDED, outcome.result, null, canonicalPath)
+            is PipelineResult.Reject -> record(request, RequestState.REJECTED, null, null, canonicalPath)
+            is PipelineResult.Expire -> record(request, RequestState.EXPIRED, null, null, canonicalPath)
+            is PipelineResult.Cancelled -> record(request, RequestState.CANCELLED, null, null, canonicalPath)
+            is PipelineResult.Fail -> record(request, RequestState.FAILED, null, outcome.error, canonicalPath)
+            is PipelineResult.OutcomeUnknown ->
+                record(request, RequestState.OUTCOME_UNKNOWN, null, outcome.error, canonicalPath)
+            is PipelineResult.Continue -> Unit
+        }
+    }
+
+    /** Records a change made to a request already in the store, for which [record] has no envelope. */
+    fun recordStored(record: RequestRecord, principal: Principal, state: RequestState, error: BridgeError?) {
+        emit(
+            build(
+                requestId = record.requestId,
+                principal = principal,
+                operation = record.operation,
+                repo = record.repo,
+                branch = record.branch,
+                path = record.targetPath,
+                state = state,
+                result = null,
+                error = error,
+            ),
+        )
+    }
+
+    private fun build(
+        requestId: String,
+        principal: Principal,
+        operation: String?,
+        repo: String?,
+        branch: String?,
+        path: String?,
+        state: RequestState,
+        result: ToolResult?,
+        error: BridgeError?,
+    ): AuditEvent {
+        val dispatched = state == RequestState.SUCCEEDED ||
+            state == RequestState.FAILED ||
+            state == RequestState.OUTCOME_UNKNOWN
+        val httpStatus = error?.httpStatus
+        val category = when {
+            !dispatched -> null
+            httpStatus != null -> "${httpStatus / 100}xx"
+            result != null -> "2xx"
+            else -> null
+        }
+        val (commit, pullRequest) = when (result) {
+            is ToolResult.FileWritten -> result.commitSha to null
+            is ToolResult.FileDeleted -> result.commitSha to null
+            is ToolResult.BranchCreated -> result.sha to null
+            is ToolResult.PullRequestCreated -> null to result.number
+            else -> null to null
+        }
+        return AuditEvent(
+            timestampMillis = clock.nowMillis(),
+            requestId = requestId,
+            principalId = principal.id,
+            transport = principal.transport,
+            repo = repo?.lowercase()?.takeIf(AuditEventValidator::isValidRepository),
+            operation = operation,
+            branch = branch?.takeIf(AuditEventValidator::isValidBranch),
+            path = path?.takeIf(AuditEventValidator::isValidPath),
+            decision = when (state) {
+                RequestState.REJECTED -> "denied"
+                RequestState.EXPIRED -> "expired"
+                RequestState.CANCELLED -> "cancelled"
+                else -> "allowed"
+            },
+            outcome = state.name.lowercase(),
+            upstreamStatusCategory = category,
+            commitSha = commit,
+            pullRequestNumber = pullRequest,
+        )
+    }
+
+    private fun emit(event: AuditEvent) {
+        try {
+            sink.record(event)
+        } catch (e: Exception) {
+            failures.incrementAndGet()
+        }
+    }
+}
