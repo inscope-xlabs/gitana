@@ -113,8 +113,10 @@ class RoomAuditSink(
         requireNoControlCharacter("path", path)
         requireRepositoryName(repo)
         requireCommitSha(commitSha)
-        if (pullRequestNumber != null && pullRequestNumber < 1) {
-            throw AuditStorageException("Audit field 'pull_request_number' must be 1 or greater")
+        pullRequestNumber?.let { number ->
+            if (number < 1) {
+                throw AuditStorageException("Audit field 'pull_request_number' must be 1 or greater")
+            }
         }
         return AuditEntity(
             timestampMillis = timestampMillis,
