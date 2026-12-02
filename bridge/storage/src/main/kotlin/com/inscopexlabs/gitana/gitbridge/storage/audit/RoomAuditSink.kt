@@ -7,6 +7,20 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 
 /**
  * Room-backed [AuditSinkPort] with configurable retention window and inspect/clear support.
+ *
+ * Standard 1 - Stage 3 (failure modes): every field is checked against the bound declared in
+ * `audit-event.v1.json` and `common.v1.json` before it is written, so file content, a token or
+ * a request body cannot reach an audit row through a metadata field. A storage failure, an
+ * unknown transport value or a closed database fails closed with [AuditStorageException] instead
+ * of a raw SQLite error.
+ *
+ * Standard 1 - Stage 3 (retention and clear): [pruneExpired] drops rows older than
+ * [retentionWindowMillis] and [clearAll] empties the history; the operator may clear the audit
+ * history at any time (`RTB-56`). The default window is 30 days (owner default P8,
+ * 1 December 2026).
+ *
+ * Only metadata is stored: no file content, no credential, no request or response body
+ * (`RTB-07`, `RTB-D26`).
  */
 class RoomAuditSink(
     private val auditDao: AuditDao,
@@ -14,56 +28,190 @@ class RoomAuditSink(
     private val retentionWindowMillis: Long = DEFAULT_RETENTION_WINDOW_MILLIS,
 ) : AuditSinkPort {
 
+    /**
+     * Writes one audit event.
+     *
+     * @throws AuditStorageException if a field violates the contract bound or the row cannot be written.
+     */
     override fun record(event: AuditEvent) {
-        auditDao.insert(
-            AuditEntity(
-                timestampMillis = event.timestampMillis,
-                requestId = event.requestId,
-                principalId = event.principalId,
-                transport = event.transport.name,
-                repo = event.repo,
-                operation = event.operation,
-                branch = event.branch,
-                path = event.path,
-                decision = event.decision,
-                outcome = event.outcome,
-                upstreamStatusCategory = event.upstreamStatusCategory,
-                commitSha = event.commitSha,
-                pullRequestNumber = event.pullRequestNumber,
-            ),
-        )
-    }
-
-    fun listRecent(limit: Int = DEFAULT_QUERY_LIMIT): List<AuditEvent> {
-        require(limit > 0) { "limit must be positive" }
-        return auditDao.listRecent(limit).map { entity ->
-            AuditEvent(
-                timestampMillis = entity.timestampMillis,
-                requestId = entity.requestId,
-                principalId = entity.principalId,
-                transport = TransportKind.valueOf(entity.transport),
-                repo = entity.repo,
-                operation = entity.operation,
-                branch = entity.branch,
-                path = entity.path,
-                decision = entity.decision,
-                outcome = entity.outcome,
-                upstreamStatusCategory = entity.upstreamStatusCategory,
-                commitSha = entity.commitSha,
-                pullRequestNumber = entity.pullRequestNumber,
+        val entity = event.toEntity()
+        try {
+            auditDao.insert(entity)
+        } catch (e: Exception) {
+            throw AuditStorageException(
+                "Audit storage write failed: ${e.message ?: e::class.simpleName}",
+                e,
             )
         }
     }
 
-    fun pruneExpired(): Int {
-        val cutoff = clock.nowMillis() - retentionWindowMillis
-        return auditDao.pruneOlderThan(cutoff)
+    /**
+     * Returns the most recent audit events, newest first, capped at [limit].
+     *
+     * @throws AuditStorageException if the history cannot be read or a row is corrupt.
+     */
+    fun listRecent(limit: Int = DEFAULT_QUERY_LIMIT): List<AuditEvent> {
+        if (limit <= 0) {
+            throw AuditStorageException("Audit listing limit must be positive, was $limit")
+        }
+        val rows = try {
+            auditDao.listRecent(limit)
+        } catch (e: Exception) {
+            throw AuditStorageException(
+                "Audit storage read failed: ${e.message ?: e::class.simpleName}",
+                e,
+            )
+        }
+        return rows.map { row -> row.toAuditEvent() }
     }
 
-    fun clearAll(): Int = auditDao.clearAll()
+    /**
+     * Deletes audit events older than the retention window and returns the number removed.
+     *
+     * @throws AuditStorageException if the history cannot be pruned.
+     */
+    fun pruneExpired(): Int {
+        val cutoff = clock.nowMillis() - retentionWindowMillis
+        return try {
+            auditDao.pruneOlderThan(cutoff)
+        } catch (e: Exception) {
+            throw AuditStorageException(
+                "Audit storage prune failed: ${e.message ?: e::class.simpleName}",
+                e,
+            )
+        }
+    }
+
+    /**
+     * Removes the whole audit history and returns the number of rows removed.
+     *
+     * @throws AuditStorageException if the history cannot be cleared.
+     */
+    fun clearAll(): Int = try {
+        auditDao.clearAll()
+    } catch (e: Exception) {
+        throw AuditStorageException(
+            "Audit storage clear failed: ${e.message ?: e::class.simpleName}",
+            e,
+        )
+    }
+
+    private fun AuditEvent.toEntity(): AuditEntity {
+        requirePresent("request_id", requestId)
+        requirePresent("principal_id", principalId)
+        requirePresent("decision", decision)
+        requirePresent("outcome", outcome)
+        requireWithin("request_id", requestId, MAX_REQUEST_ID_LENGTH)
+        requireWithin("principal_id", principalId, MAX_PRINCIPAL_ID_LENGTH)
+        requireWithin("decision", decision, MAX_DECISION_LENGTH)
+        requireWithin("outcome", outcome, MAX_OUTCOME_LENGTH)
+        requireWithin("operation", operation, MAX_OPERATION_LENGTH)
+        requireWithin("upstream_status_category", upstreamStatusCategory, MAX_UPSTREAM_CATEGORY_LENGTH)
+        requireWithin("branch", branch, MAX_BRANCH_LENGTH)
+        requireWithin("path", path, MAX_PATH_LENGTH)
+        requireNoControlCharacter("branch", branch)
+        requireNoControlCharacter("path", path)
+        requireRepositoryName(repo)
+        requireCommitSha(commitSha)
+        pullRequestNumber?.let { number ->
+            if (number < 1) {
+                throw AuditStorageException("Audit field 'pull_request_number' must be 1 or greater")
+            }
+        }
+        return AuditEntity(
+            timestampMillis = timestampMillis,
+            requestId = requestId,
+            principalId = principalId,
+            transport = transport.name,
+            repo = repo,
+            operation = operation,
+            branch = branch,
+            path = path,
+            decision = decision,
+            outcome = outcome,
+            upstreamStatusCategory = upstreamStatusCategory,
+            commitSha = commitSha,
+            pullRequestNumber = pullRequestNumber,
+        )
+    }
+
+    private fun AuditEntity.toAuditEvent(): AuditEvent {
+        val transportKind = TransportKind.entries.firstOrNull { it.name == transport }
+            ?: throw AuditStorageException("Corrupt audit transport value '$transport'")
+        return AuditEvent(
+            timestampMillis = timestampMillis,
+            requestId = requestId,
+            principalId = principalId,
+            transport = transportKind,
+            repo = repo,
+            operation = operation,
+            branch = branch,
+            path = path,
+            decision = decision,
+            outcome = outcome,
+            upstreamStatusCategory = upstreamStatusCategory,
+            commitSha = commitSha,
+            pullRequestNumber = pullRequestNumber,
+        )
+    }
+
+    private fun requirePresent(field: String, value: String) {
+        if (value.isBlank()) {
+            throw AuditStorageException("Audit field '$field' must not be blank")
+        }
+    }
+
+    private fun requireWithin(field: String, value: String?, maxLength: Int) {
+        if (value == null) return
+        if (value.length > maxLength) {
+            throw AuditStorageException(
+                "Audit field '$field' exceeds the contract bound of $maxLength characters",
+            )
+        }
+    }
+
+    private fun requireNoControlCharacter(field: String, value: String?) {
+        if (value == null) return
+        if (value.any { it.code < 0x20 || it.code == 0x7F }) {
+            throw AuditStorageException("Audit field '$field' contains a control character")
+        }
+    }
+
+    private fun requireRepositoryName(repo: String?) {
+        if (repo == null) return
+        if (!REPOSITORY_NAME_PATTERN.matches(repo)) {
+            throw AuditStorageException("Audit field 'repo' is not a canonical 'owner/name' value")
+        }
+    }
+
+    private fun requireCommitSha(commitSha: String?) {
+        if (commitSha == null) return
+        if (!COMMIT_SHA_PATTERN.matches(commitSha)) {
+            throw AuditStorageException(
+                "Audit field 'commit_sha' is not a 40-character lowercase hex object id",
+            )
+        }
+    }
 
     companion object {
+        /**
+         * Default audit retention window: 30 days (owner default P8, 1 December 2026).
+         */
         const val DEFAULT_RETENTION_WINDOW_MILLIS: Long = 30L * 24L * 60L * 60L * 1000L
         const val DEFAULT_QUERY_LIMIT: Int = 200
+
+        /** Bounds from `audit-event.v1.json` and `common.v1.json`. */
+        const val MAX_REQUEST_ID_LENGTH: Int = 128
+        const val MAX_PRINCIPAL_ID_LENGTH: Int = 128
+        const val MAX_DECISION_LENGTH: Int = 64
+        const val MAX_OUTCOME_LENGTH: Int = 64
+        const val MAX_OPERATION_LENGTH: Int = 64
+        const val MAX_UPSTREAM_CATEGORY_LENGTH: Int = 64
+        const val MAX_BRANCH_LENGTH: Int = 255
+        const val MAX_PATH_LENGTH: Int = 4096
+
+        private val REPOSITORY_NAME_PATTERN: Regex =
+            Regex("[A-Za-z0-9][A-Za-z0-9_.\\-]{0,38}/[A-Za-z0-9_.\\-]{1,100}")
+        private val COMMIT_SHA_PATTERN: Regex = Regex("[0-9a-f]{40}")
     }
 }

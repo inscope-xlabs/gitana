@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.gitbridge.reconciliation
 
-import com.inscopexlabs.gitana.gitbridge.storage.request.RequestStorePort
+import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
+import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorePort
 
 /**
  * Port for reading back GitHub state needed to reconcile operations.
@@ -25,9 +26,8 @@ interface GitHubReadBackPort {
 /**
  * Describes **what** to read back from GitHub during reconciliation.
  *
- * The target is passed explicitly (rather than inferred from
- * [com.inscopexlabs.gitana.gitbridge.storage.request.RequestMetadata])
- * because some read-backs need context the metadata does not carry —
+ * The target is passed explicitly (rather than inferred from the persisted
+ * [RequestRecord]) because some read-backs need context the record does not carry —
  * e.g. a `File` target needs a `ref` in addition to the path.
  */
 sealed class ReconciliationTarget {
@@ -77,9 +77,9 @@ sealed class ReconciliationOutcome {
  * result by reading the target back from GitHub and comparing hashes.
  *
  * **No blind replays.** This class never invokes any write operation on
- * GitHub. The only dependencies are [RequestStorePort] (read via [RequestStorePort.get])
- * and [GitHubReadBackPort] (strictly read-only) — no write port exists
- * in scope, so replay is impossible by construction.
+ * GitHub. The only dependencies are [RequestStorePort] (read via
+ * [RequestStorePort.find]) and [GitHubReadBackPort] (strictly read-only) — no write port
+ * exists in scope, so replay is impossible by construction.
  *
  * **Read-only.** Reconciliation has no side effects: it does not update
  * the stored record’s status. Callers decide what to do with the outcome.
@@ -87,8 +87,8 @@ sealed class ReconciliationOutcome {
  * **RTB-07.** Only hashes are read and compared — never request bodies
  * or file content.
  *
- * Both dependencies are constructor-injected (Stage 3), so tests
- * substitute fakes and production wires the real adapter + store.
+ * Both dependencies are constructor-injected, so tests substitute fakes and
+ * production wires the real adapter + store.
  */
 class OutcomeReconciler(
     private val requestStore: RequestStorePort,
@@ -114,7 +114,7 @@ class OutcomeReconciler(
         require(requestId.isNotBlank()) { "requestId must not be blank" }
         require(expectedHash.isNotBlank()) { "expectedHash must not be blank" }
 
-        val metadata = requestStore.get(requestId)
+        val record = requestStore.find(requestId)
             ?: return ReconciliationOutcome.ManualReview(
                 "No request record found for requestId=$requestId; " +
                     "cannot determine outcome."
@@ -131,7 +131,7 @@ class OutcomeReconciler(
 
         return when {
             actualHash == null -> ReconciliationOutcome.Failed(
-                reason = describeMissingTarget(metadata.operation, target),
+                reason = describeMissingTarget(record.operation, target),
                 expectedHash = expectedHash,
                 actualHash = null
             )
@@ -154,8 +154,12 @@ class OutcomeReconciler(
     }
 
     private fun describeMissingTarget(
-        operation: String,
+        operation: String?,
         target: ReconciliationTarget
     ): String = "${describeTarget(target)} not found " +
-        "(operation='$operation'); the operation did not produce the target."
+        "(operation='${operation ?: UNKNOWN_OPERATION}'); the operation did not produce the target."
+
+    private companion object {
+        const val UNKNOWN_OPERATION = "unknown"
+    }
 }

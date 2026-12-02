@@ -8,22 +8,24 @@ import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestLifecycle
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorageException
+import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorePort
 import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
-import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorePort as CoreRequestStorePort
-import com.inscopexlabs.gitana.gitbridge.storage.request.RequestStorePort as ReconciliationRequestStorePort
 
 /**
  * Room-backed durable store for bounded request lifecycle metadata (`RTB-07`, `RTB-D26`, spec 8.3).
  *
- * Implements both [CoreRequestStorePort] (used by `BridgeService`) and
- * [ReconciliationRequestStorePort] (used by `OutcomeReconciler`) over the same Room
+ * Implements the single authoritative core contract [RequestStorePort] over the Room
  * `request_records` table. Never stores tool inputs, file contents, response bodies,
  * credentials, or operation results, and fails closed on SQLite or corrupt-row errors.
+ *
+ * Standard 1 - Stage 3: every read and write is wrapped so a storage failure or a corrupt
+ * row raises [RequestStorageException] instead of a raw SQLite error, and a blank request
+ * identifier is refused before it reaches the database.
  */
 class RoomRequestStore(
     private val database: BridgeDatabase,
     private val dao: RequestRecordDao = database.requestRecordDao(),
-) : CoreRequestStorePort, ReconciliationRequestStorePort {
+) : RequestStorePort {
 
     override fun insert(record: RequestRecord): Boolean {
         if (record.requestId.isBlank()) {
@@ -147,81 +149,6 @@ class RoomRequestStore(
                 }
             }
             cancelled
-        }
-    }
-
-    // ---- ReconciliationRequestStorePort compatibility ----
-
-    override fun save(metadata: RequestMetadata) {
-        require(metadata.requestId.isNotBlank()) { "requestId must not be blank" }
-        require(metadata.operation.isNotBlank()) { "operation must not be blank" }
-        require(metadata.targetPath.isNotBlank()) { "targetPath must not be blank" }
-        inStorageTransaction("save") {
-            val mappedState = when (metadata.status) {
-                RequestStatus.PENDING -> RequestState.RECEIVED
-                RequestStatus.SUCCEEDED -> RequestState.SUCCEEDED
-                RequestStatus.FAILED -> RequestState.FAILED
-                RequestStatus.MANUAL_REVIEW -> RequestState.MANUAL_REVIEW
-            }
-            val existing = dao.findById(metadata.requestId)
-            dao.upsert(
-                RequestRecordEntity(
-                    requestId = metadata.requestId,
-                    fingerprint = existing?.fingerprint ?: "",
-                    state = mappedState.name,
-                    operation = metadata.operation,
-                    repo = existing?.repo,
-                    targetPath = metadata.targetPath,
-                    branch = existing?.branch,
-                    owner = existing?.owner,
-                    createdAtMillis = metadata.createdAtMillis,
-                    updatedAtMillis = existing?.updatedAtMillis ?: metadata.createdAtMillis,
-                    completedAtMillis = if (mappedState.terminal) metadata.createdAtMillis else existing?.completedAtMillis,
-                    terminalErrorCode = existing?.terminalErrorCode,
-                    terminalErrorCategory = existing?.terminalErrorCategory,
-                    terminalErrorHttpStatus = existing?.terminalErrorHttpStatus,
-                    terminalErrorRetryable = existing?.terminalErrorRetryable,
-                    terminalErrorExecutionState = existing?.terminalErrorExecutionState,
-                    terminalErrorMessage = existing?.terminalErrorMessage,
-                ),
-            )
-        }
-    }
-
-    override fun get(requestId: String): RequestMetadata? {
-        require(requestId.isNotBlank()) { "requestId must not be blank" }
-        return inStorageTransaction("get") {
-            val entity = dao.findById(requestId) ?: return@inStorageTransaction null
-            val state = decodeState(entity.state)
-            RequestMetadata(
-                requestId = entity.requestId,
-                operation = entity.operation ?: "unknown",
-                targetPath = entity.targetPath ?: entity.repo ?: entity.branch ?: entity.requestId,
-                createdAtMillis = entity.createdAtMillis,
-                status = when (state) {
-                    RequestState.SUCCEEDED -> RequestStatus.SUCCEEDED
-                    RequestState.MANUAL_REVIEW -> RequestStatus.MANUAL_REVIEW
-                    RequestState.FAILED,
-                    RequestState.EXPIRED,
-                    RequestState.REJECTED,
-                    RequestState.CANCELLED,
-                    -> RequestStatus.FAILED
-                    RequestState.RECEIVED,
-                    RequestState.AUTHORIZED,
-                    RequestState.AWAITING_APPROVAL,
-                    RequestState.EXECUTING,
-                    RequestState.OUTCOME_UNKNOWN,
-                    RequestState.RECONCILING,
-                    -> RequestStatus.PENDING
-                },
-            )
-        }
-    }
-
-    override fun delete(requestId: String): Boolean {
-        require(requestId.isNotBlank()) { "requestId must not be blank" }
-        return inStorageTransaction("delete") {
-            dao.deleteById(requestId) > 0
         }
     }
 
