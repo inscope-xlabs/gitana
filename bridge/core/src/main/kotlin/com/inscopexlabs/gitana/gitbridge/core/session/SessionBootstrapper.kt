@@ -269,8 +269,9 @@ class SessionBootstrapper(
                 progress.writeSent = true
             }
         }
-        // F2: a bootstrap write is an accepted operation, so it has an audit event like any other.
-        auditEvents?.record(request, outcome, null)
+        // F2: a bootstrap write is an accepted operation, so it has an audit event like any other. The
+        // pipeline wrote the event of a success through [audit]; the rest are written here.
+        if (outcome !is PipelineResult.Success) auditEvents?.record(request, outcome, null)
         return outcome
     }
 

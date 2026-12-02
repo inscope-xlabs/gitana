@@ -671,8 +671,11 @@ class BridgeService(
             }
         }
         // Written outside the lock: the sink may block on storage. Only a write made here is
-        // recorded, so a request already ended by a cancellation is not recorded twice.
-        audited?.let { auditRequest(request, it.state, it.result, it.error, canonicalPath) }
+        // recorded, so a request already ended by a cancellation is not recorded twice. The event of
+        // a successful dispatch was written by the pipeline, where a failure to write it changes the outcome.
+        audited?.let {
+            if (it.state != RequestState.SUCCEEDED) auditRequest(request, it.state, it.result, it.error, canonicalPath)
+        }
         if (finalResponse.state.terminal) principals.remove(request.requestId)
         return finalResponse
     }

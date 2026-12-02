@@ -267,6 +267,27 @@ class RequestPipeline(
         if (recheck is GuardDecision.Deny) {
             return PipelineResult.Reject(recheck.reason, recheck.errorCode)
         }
+        if (request.operation.mutating) {
+            // Nothing has been sent, so a refusal here is a known failure that is safe to retry.
+            try {
+                auditSink.ensureAvailable()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return PipelineResult.Fail(
+                    "Audit storage is unavailable, so the change was not sent",
+                    ErrorCode.INTERNAL,
+                    BridgeError(
+                        code = ErrorCode.INTERNAL,
+                        category = ErrorCategory.INTERNAL,
+                        httpStatus = 503,
+                        retryable = true,
+                        executionState = ExecutionState.NOT_STARTED,
+                        message = "Audit storage is unavailable, so the change was not sent",
+                    ),
+                )
+            }
+        }
         when (transition(RequestState.EXECUTING)) {
             TransitionOutcome.APPLIED -> Unit
             TransitionOutcome.CANCELLED -> return PipelineResult.Cancelled()
@@ -330,7 +351,7 @@ class RequestPipeline(
         }
 
         try {
-            auditSink.record(request, dispatchResult)
+            auditSink.record(request, dispatchResult, canonicalPath)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -456,7 +477,22 @@ interface GitHubAdapter {
     suspend fun dispatch(request: RequestEnvelope, canonicalPath: String?): ToolResult
 }
 
-/** Implemented by the storage/audit module. */
+/**
+ * The pipeline's audit boundary (F2). Implemented by `PipelineAuditSink` over the storage module.
+ *
+ * The pipeline owns the event for a successful dispatch, because a failure to write it changes the
+ * outcome it reports. Every other outcome is written by the caller that finalizes the request.
+ */
 interface AuditSink {
     suspend fun record(request: RequestEnvelope, result: ToolResult)
+
+    /** As [record], with the canonical path the policy checked. The default drops the path. */
+    suspend fun record(request: RequestEnvelope, result: ToolResult, canonicalPath: String?) =
+        record(request, result)
+
+    /**
+     * Throws if an event could not be stored now. The pipeline asks before it sends a mutating
+     * request, so a change is not made while its audit record is known to be impossible.
+     */
+    suspend fun ensureAvailable() = Unit
 }

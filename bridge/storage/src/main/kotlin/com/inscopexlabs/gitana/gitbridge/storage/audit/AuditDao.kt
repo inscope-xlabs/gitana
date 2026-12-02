@@ -19,6 +19,10 @@ interface AuditDao {
     @Query("DELETE FROM audit_events WHERE timestampMillis <= :olderThanMillis")
     fun pruneOlderThan(olderThanMillis: Long): Int
 
+    /** A read that touches no row, to ask whether the table can be reached now. */
+    @Query("SELECT 1")
+    fun probe(): Int
+
     @Query("DELETE FROM audit_events")
     fun clearAll(): Int
 }

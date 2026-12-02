@@ -4,6 +4,9 @@ import com.inscopexlabs.gitana.gitbridge.contracts.audit.AuditEvent
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.Principal
 import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
 import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
+import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCategory
+import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
+import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
 import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.CreateBranchArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.CreatePullRequestArgs
@@ -19,6 +22,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Builds and stores one audit event per accepted request outcome (plan task F2, RTB-09, RTB-T29).
+ *
+ * Who writes which event: the pipeline writes the event of a successful dispatch, strictly, through
+ * [recordOrThrow]; [BridgeService] and the bootstrapper write every other outcome with [record],
+ * which counts a failure and never changes the outcome.
  *
  * Standard 1 – Stage 1: turns a request and its outcome into a metadata-only [AuditEvent]:
  *                       who, what, where, the decision, the outcome, the upstream status
@@ -41,6 +48,36 @@ class AuditEmitter(
     /** How many events were refused or could not be stored. Never decreases. */
     val failureCount: Int get() = failures.get()
 
+    /** Throws if the sink cannot store an event now, and counts it as a failure. */
+    fun probe() {
+        try {
+            sink.probe()
+        } catch (e: Exception) {
+            failures.incrementAndGet()
+            throw e
+        }
+    }
+
+    /**
+     * Records an outcome and lets a failure reach the caller. Used by the pipeline for the event of a
+     * successful dispatch, where a failed write changes the outcome it reports. Still counted.
+     */
+    fun recordOrThrow(
+        request: RequestEnvelope,
+        state: RequestState,
+        result: ToolResult?,
+        error: BridgeError?,
+        canonicalPath: String?,
+    ) {
+        val event = eventFor(request, state, result, error, canonicalPath)
+        try {
+            sink.record(event)
+        } catch (e: Exception) {
+            failures.incrementAndGet()
+            throw e
+        }
+    }
+
     /** Counts an event that could not be built, for example a cancellation with no known sender. */
     fun noteFailure() {
         failures.incrementAndGet()
@@ -54,6 +91,16 @@ class AuditEmitter(
         error: BridgeError?,
         canonicalPath: String?,
     ) {
+        emit(eventFor(request, state, result, error, canonicalPath))
+    }
+
+    private fun eventFor(
+        request: RequestEnvelope,
+        state: RequestState,
+        result: ToolResult?,
+        error: BridgeError?,
+        canonicalPath: String?,
+    ): AuditEvent {
         val args = request.arguments
         val branch = when (args) {
             is ReadFileArgs -> args.ref
@@ -69,18 +116,16 @@ class AuditEmitter(
             is DeleteFileArgs -> args.path
             else -> null
         }
-        emit(
-            build(
-                requestId = request.requestId,
-                principal = request.principal,
-                operation = request.operation.wireName,
-                repo = args.repo,
-                branch = branch,
-                path = path,
-                state = state,
-                result = result,
-                error = error,
-            ),
+        return build(
+            requestId = request.requestId,
+            principal = request.principal,
+            operation = request.operation.wireName,
+            repo = args.repo,
+            branch = branch,
+            path = path,
+            state = state,
+            result = result,
+            error = error,
         )
     }
 
@@ -89,7 +134,7 @@ class AuditEmitter(
         when (outcome) {
             is PipelineResult.Success ->
                 record(request, RequestState.SUCCEEDED, outcome.result, null, canonicalPath)
-            is PipelineResult.Reject -> record(request, RequestState.REJECTED, null, null, canonicalPath)
+            is PipelineResult.Reject -> record(request, RequestState.REJECTED, null, rejection(outcome), canonicalPath)
             is PipelineResult.Expire -> record(request, RequestState.EXPIRED, null, null, canonicalPath)
             is PipelineResult.Cancelled -> record(request, RequestState.CANCELLED, null, null, canonicalPath)
             is PipelineResult.Fail -> record(request, RequestState.FAILED, null, outcome.error, canonicalPath)
@@ -98,6 +143,16 @@ class AuditEmitter(
             is PipelineResult.Continue -> Unit
         }
     }
+
+    /** Carries only the code of a refusal, so the event can tell a declined approval from a policy denial. */
+    private fun rejection(outcome: PipelineResult.Reject): BridgeError = BridgeError(
+        code = outcome.errorCode,
+        category = ErrorCategory.POLICY,
+        httpStatus = null,
+        retryable = false,
+        executionState = ExecutionState.NOT_STARTED,
+        message = "rejected",
+    )
 
     /** Records a change made to a request already in the store, for which [record] has no envelope. */
     fun recordStored(record: RequestRecord, principal: Principal, state: RequestState, error: BridgeError?) {
@@ -130,10 +185,12 @@ class AuditEmitter(
         val dispatched = state == RequestState.SUCCEEDED ||
             state == RequestState.FAILED ||
             state == RequestState.OUTCOME_UNKNOWN
+        // A status category describes GitHub's answer, so only a GitHub answer carries one. A refusal
+        // made before dispatch has an HTTP status for the agent, which is not the upstream's.
         val httpStatus = error?.httpStatus
         val category = when {
             !dispatched -> null
-            httpStatus != null -> "${httpStatus / 100}xx"
+            error != null && error.category == ErrorCategory.PROVIDER && httpStatus != null -> "${httpStatus / 100}xx"
             result != null -> "2xx"
             else -> null
         }
@@ -153,10 +210,12 @@ class AuditEmitter(
             operation = operation,
             branch = branch?.takeIf(AuditEventValidator::isValidBranch),
             path = path?.takeIf(AuditEventValidator::isValidPath),
-            decision = when (state) {
-                RequestState.REJECTED -> "denied"
-                RequestState.EXPIRED -> "expired"
-                RequestState.CANCELLED -> "cancelled"
+            decision = when {
+                state == RequestState.REJECTED && error?.code == ErrorCode.APPROVAL_DECLINED -> "declined"
+                state == RequestState.REJECTED && error?.code == ErrorCode.TIMEOUT -> "timed_out"
+                state == RequestState.REJECTED -> "denied"
+                state == RequestState.EXPIRED -> "expired"
+                state == RequestState.CANCELLED -> "cancelled"
                 else -> "allowed"
             },
             outcome = state.name.lowercase(),

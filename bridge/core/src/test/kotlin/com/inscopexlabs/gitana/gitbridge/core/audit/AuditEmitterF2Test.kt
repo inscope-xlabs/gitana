@@ -155,4 +155,63 @@ class AuditEmitterF2Test {
 
         assertEquals(2, audit.failureCount)
     }
+
+    @Test
+    fun `a refusal made before dispatch carries no upstream status category`() {
+        val sink = Collector()
+        val error = BridgeError(
+            code = ErrorCode.VALIDATION_FAILED,
+            category = ErrorCategory.VALIDATION,
+            httpStatus = 400,
+            retryable = false,
+            executionState = ExecutionState.NOT_STARTED,
+            message = "refused",
+        )
+        emitter(sink).record(write(), PipelineResult.Fail("refused", ErrorCode.VALIDATION_FAILED, error), null)
+
+        assertNull(sink.events.single().upstreamStatusCategory)
+    }
+
+    @Test
+    fun `a declined approval and a timed out approval are told apart from a policy denial`() {
+        val sink = Collector()
+        val audit = emitter(sink)
+        audit.record(write("req-f2-declined"), PipelineResult.Reject("no", ErrorCode.APPROVAL_DECLINED), null)
+        audit.record(write("req-f2-timeout"), PipelineResult.Reject("late", ErrorCode.TIMEOUT), null)
+        audit.record(write("req-f2-policy"), PipelineResult.Reject("no", ErrorCode.POLICY_DENIED), null)
+
+        assertEquals(listOf("declined", "timed_out", "denied"), sink.events.map { it.decision })
+    }
+
+    @Test
+    fun `recordOrThrow lets a storage failure reach the caller and counts it`() {
+        val failing = object : AuditSinkPort {
+            override fun record(event: AuditEvent) = throw IllegalStateException("disk full")
+        }
+        val audit = AuditEmitter(ValidatingAuditSink(failing), clock)
+
+        try {
+            audit.recordOrThrow(write(), RequestState.SUCCEEDED, ToolResult.FileWritten("docs/hello.md", sha), null, "docs/hello.md")
+            org.junit.Assert.fail("Expected the storage failure")
+        } catch (expected: IllegalStateException) {
+            assertEquals("disk full", expected.message)
+        }
+        assertEquals(1, audit.failureCount)
+    }
+
+    @Test
+    fun `probe reports an unavailable sink and counts it`() {
+        val failing = object : AuditSinkPort {
+            override fun record(event: AuditEvent) = Unit
+            override fun probe() = throw IllegalStateException("closed")
+        }
+        val audit = AuditEmitter(ValidatingAuditSink(failing), clock)
+
+        try {
+            audit.probe()
+            org.junit.Assert.fail("Expected the probe to fail")
+        } catch (expected: IllegalStateException) {
+            assertEquals(1, audit.failureCount)
+        }
+    }
 }

@@ -13,6 +13,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
 import com.inscopexlabs.gitana.gitbridge.core.audit.AuditEmitter
+import com.inscopexlabs.gitana.gitbridge.core.audit.PipelineAuditSink
 import com.inscopexlabs.gitana.gitbridge.core.audit.ValidatingAuditSink
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyDecision
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
@@ -70,7 +71,9 @@ class BridgeServiceAuditF2Test {
         requiresApproval: Boolean = false,
         scope: CoroutineScope? = null,
         onDispatch: suspend (RequestEnvelope) -> ToolResult = { ToolResult.FileWritten("docs/hello.md", sha) },
-    ) = BridgeService(
+    ): BridgeService {
+        val emitter = AuditEmitter(ValidatingAuditSink(sink), clock)
+        return BridgeService(
         pipeline = RequestPipeline(
             policyEngine = object : PolicyEngine {
                 override suspend fun evaluate(request: RequestEnvelope, canonicalPath: String?) =
@@ -86,16 +89,15 @@ class BridgeServiceAuditF2Test {
             githubAdapter = object : GitHubAdapter {
                 override suspend fun dispatch(request: RequestEnvelope, canonicalPath: String?) = onDispatch(request)
             },
-            auditSink = object : AuditSink {
-                override suspend fun record(request: RequestEnvelope, result: ToolResult) = Unit
-            },
+            auditSink = PipelineAuditSink(emitter),
             writeCoordinator = InMemoryWriteCoordinator(),
             clock = clock,
         ),
         clock = clock,
         scope = scope,
-        audit = AuditEmitter(ValidatingAuditSink(sink), clock),
-    )
+        audit = emitter,
+        )
+    }
 
     @Test
     fun `a successful request writes exactly one event, and a replay writes none`() = runTest(UnconfinedTestDispatcher()) {

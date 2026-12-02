@@ -22,4 +22,6 @@ class ValidatingAuditSink(private val inner: AuditSinkPort) : AuditSinkPort {
         if (fields.isNotEmpty()) throw AuditRejectedException(fields)
         inner.record(event)
     }
+
+    override fun probe() = inner.probe()
 }
