@@ -77,6 +77,7 @@ dependencies {
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
+  implementation(libs.androidx.room.runtime)
   implementation(libs.kotlinx.coroutines.android)
 
   testImplementation(libs.junit)

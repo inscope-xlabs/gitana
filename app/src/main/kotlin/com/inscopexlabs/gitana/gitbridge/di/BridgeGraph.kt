@@ -15,21 +15,24 @@ import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
 import com.inscopexlabs.gitana.gitbridge.core.application.AuditSink
 import com.inscopexlabs.gitana.gitbridge.core.application.BridgeService
+import com.inscopexlabs.gitana.gitbridge.core.application.DuplicateDetector
 import com.inscopexlabs.gitana.gitbridge.core.application.GitHubAdapter
+import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryDuplicateRecordStore
 import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryWriteCoordinator
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline
 import com.inscopexlabs.gitana.gitbridge.core.application.WriteCoordinator
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyConfig
+import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyConfigLoadResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngineImpl
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionPlanRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionRepository
+import com.inscopexlabs.gitana.gitbridge.core.session.InMemoryTaskRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.LocalBearerIssuer
 import com.inscopexlabs.gitana.gitbridge.core.session.PlanChannel
-import com.inscopexlabs.gitana.gitbridge.core.session.InMemoryTaskRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionAccessGate
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionBootstrapper
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanRepository
@@ -46,36 +49,80 @@ import com.inscopexlabs.gitana.gitbridge.local.KtorListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalDiagnostics
 import com.inscopexlabs.gitana.gitbridge.local.LocalListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalServer
+import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
+import com.inscopexlabs.gitana.gitbridge.storage.audit.RoomAuditSink
+import com.inscopexlabs.gitana.gitbridge.storage.policy.AndroidPolicySnapshotStore
+import com.inscopexlabs.gitana.gitbridge.storage.policy.PolicyDataStore
+import com.inscopexlabs.gitana.gitbridge.storage.request.RoomRequestStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import java.io.Closeable
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Manual DI composition root. One coordinator and one BridgeService instance are
  * shared across transports; local transport does not depend on relay (RTB-29).
  *
- * Standard 2 – Stage 4: The graph builds no scope and launches nothing; every
- *                       collaborator it creates runs in the scope of whoever calls
- *                       it. It holds only the application context, never an
- *                       Activity, so the graph can outlive a screen.
- * Standard 2 – Stage 5: The graph is the one place a dependency is bound. The
- *                       clock, the notifier, the policy source and the transports
- *                       are all supplied here, and nothing below reads a global:
- *                       the approval coordinator always gets a real notifier, and
- *                       the pipeline and the service always get the injected
- *                       clock.
+ * Standard 2 – Stage 4: Every collaborator runs in the scope of its caller except
+ *                       [serviceScope] (`RTB-D21`) and DataStore IO which are owned
+ *                       and torn down cleanly by [close]. Holds only the application
+ *                       context, never an Activity, so the graph can outlive a screen.
+ * Standard 2 – Stage 5: The graph is the one place dependencies are bound: Room
+ *                       request metadata store, DataStore policy store, clock,
+ *                       notifier, policy engine, and transports. Session/task/plan
+ *                       state stays strictly in memory (`Q10`).
  */
-class BridgeGraph(context: Context) {
+class BridgeGraph(context: Context) : Closeable {
+    private val appContext: Context = context.applicationContext
+
     val clock: ClockPort = object : ClockPort {
         override fun nowMillis(): Long = System.currentTimeMillis()
     }
 
-    /** One policy source for request evaluation and session planning. */
-    private val policyConfig: () -> PolicyConfig = { PolicyConfig.default() }
+    /** Metadata-only Room database for request lifecycle records and audit history (`RTB-07`). */
+    val database: BridgeDatabase = BridgeDatabase.open(appContext)
+    val requestStore: RoomRequestStore = RoomRequestStore(database)
+    val roomAuditSink: RoomAuditSink = RoomAuditSink(database.auditDao(), clock)
+
+    /** Durable DataStore-backed policy store (`RTB-07`, `Q30`); defaults fail-closed until loaded. */
+    private val policySnapshotStore: AndroidPolicySnapshotStore = AndroidPolicySnapshotStore.create(appContext)
+    val policyDataStore: PolicyDataStore = PolicyDataStore(policySnapshotStore)
+    private val activePolicyConfig = AtomicReference(PolicyConfig.default())
+
+    /** One policy source for request evaluation, session planning, and session access. */
+    private val policyConfig: () -> PolicyConfig = { activePolicyConfig.get() }
+
+    /**
+     * Loads persisted policy configuration from DataStore. Fails closed to [PolicyConfig.default]
+     * (empty repository allow-list) if the persisted DataStore payload is corrupt or unreadable.
+     */
+    suspend fun loadPolicyConfig(): PolicyConfigLoadResult {
+        val result = policyDataStore.load()
+        when (result) {
+            is PolicyConfigLoadResult.Ok -> activePolicyConfig.set(result.config)
+            is PolicyConfigLoadResult.Failed -> activePolicyConfig.set(PolicyConfig.default())
+        }
+        return result
+    }
+
+    /**
+     * Persists and activates a validated, version-incremented [PolicyConfig] via DataStore CAS.
+     */
+    suspend fun savePolicyConfig(config: PolicyConfig): PolicyConfigLoadResult {
+        val result = policyDataStore.save(config)
+        if (result is PolicyConfigLoadResult.Ok) {
+            activePolicyConfig.set(result.config)
+        }
+        return result
+    }
+
+    fun currentPolicyConfig(): PolicyConfig = activePolicyConfig.get()
 
     val policyEngine: PolicyEngine = PolicyEngineImpl(policyConfig)
 
-    val approvalNotifier: ApprovalNotifier = AndroidApprovalNotifier(context, clock = clock)
+    val approvalNotifier: ApprovalNotifier = AndroidApprovalNotifier(appContext, clock = clock)
 
     val approvalCoordinator: ApprovalCoordinator = ApprovalCoordinator(
         notifier = approvalNotifier,
@@ -85,7 +132,7 @@ class BridgeGraph(context: Context) {
     val approvalNotificationReceiver: ApprovalNotificationReceiver =
         ApprovalNotificationReceiver(approvalCoordinator)
 
-    /** Task intake (S1). Held in memory, so a restart empties it. */
+    /** Task intake (S1). Held strictly in memory (`Q10`), so a restart empties it. */
     val taskRepository: TaskRepository = InMemoryTaskRepository()
     val taskIntake: TaskIntake = TaskIntake(taskRepository)
 
@@ -116,8 +163,7 @@ class BridgeGraph(context: Context) {
     }
 
     /**
-     * Session planning (S2). Until the vault and policy storage exist (Phase F), the default
-     * policy approves no repository and the credential store refuses every read.
+     * Session planning (S2). Held strictly in memory (`Q10`).
      */
     private val gitHubClient = GitHubHttpClient(credentialStore)
 
@@ -165,8 +211,8 @@ class BridgeGraph(context: Context) {
     )
 
     /**
-     * Sessions (S4), held in memory. The relay issuer is added when the relay client is
-     * composed (F1), so only local sessions can be created.
+     * Sessions (S4), held strictly in memory (`Q10`: process/service restart ends all sessions).
+     * The relay issuer is added when the relay client is composed (F1).
      */
     val sessionRepository: SessionRepository = InMemorySessionRepository()
     val sessionService: SessionService = SessionService(
@@ -192,10 +238,19 @@ class BridgeGraph(context: Context) {
     /** Where accepted agent requests continue after their route has answered (`RTB-D21`). */
     val serviceScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** Process-memory duplicate replay cache (`Q33`: stored results never touch disk; `Q34`: 24h window). */
+    val duplicateDetector: DuplicateDetector = DuplicateDetector(
+        store = InMemoryDuplicateRecordStore(),
+        retentionWindowMillis = DuplicateDetector.DEFAULT_RETENTION_WINDOW_MILLIS,
+        clock = clock,
+    )
+
     val bridgeService: BridgeService = BridgeService(
         pipeline = requestPipeline,
         clock = clock,
         scope = serviceScope,
+        requestStore = requestStore,
+        duplicateDetector = duplicateDetector,
     ).also { service ->
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
         // S6: when a session ends or is paused, its undispatched requests are cancelled. Drafts and
@@ -218,5 +273,11 @@ class BridgeGraph(context: Context) {
         diagnostics = localDiagnostics,
     )
 
-    // TODO: vault, storage, GitHubAdapter wiring (F1), RelayClient.
+    override fun close() {
+        serviceScope.cancel()
+        database.close()
+        policySnapshotStore.close()
+    }
+
+    // TODO: vault, GitHubAdapter wiring (F1), RelayClient.
 }

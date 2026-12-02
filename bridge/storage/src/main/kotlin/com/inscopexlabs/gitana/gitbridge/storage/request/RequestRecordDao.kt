@@ -1,31 +1,60 @@
 package com.inscopexlabs.gitana.gitbridge.storage.request
 
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+
 /**
- * In‑memory [RequestStorePort] used to validate B11 wiring.
- *
- * RTB-07 is enforced by the [RequestMetadata] type: no request body or
- * file content field exists, so it cannot be persisted. A production
- * Room/SQLite‑backed implementation replaces this class in a later task
- * without changing the [RequestStorePort] contract.
+ * Room DAO for bounded request lifecycle metadata (`RTB-07`, `RTB-D26`).
  */
-class RequestRecordDao : RequestStorePort {
+@Dao
+interface RequestRecordDao {
 
-    private val store: MutableMap<String, RequestMetadata> = mutableMapOf()
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertIfAbsent(entity: RequestRecordEntity): Long
 
-    override fun save(metadata: RequestMetadata) {
-        require(metadata.requestId.isNotBlank()) { "requestId must not be blank" }
-        require(metadata.operation.isNotBlank()) { "operation must not be blank" }
-        require(metadata.targetPath.isNotBlank()) { "targetPath must not be blank" }
-        store[metadata.requestId] = metadata
-    }
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun upsert(entity: RequestRecordEntity)
 
-    override fun get(requestId: String): RequestMetadata? {
-        require(requestId.isNotBlank()) { "requestId must not be blank" }
-        return store[requestId]
-    }
+    @Query("SELECT * FROM request_records WHERE requestId = :requestId")
+    fun findById(requestId: String): RequestRecordEntity?
 
-    override fun delete(requestId: String): Boolean {
-        require(requestId.isNotBlank()) { "requestId must not be blank" }
-        return store.remove(requestId) != null
-    }
+    @Query(
+        """
+        UPDATE request_records
+        SET state = :nextState,
+            updatedAtMillis = :updatedAtMillis,
+            completedAtMillis = COALESCE(:completedAtMillis, completedAtMillis),
+            terminalErrorCode = COALESCE(:terminalErrorCode, terminalErrorCode),
+            terminalErrorCategory = COALESCE(:terminalErrorCategory, terminalErrorCategory),
+            terminalErrorHttpStatus = COALESCE(:terminalErrorHttpStatus, terminalErrorHttpStatus),
+            terminalErrorRetryable = COALESCE(:terminalErrorRetryable, terminalErrorRetryable),
+            terminalErrorExecutionState = COALESCE(:terminalErrorExecutionState, terminalErrorExecutionState),
+            terminalErrorMessage = COALESCE(:terminalErrorMessage, terminalErrorMessage)
+        WHERE requestId = :requestId AND state = :expectedState
+        """,
+    )
+    fun compareAndSetStateRow(
+        requestId: String,
+        expectedState: String,
+        nextState: String,
+        updatedAtMillis: Long,
+        completedAtMillis: Long?,
+        terminalErrorCode: String?,
+        terminalErrorCategory: String?,
+        terminalErrorHttpStatus: Int?,
+        terminalErrorRetryable: Boolean?,
+        terminalErrorExecutionState: String?,
+        terminalErrorMessage: String?,
+    ): Int
+
+    @Query("DELETE FROM request_records WHERE state IN (:terminalStates) AND updatedAtMillis <= :olderThanMillis")
+    fun deleteExpiredTerminal(terminalStates: List<String>, olderThanMillis: Long): Int
+
+    @Query("DELETE FROM request_records WHERE requestId = :requestId")
+    fun deleteById(requestId: String): Int
+
+    @Query("SELECT * FROM request_records ORDER BY updatedAtMillis DESC")
+    fun listAll(): List<RequestRecordEntity>
 }

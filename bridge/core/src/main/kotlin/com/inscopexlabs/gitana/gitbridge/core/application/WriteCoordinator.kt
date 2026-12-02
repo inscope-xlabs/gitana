@@ -85,4 +85,6 @@ class InMemoryWriteCoordinator : WriteCoordinator {
             }
         }
     }
+
+    internal fun activeKeyCount(): Int = synchronized(registryMonitor) { entries.size }
 }

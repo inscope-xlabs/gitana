@@ -9,16 +9,21 @@ import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
 import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.CreateBranchArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.CreatePullRequestArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.DeleteFileArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ListBranchesArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ReadFileArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PathNormalizationResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PathNormalizer
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
+import com.inscopexlabs.gitana.gitbridge.core.policy.RepoCanonicalizationResult
+import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowList
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -78,6 +83,68 @@ class RequestPipeline(
             val error: BridgeError? = null,
         ) : PipelineResult()
         data class Success(val result: ToolResult) : PipelineResult()
+    }
+
+    internal fun validateRequestEnvelope(request: RequestEnvelope): PipelineResult.Reject? =
+        validateEnvelope(request)
+
+    internal fun normalizeTargetPathOrNull(request: RequestEnvelope): String? {
+        val rawPath = extractPath(request) ?: return null
+        return when (val normalized = pathNormalizer.normalize(rawPath)) {
+            is PathNormalizationResult.Normalized -> normalized.path
+            is PathNormalizationResult.Rejected -> null
+        }
+    }
+
+    /**
+     * Authorizes a cached duplicate replay against [guard] and [policyEngine] (`RTB-45`) without
+     * consuming mutation quota, prompting approval, or dispatching to GitHub.
+     */
+    internal suspend fun authorizeReplay(
+        request: RequestEnvelope,
+        canonicalPath: String?,
+        guard: RequestGuard,
+    ): PipelineResult.Reject? {
+        currentCoroutineContext().ensureActive()
+        validateEnvelope(request)?.let { return it }
+
+        val effectivePath = if (extractPath(request) != null) {
+            when (val normalized = pathNormalizer.normalize(extractPath(request)!!)) {
+                is PathNormalizationResult.Normalized -> normalized.path
+                is PathNormalizationResult.Rejected ->
+                    return PipelineResult.Reject(normalized.reason, normalized.errorCode)
+            }
+        } else {
+            canonicalPath
+        }
+
+        val guardDecision = try {
+            guard.check(request, effectivePath)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            GuardDecision.Deny(ErrorCode.INTERNAL, "The access check failed during replay")
+        }
+        if (guardDecision is GuardDecision.Deny) {
+            return PipelineResult.Reject(guardDecision.reason, guardDecision.errorCode)
+        }
+
+        val policyDecision = try {
+            policyEngine.evaluate(
+                request = request,
+                canonicalPath = effectivePath,
+                sessionActive = true,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return PipelineResult.Reject("Policy evaluation failed during replay", ErrorCode.INTERNAL)
+        }
+        currentCoroutineContext().ensureActive()
+        if (!policyDecision.allowed) {
+            return PipelineResult.Reject(policyDecision.reason, policyDecision.errorCode)
+        }
+        return null
     }
 
     suspend fun execute(
@@ -214,13 +281,24 @@ class RequestPipeline(
             throw cancelled
         } catch (refused: DispatchRefused) {
             // Nothing was sent, so this is a known failure and not an unknown outcome.
+            val errorCategory = when (refused.denial.errorCode) {
+                ErrorCode.EXPIRED, ErrorCode.VALIDATION_FAILED -> ErrorCategory.VALIDATION
+                ErrorCode.POLICY_DENIED, ErrorCode.SCOPE_VIOLATION, ErrorCode.REPO_NOT_PRIVATE -> ErrorCategory.POLICY
+                ErrorCode.AUTH_FAILED -> ErrorCategory.AUTHENTICATION
+                else -> ErrorCategory.AUTHORIZATION
+            }
+            val httpStatus = when (refused.denial.errorCode) {
+                ErrorCode.EXPIRED, ErrorCode.VALIDATION_FAILED -> 400
+                ErrorCode.AUTH_FAILED -> 401
+                else -> 403
+            }
             return PipelineResult.Fail(
                 refused.denial.reason,
                 refused.denial.errorCode,
                 BridgeError(
                     code = refused.denial.errorCode,
-                    category = ErrorCategory.AUTHORIZATION,
-                    httpStatus = 403,
+                    category = errorCategory,
+                    httpStatus = httpStatus,
                     retryable = false,
                     executionState = ExecutionState.NOT_STARTED,
                     message = refused.denial.reason,
@@ -278,22 +356,22 @@ class RequestPipeline(
         guard: RequestGuard?,
     ): ToolResult = when (val args = request.arguments) {
         is WriteFileArgs -> writeCoordinator.serialize(
-            repo = args.repo,
+            repo = canonicalRepo(args.repo),
             path = requireNotNull(canonicalPath) { "Write path was not canonicalized" },
         ) {
             dispatchChecked(request, canonicalPath, guard)
         }
 
         is DeleteFileArgs -> writeCoordinator.serialize(
-            repo = args.repo,
+            repo = canonicalRepo(args.repo),
             path = requireNotNull(canonicalPath) { "Delete path was not canonicalized" },
         ) {
             dispatchChecked(request, canonicalPath, guard)
         }
 
         is CreateBranchArgs -> writeCoordinator.serialize(
-            repo = args.repo,
-            path = "@refs/heads/${args.newBranch}",
+            repo = canonicalRepo(args.repo),
+            path = "@refs/heads/${args.newBranch.removePrefix("refs/heads/")}",
         ) {
             dispatchChecked(request, canonicalPath, guard)
         }
@@ -301,12 +379,22 @@ class RequestPipeline(
         else -> dispatchChecked(request, canonicalPath, guard)
     }
 
+    private fun canonicalRepo(rawRepo: String): String =
+        when (val result = RepositoryAllowList.canonicalize(rawRepo)) {
+            is RepoCanonicalizationResult.Canonical -> result.canonicalName
+            is RepoCanonicalizationResult.Rejected -> rawRepo
+        }
+
     /** The last check, made after any wait for the write lock. */
     private suspend fun dispatchChecked(
         request: RequestEnvelope,
         canonicalPath: String?,
         guard: RequestGuard?,
     ): ToolResult {
+        currentCoroutineContext().ensureActive()
+        if (request.isExpired(clock.nowMillis())) {
+            throw DispatchRefused(GuardDecision.Deny(ErrorCode.EXPIRED, "Request expired while waiting to dispatch"))
+        }
         if (guard != null) {
             val decision = try {
                 guard.check(request, canonicalPath)
@@ -321,11 +409,34 @@ class RequestPipeline(
     }
 
     private fun validateEnvelope(request: RequestEnvelope): PipelineResult.Reject? {
+        if (!request.contractVersion.isCompatibleWith(ContractVersion.CURRENT)) {
+            return PipelineResult.Reject(
+                "Unsupported contract version '${request.contractVersion}'",
+                ErrorCode.UNSUPPORTED_VERSION,
+            )
+        }
         if (request.requestId.isBlank()) {
             return PipelineResult.Reject("Request ID is blank", ErrorCode.VALIDATION_FAILED)
         }
+        if (request.principal.id.isBlank()) {
+            return PipelineResult.Reject("Principal ID is blank", ErrorCode.VALIDATION_FAILED)
+        }
         if (request.arguments.repo.isBlank()) {
             return PipelineResult.Reject("Repository name is blank", ErrorCode.VALIDATION_FAILED)
+        }
+        val argsMatchOperation = when (request.operation) {
+            ToolOperation.LIST_BRANCHES -> request.arguments is ListBranchesArgs
+            ToolOperation.CREATE_BRANCH -> request.arguments is CreateBranchArgs
+            ToolOperation.READ_FILE -> request.arguments is ReadFileArgs
+            ToolOperation.WRITE_FILE -> request.arguments is WriteFileArgs
+            ToolOperation.DELETE_FILE -> request.arguments is DeleteFileArgs
+            ToolOperation.CREATE_PULL_REQUEST -> request.arguments is CreatePullRequestArgs
+        }
+        if (!argsMatchOperation) {
+            return PipelineResult.Reject(
+                "Arguments are incompatible with operation '${request.operation.wireName}'",
+                ErrorCode.VALIDATION_FAILED,
+            )
         }
         return null
     }

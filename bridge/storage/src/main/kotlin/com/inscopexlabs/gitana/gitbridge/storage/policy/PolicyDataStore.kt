@@ -1,5 +1,13 @@
 package com.inscopexlabs.gitana.gitbridge.storage.policy
 
+import android.content.Context
+import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
 import com.inscopexlabs.gitana.gitbridge.core.policy.BranchProtectionLevel
 import com.inscopexlabs.gitana.gitbridge.core.policy.BranchRule
@@ -17,8 +25,18 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectionMode
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowList
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowListEntry
 import com.inscopexlabs.gitana.gitbridge.core.policy.ResourceLimits
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.Closeable
+import java.io.File
 import java.time.Instant
 import java.util.Base64
 
@@ -27,8 +45,8 @@ import java.util.Base64
  * [PolicySnapshotStore].
  *
  * B4 establishes the single authoritative [PolicyConfig] model, validation,
- * CAS versioning, and corrupt-payload fail-closed decoding; B11 swaps the
- * default in-memory [PolicySnapshotStore] for durable Android DataStore backing.
+ * CAS versioning, and corrupt-payload fail-closed decoding; B11 provides
+ * [AndroidPolicySnapshotStore] backed by Android DataStore Preferences.
  *
  * Standard 2 – Stage 4: Every read and write runs in the caller's scope under a
  *                       mutex, so a cancelled load cancels rather than leaving a
@@ -36,8 +54,8 @@ import java.util.Base64
  *                       launches a coroutine or owns a scope of its own.
  * Standard 2 – Stage 5: The snapshot store is constructor-injected, so the
  *                       serialization, the validation and the version-conflict
- *                       behaviour are all driven in tests by an in-memory double
- *                       with no Android runtime ([PolicyDataStoreTest]).
+ *                       behaviour are driven in unit tests by [InMemoryPolicySnapshotStore]
+ *                       and in Robolectric by [AndroidPolicySnapshotStore] ([PolicyDataStoreTest]).
  */
 interface PolicySnapshotStore {
     suspend fun readRaw(): String?
@@ -45,7 +63,7 @@ interface PolicySnapshotStore {
 }
 
 /**
- * Non-durable in-memory [PolicySnapshotStore] placeholder prior to B11 DataStore wiring.
+ * Non-durable in-memory [PolicySnapshotStore] for pure-JVM unit tests.
  */
 class InMemoryPolicySnapshotStore(
     initialRaw: String? = null,
@@ -59,24 +77,65 @@ class InMemoryPolicySnapshotStore(
     }
 }
 
+/**
+ * Durable [PolicySnapshotStore] backed by Android DataStore Preferences (`RTB-07`, `Q30`).
+ *
+ * Intentionally provides no `ReplaceFileCorruptionHandler`: corrupt DataStore files
+ * raise [CorruptionException] and cause [PolicyDataStore.load] to fail closed rather
+ * than silently wiping persisted policy rules.
+ */
+class AndroidPolicySnapshotStore private constructor(
+    private val dataStore: DataStore<Preferences>,
+    private val scope: CoroutineScope,
+) : PolicySnapshotStore, Closeable {
+
+    override suspend fun readRaw(): String? = dataStore.data.first()[POLICY_SNAPSHOT_KEY]
+
+    override suspend fun writeRaw(encoded: String) {
+        dataStore.edit { preferences ->
+            preferences[POLICY_SNAPSHOT_KEY] = encoded
+        }
+    }
+
+    override fun close() {
+        runBlocking {
+            scope.coroutineContext[Job]?.cancelAndJoin()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_FILE_NAME: String = "gitbridge_policy"
+        private val POLICY_SNAPSHOT_KEY = stringPreferencesKey("policy_snapshot")
+
+        fun storageFile(
+            context: Context,
+            name: String = DEFAULT_FILE_NAME,
+        ): File = context.applicationContext.preferencesDataStoreFile(name)
+
+        fun create(
+            context: Context,
+            name: String = DEFAULT_FILE_NAME,
+        ): AndroidPolicySnapshotStore = create(storageFile(context, name))
+
+        fun create(file: File): AndroidPolicySnapshotStore {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val store = PreferenceDataStoreFactory.create(
+                corruptionHandler = null,
+                scope = scope,
+                produceFile = { file },
+            )
+            return AndroidPolicySnapshotStore(store, scope)
+        }
+    }
+}
+
 class PolicyDataStore(
     private val snapshotStore: PolicySnapshotStore = InMemoryPolicySnapshotStore(),
 ) : PolicyConfigSource {
     private val mutex = Mutex()
 
     override suspend fun load(): PolicyConfigLoadResult = mutex.withLock {
-        val raw = try {
-            snapshotStore.readRaw()
-        } catch (e: Exception) {
-            return@withLock PolicyConfigLoadResult.Failed(
-                reason = "Policy storage read failed: ${e.message ?: e::class.simpleName}",
-                errorCode = ErrorCode.INTERNAL,
-            )
-        }
-        if (raw == null) {
-            return@withLock PolicyConfigLoadResult.Ok(PolicyConfig.default())
-        }
-        return@withLock decode(raw)
+        loadUnlocked()
     }
 
     override suspend fun save(config: PolicyConfig): PolicyConfigLoadResult = mutex.withLock {
@@ -105,6 +164,8 @@ class PolicyDataStore(
         val encoded = encode(config)
         try {
             snapshotStore.writeRaw(encoded)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             return@withLock PolicyConfigLoadResult.Failed(
                 reason = "Policy storage write failed: ${e.message ?: e::class.simpleName}",
@@ -117,6 +178,13 @@ class PolicyDataStore(
     private suspend fun loadUnlocked(): PolicyConfigLoadResult {
         val raw = try {
             snapshotStore.readRaw()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (corrupt: CorruptionException) {
+            return PolicyConfigLoadResult.Failed(
+                reason = "Corrupt policy DataStore file: ${corrupt.message ?: corrupt::class.simpleName}",
+                errorCode = ErrorCode.VALIDATION_FAILED,
+            )
         } catch (e: Exception) {
             return PolicyConfigLoadResult.Failed(
                 reason = "Policy storage read failed: ${e.message ?: e::class.simpleName}",

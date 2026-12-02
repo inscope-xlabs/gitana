@@ -1,8 +1,24 @@
 package com.inscopexlabs.gitana.gitbridge.storage.audit
 
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+
 /**
- * Data access for audit history, including inspect and clear (spec 11).
- *
- * Scaffold only: not implemented yet.
+ * Room DAO for audit history, including bounded listing, retention pruning, and clear (spec 11).
  */
-class AuditDao
+@Dao
+interface AuditDao {
+
+    @Insert
+    fun insert(entity: AuditEntity): Long
+
+    @Query("SELECT * FROM audit_events ORDER BY timestampMillis DESC, id DESC LIMIT :limit")
+    fun listRecent(limit: Int): List<AuditEntity>
+
+    @Query("DELETE FROM audit_events WHERE timestampMillis <= :olderThanMillis")
+    fun pruneOlderThan(olderThanMillis: Long): Int
+
+    @Query("DELETE FROM audit_events")
+    fun clearAll(): Int
+}
