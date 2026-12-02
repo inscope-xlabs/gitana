@@ -46,6 +46,9 @@ import java.util.concurrent.atomic.AtomicInteger
  *                       in tests by a fake pipeline and a fixed clock
  *                       ([BridgeServiceB0Test], [BridgeServiceCancelTest]).
  *
+ * S6: [cancelUndispatched] ends an owner's requests that were not yet dispatched when its session
+ * ends.
+ *
  * S5: every agent request carries a [RequestGuard]. [submit] still runs in the caller's
  * scope. [accept] answers as soon as a request is accepted and finishes it in [scope], which
  * the composition root supplies and owns, so the service starts no scope itself (`RTB-D21`).
@@ -450,6 +453,31 @@ class BridgeService(
         return result
     }
 
+    /**
+     * Cancels every request of [owner] that has not been dispatched: received, authorized, or
+     * awaiting approval. A dispatched request, including one with an unknown outcome or in
+     * manual review, is left alone to be reconciled, never recalled (S6, `RTB-D20`). Returns how
+     * many requests were cancelled.
+     */
+    suspend fun cancelUndispatched(owner: String): Int {
+        val cancelled = mutex.withLock {
+            val now = java.time.Instant.now()
+            store.values
+                .filter { it.owner == owner && it.state in UNDISPATCHED }
+                .map { current ->
+                    store[current.requestId] = current.copy(
+                        state = RequestState.CANCELLED,
+                        completedAt = now,
+                        terminalError = null,
+                    )
+                    current.requestId
+                }
+        }
+        // Ends the wait for approval, or the work that follows it.
+        cancelled.forEach { jobs[it]?.cancel() }
+        return cancelled.size
+    }
+
     /** [cancel] for an agent: another owner's request is reported as unknown. */
     suspend fun cancel(requestId: String, owner: String): CancelResult =
         if (isOwnedBy(requestId, owner)) cancel(requestId) else CancelResult.NotFound
@@ -582,6 +610,13 @@ class BridgeService(
     private companion object {
         /** `DV-RTB-MAX-INFLIGHT`. */
         const val DEFAULT_MAX_IN_FLIGHT = 2
+
+        /** States before dispatch. `MANUAL_REVIEW` follows a dispatch, so it is not here. */
+        val UNDISPATCHED = setOf(
+            RequestState.RECEIVED,
+            RequestState.AUTHORIZED,
+            RequestState.AWAITING_APPROVAL,
+        )
     }
 }
 

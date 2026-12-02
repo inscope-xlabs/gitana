@@ -443,7 +443,21 @@ Acceptance: one test per rule on both paths. D1 to D3 were reworked for the sess
 first, it can refuse a request before the B5 rules are reached, so B3 to B5 keep direct tests of the allow-list,
 protected branch and protected path rules.
 
-**S6. Session end.** *(NOT_STARTED)* Completion, expiry, suspension and revocation take effect immediately: links and bearer stop
+> **S6 status (2 December 2026): Standard 1 implemented; acceptance still pending.** `SessionService` gains
+> `complete`, `revoke`, `pause`, `resume` and `expireDue`, and `core:session/SessionEndListener.kt` adds the listeners
+> that do the cleanup. Each change is written first, so `resolve` and every guard check refuse at once, and the
+> credential hash is erased when a session ends for good (a paused session keeps it so `resume` needs no new
+> credential). Only then are listeners told: `DraftDropListener` drops the draft, `CapabilityRevokeListener` revokes the
+> relay links (on completion, expiry and revocation, not on a pause) and `UndispatchedRequestCanceller` calls the new
+> `BridgeService.cancelUndispatched`, which cancels requests in `RECEIVED`, `AUTHORIZED` or `AWAITING_APPROVAL` and
+> leaves `EXECUTING`, `OUTCOME_UNKNOWN`, `RECONCILING` and `MANUAL_REVIEW` alone, because a dispatched request is
+> reconciled, never recalled. A listener that fails cannot reopen the session; the result says the cleanup was
+> incomplete. `BridgeGraph` registers the request canceller; the draft and link listeners are registered when
+> `DraftCommandService` and `CapabilityRegistry` are composed (F1). Expiry is noticed when a session is next touched, and
+> `expireDue` closes the gap, so the service in F5 must call it on a timer. `resume` is not named in the spec; it is
+> the pair of `pause` and re-checks that the plan is still the approved one. Tests are Standard 2, Stage 5 work.
+
+**S6. Session end.** *(STANDARD_1_IMPLEMENTED — 2 December 2026; acceptance pending)* Completion, expiry, suspension and revocation take effect immediately: links and bearer stop
 working, drafts are dropped, undispatched requests are cancelled. A dispatched request is reconciled, never recalled.
 The branch and pull request remain. Acceptance: tests for each, including revocation during `EXECUTING`.
 

@@ -36,6 +36,7 @@ import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanService
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionService
+import com.inscopexlabs.gitana.gitbridge.core.session.UndispatchedRequestCanceller
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskIntake
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskRepository
 import com.inscopexlabs.gitana.gitbridge.github.GitHubBootstrapReader
@@ -197,6 +198,10 @@ class BridgeGraph(context: Context) {
         scope = serviceScope,
     ).also { service ->
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
+        // S6: when a session ends or is paused, its undispatched requests are cancelled. Drafts and
+        // relay links get their listeners when DraftCommandService and CapabilityRegistry are
+        // composed (E-phase wiring, F1).
+        sessionService.addEndListener(UndispatchedRequestCanceller(service, serviceScope))
     }
 
     val localDiagnostics: LocalDiagnostics = LocalDiagnostics { _ -> }
