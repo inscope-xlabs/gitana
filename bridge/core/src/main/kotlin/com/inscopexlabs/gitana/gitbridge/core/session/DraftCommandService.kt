@@ -589,6 +589,18 @@ class DraftCommandService(
         }
     }
 
+    /**
+     * Drops everything held for [sessionId] when the session ends (S6): the open draft is
+     * cancelled and its content released, and the counters go with it. A committed request is
+     * not touched here; it lives in the request service.
+     */
+    fun dropSession(sessionId: String) {
+        val held = states.remove(sessionId) ?: return
+        held.draft?.let { if (!it.state.terminal) it.markCancelled() }
+        held.draft = null
+        held.unresolvedRequest = false
+    }
+
     /** Clears unresolved-request flag after operator decision (called by approval path). */
     fun clearUnresolved(sessionId: String) {
         states[sessionId]?.unresolvedRequest = false

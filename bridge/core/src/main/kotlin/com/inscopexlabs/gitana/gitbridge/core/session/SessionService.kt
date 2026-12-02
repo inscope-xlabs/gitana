@@ -12,6 +12,7 @@ import java.security.SecureRandom
 import java.util.Collections
 import java.util.UUID
 import java.util.WeakHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Result of an operator action on a session. */
 sealed class SessionResult {
@@ -19,7 +20,11 @@ sealed class SessionResult {
     /** A new, still locked session. [credential] is returned only here, for the operator. */
     data class Created(val session: Session, val credential: SessionCredential) : SessionResult()
 
-    data class Updated(val session: Session) : SessionResult()
+    /**
+     * @property cleanupIncomplete a session end could not tell every [SessionEndListener]. The
+     *   session is unusable regardless; this says only that a draft, link or request may linger.
+     */
+    data class Updated(val session: Session, val cleanupIncomplete: Boolean = false) : SessionResult()
 
     data class Refused(val errorCode: ErrorCode, val reason: String, val retryable: Boolean = false) :
         SessionResult()
@@ -49,9 +54,16 @@ sealed class SessionAccess {
  * E6 (pairing): a six-digit challenge is generated at issue time, stored only on the device,
  * and cleared on confirmation. It is never returned on the agent plane.
  *
- * [create], [confirmPairing] and [extend] are operator actions on the device. No transport or
- * agent route may call them. Routes reach [resolve] through [SessionAccessGate]. Ending a
- * session is S6.
+ * S6 (end): [complete], [pause], [resume] and [revoke] are operator actions, and a session also
+ * ends when its time passes. Each change takes effect at once: the state is written first, so
+ * [resolve] and every later guard check refuse, and the credential hash is erased when the
+ * session ends for good. Only then are [SessionEndListener]s told, so that drafts are dropped,
+ * links revoked and undispatched requests cancelled. A request already dispatched is left to be
+ * reconciled, never recalled. A listener that fails cannot reopen the session.
+ *
+ * [create], [confirmPairing], [extend], [complete], [pause], [resume] and [revoke] are
+ * operator actions on the device. No transport or agent route may call them. Routes reach
+ * [resolve] through [SessionAccessGate].
  */
 class SessionService(
     private val plans: SessionPlanService,
@@ -61,6 +73,13 @@ class SessionService(
     private val clock: ClockPort,
     private val sessionIds: () -> String = { "ses_" + UUID.randomUUID().toString().replace("-", "") },
 ) {
+
+    private val endListeners = CopyOnWriteArrayList<SessionEndListener>()
+
+    /** Registers [listener] to be told when a session stops accepting agent requests (S6). */
+    fun addEndListener(listener: SessionEndListener) {
+        endListeners.add(listener)
+    }
 
     /** Receipts that already produced a session. */
     private val usedReceipts: MutableSet<BootstrapReceipt> =
@@ -159,6 +178,90 @@ class SessionService(
                 "The session cannot be extended further.",
             )
         }
+    }
+
+    /** The operator marks the task done. From `ACTIVE` or `SUSPENDED`; the session ends for good. */
+    suspend fun complete(sessionId: String): SessionResult =
+        end(sessionId, SessionState.COMPLETED, setOf(SessionState.ACTIVE, SessionState.SUSPENDED))
+
+    /** The operator cuts the session off. From any open state; the session ends for good. */
+    suspend fun revoke(sessionId: String): SessionResult =
+        end(
+            sessionId,
+            SessionState.REVOKED,
+            setOf(
+                SessionState.CREATED,
+                SessionState.AWAITING_PIN,
+                SessionState.ACTIVE,
+                SessionState.SUSPENDED,
+            ),
+        )
+
+    /**
+     * Pauses an `ACTIVE` session. Requests are refused with `SESSION_SUSPENDED` at once, the
+     * draft is dropped and undispatched requests are cancelled. The credential is kept, so
+     * [resume] needs no new one.
+     */
+    suspend fun pause(sessionId: String): SessionResult = guarded {
+        live(sessionId) ?: return@guarded unknown()
+        var applied = false
+        val updated = sessions.update(sessionId) {
+            if (it.session.state == SessionState.ACTIVE && !isExpired(it.session)) {
+                applied = true
+                it.with(session = it.session.copy(state = SessionState.SUSPENDED))
+            } else {
+                it
+            }
+        } ?: return@guarded unknown()
+        if (!applied) return@guarded notAllowed(live(sessionId)?.session ?: updated.session)
+        finish(updated.session)
+    }
+
+    /**
+     * Resumes a `SUSPENDED` session, if its plan is still the approved one. Scope and expiry do
+     * not change, and what was dropped on pausing does not come back.
+     */
+    suspend fun resume(sessionId: String): SessionResult = guarded {
+        val held = live(sessionId) ?: return@guarded unknown()
+        if (held.session.state != SessionState.SUSPENDED) return@guarded notAllowed(held.session)
+        val approved = plans.approved(held.session.grant.taskId)
+        if (approved !is SessionPlanResult.Approved ||
+            approved.plan.digest != held.session.grant.planDigest
+        ) {
+            return@guarded SessionResult.PlanNotUsable(approved)
+        }
+        var applied = false
+        val updated = sessions.update(sessionId) {
+            if (it.session.state == SessionState.SUSPENDED && !isExpired(it.session)) {
+                applied = true
+                it.with(session = it.session.copy(state = SessionState.ACTIVE))
+            } else {
+                it
+            }
+        } ?: return@guarded unknown()
+        if (applied) {
+            SessionResult.Updated(updated.session)
+        } else {
+            notAllowed(live(sessionId)?.session ?: updated.session)
+        }
+    }
+
+    /**
+     * Moves every open session whose time has passed to `EXPIRED` and tells the listeners.
+     * Credentials already stop working at their expiry without this; it makes sure drafts and
+     * requests do not linger until something next touches the session. Returns how many
+     * sessions expired. The service in Phase F calls it on a timer.
+     */
+    fun expireDue(): Int {
+        var expired = 0
+        sessions.all().forEach { held ->
+            if (!held.session.state.terminal &&
+                live(held.session.id)?.session?.state == SessionState.EXPIRED
+            ) {
+                expired++
+            }
+        }
+        return expired
     }
 
     /** The session with [sessionId], with its state brought up to date. */
@@ -290,17 +393,66 @@ class SessionService(
     }
 
     /** The record of [sessionId], moved to `EXPIRED` first if its time has passed. */
-    private fun live(sessionId: String): SessionRecord? =
-        sessions.update(sessionId) {
+    private fun live(sessionId: String): SessionRecord? {
+        var expired = false
+        val record = sessions.update(sessionId) {
             if (!it.session.state.terminal && isExpired(it.session)) {
+                expired = true
                 it.with(
                     session = it.session.copy(state = SessionState.EXPIRED),
                     credentialExpiresAtMillis = 0,
+                    pairingChallenge = null,
                 )
             } else {
                 it
             }
         }
+        if (expired && record != null) notifyEnded(record.session)
+        return record
+    }
+
+    /** Ends the session for good: the credential is erased before anything else happens. */
+    private suspend fun end(
+        sessionId: String,
+        to: SessionState,
+        from: Set<SessionState>,
+    ): SessionResult = guarded {
+        live(sessionId) ?: return@guarded unknown()
+        var applied = false
+        val updated = sessions.update(sessionId) {
+            if (it.session.state in from && !isExpired(it.session)) {
+                applied = true
+                it.with(
+                    session = it.session.copy(state = to),
+                    credentialHash = null,
+                    credentialExpiresAtMillis = 0,
+                    pairingChallenge = null,
+                )
+            } else {
+                it
+            }
+        } ?: return@guarded unknown()
+        if (!applied) return@guarded notAllowed(live(sessionId)?.session ?: updated.session)
+        finish(updated.session)
+    }
+
+    private fun finish(session: Session): SessionResult =
+        SessionResult.Updated(session, cleanupIncomplete = !notifyEnded(session))
+
+    /** Tells every listener. One that fails does not stop the others. False if any failed. */
+    private fun notifyEnded(session: Session): Boolean {
+        var complete = true
+        endListeners.forEach {
+            try {
+                it.sessionEnded(session)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                complete = false
+            }
+        }
+        return complete
+    }
 
     /** A clock earlier than the session's creation cannot be trusted, so it also expires. */
     private fun isExpired(session: Session): Boolean {
