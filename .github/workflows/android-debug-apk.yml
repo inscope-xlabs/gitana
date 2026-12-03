@@ -65,8 +65,18 @@ jobs:
           java -version
           gradle --version
 
+      - name: Set version code
+        # Minutes since 2025-01-01 UTC: higher on every build, including a re-run, so a new APK
+        # installs over the previous one.
+        run: echo "VERSION_CODE=$(( ($(date -u +%s) - 1735689600) / 60 ))" >> "$GITHUB_ENV"
+
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Show APK version
+        run: |
+          AAPT2="$(ls "${ANDROID_HOME}"/build-tools/*/aapt2 | sort -V | tail -1)"
+          "$AAPT2" dump badging app/build/outputs/apk/debug/*.apk | grep -E "^package:" | grep -o "versionCode='[0-9]*' versionName='[^']*'"
 
       - name: Unit tests
         # --continue runs every module's tests, and the init script prints each failure's full

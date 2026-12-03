@@ -3,6 +3,16 @@ plugins {
   alias(libs.plugins.kotlin.compose)
 }
 
+// Android refuses to install a build whose versionCode is not higher than the installed one, so the
+// code must rise with every build. It is the minutes since 2025-01-01 UTC, which rises on every
+// build, on CI and on a developer machine alike, and stays far below the Int limit. CI passes
+// VERSION_CODE, which Gradle tracks as a configuration input, so a cached configuration is not
+// reused with an old code. Set VERSION_CODE to pin a value.
+val appVersionCode: Int = providers.environmentVariable("VERSION_CODE")
+  .map { it.trim().toInt() }
+  .orElse(providers.provider { ((System.currentTimeMillis() / 1000L - 1_735_689_600L) / 60L).toInt() })
+  .get()
+
 android {
   namespace = "com.inscopexlabs.gitana.gitbridge"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -11,7 +21,7 @@ android {
     applicationId = "com.inscopexlabs.gitana.gitbridge"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
+    versionCode = appVersionCode
     versionName = "0.1.0"
   }
 
