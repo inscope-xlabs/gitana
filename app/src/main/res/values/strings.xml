@@ -16,7 +16,6 @@
     <!-- Bottom Navigation -->
     <string name="nav_status">Workspace</string>
     <string name="nav_approvals">Approvals</string>
-    <string name="status_title">Workspace status</string>
     <string name="status_service_running">Bridge service is running.</string>
     <string name="status_service_stopped">Bridge service is stopped. Start it to accept agent connections.</string>
     <string name="status_start">Start bridge</string>
