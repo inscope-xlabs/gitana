@@ -528,7 +528,7 @@ class OutcomeReconciler(
                         retryable = prObs.retryable,
                     ),
                 )
-                is ReadBackObservation.Found -> evaluateMatchedPullRequest(prObs.value, target.expectedTitle)
+                is ReadBackObservation.Found -> evaluateMatchedPullRequest(prObs.value, target)
             }
         }
 
@@ -568,15 +568,36 @@ class OutcomeReconciler(
                     ),
                     observedMismatch = true,
                 )
-                else -> evaluateMatchedPullRequest(prsObs.value.first(), target.expectedTitle)
+                else -> evaluateMatchedPullRequest(prsObs.value.first(), target)
             }
         }
     }
 
     private fun evaluateMatchedPullRequest(
         pr: com.inscopexlabs.gitana.gitbridge.core.ports.PullRequestState,
-        expectedTitle: String?,
+        target: ReconciliationTarget.CreatePullRequest,
     ): Verdict {
+        if (!pr.state.equals("open", ignoreCase = true)) {
+            return Verdict.ManualReview(
+                error = manualReviewError(
+                    code = ErrorCode.CONFLICT,
+                    message = "Pull request #${pr.number} is in state '${pr.state}' instead of 'open'",
+                    retryable = false,
+                ),
+                observedMismatch = true,
+            )
+        }
+        if (pr.baseRef != null && pr.baseRef != target.base) {
+            return Verdict.ManualReview(
+                error = manualReviewError(
+                    code = ErrorCode.CONFLICT,
+                    message = "Pull request #${pr.number} targets base '${pr.baseRef}' instead of '${target.base}'",
+                    retryable = false,
+                ),
+                observedMismatch = true,
+            )
+        }
+        val expectedTitle = target.expectedTitle
         if (expectedTitle != null && pr.title != null && pr.title != expectedTitle) {
             return Verdict.ManualReview(
                 error = manualReviewError(
@@ -604,8 +625,8 @@ class OutcomeReconciler(
      * otherwise fail closed to `MANUAL_REVIEW` without blindly replaying.
      */
     private suspend fun evaluatePersistedRecordWithoutExpectedTarget(record: RequestRecord): Verdict {
-        val repo = record.repo
-        val branch = record.branch
+        val repo = record.repo?.trim()
+        val branch = record.branch?.trim()?.removePrefix("refs/heads/")
         val path = record.targetPath
         if (repo.isNullOrBlank()) {
             return Verdict.ManualReview(

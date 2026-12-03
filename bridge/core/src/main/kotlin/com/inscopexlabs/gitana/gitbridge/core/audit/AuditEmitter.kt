@@ -155,7 +155,13 @@ class AuditEmitter(
     )
 
     /** Records a change made to a request already in the store, for which [record] has no envelope. */
-    fun recordStored(record: RequestRecord, principal: Principal, state: RequestState, error: BridgeError?) {
+    fun recordStored(
+        record: RequestRecord,
+        principal: Principal,
+        state: RequestState,
+        error: BridgeError?,
+        result: ToolResult? = null,
+    ) {
         emit(
             build(
                 requestId = record.requestId,
@@ -165,7 +171,7 @@ class AuditEmitter(
                 branch = record.branch,
                 path = record.targetPath,
                 state = state,
-                result = null,
+                result = result,
                 error = error,
             ),
         )

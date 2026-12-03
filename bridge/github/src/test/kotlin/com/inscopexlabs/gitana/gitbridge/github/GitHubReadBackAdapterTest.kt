@@ -161,4 +161,43 @@ class GitHubReadBackAdapterTest {
             assertTrue(cancelled)
         }
     }
+
+    @Test
+    fun `readBranchTip handles GitHub prefix-match JSON arrays and readFileState rejects non-files`() = runBlocking {
+        MockGitHub().use { server ->
+            val adapter = GitHubReadBackAdapter(GitHubHttpClient(FakeCredentials(), baseUrl = server.baseUrl))
+
+            server.enqueue(
+                // GitHub /git/ref/heads/{branch} returns a JSON array of prefix siblings when {branch} is absent.
+                Reply(200, """[{"ref":"refs/heads/feature/b9/child","object":{"type":"commit","sha":"child-sha"}}]"""),
+                Reply(200, """[{"ref":"refs/heads/feature/b9/child","object":{"type":"commit","sha":"child-sha"}},{"ref":"refs/heads/feature/b9","object":{"type":"commit","sha":"exact-sha"}}]"""),
+                Reply(200, """[{"ref":"refs/heads/feature/b9","object":{"type":"commit","sha":"sha-1"}},{"ref":"refs/heads/feature/b9","object":{"type":"commit","sha":"sha-2"}}]"""),
+                Reply(200, """{"type":"symlink","sha":"sym-sha","size":8}"""),
+                Reply(200, """[]"""),
+            )
+
+            assertEquals(ReadBackObservation.Missing, adapter.readBranchTip("example-org/sandbox", "feature/b9"))
+            assertEquals(
+                ReadBackObservation.Found(BranchTipState("refs/heads/feature/b9", "exact-sha")),
+                adapter.readBranchTip("example-org/sandbox", "feature/b9"),
+            )
+            assertTrue(adapter.readBranchTip("example-org/sandbox", "feature/b9") is ReadBackObservation.Ambiguous)
+            assertTrue(adapter.readFileState("example-org/sandbox", "docs/link", "main") is ReadBackObservation.Ambiguous)
+
+            val strippedHead = adapter.findOpenPullRequests("Example-Org/Sandbox", "other-org:refs/heads/feature/b9", "refs/heads/main")
+            assertEquals(ReadBackObservation.Found(emptyList<PullRequestState>()), strippedHead)
+            assertTrue(server.received.last().query?.contains("head=other-org%3Afeature%2Fb9") == true)
+            assertTrue(server.received.last().query?.contains("base=main") == true)
+
+            val invalidPr = adapter.readPullRequest("example-org/sandbox", 0)
+            assertTrue(invalidPr is ReadBackObservation.Unavailable)
+            assertEquals(ErrorCode.VALIDATION_FAILED, (invalidPr as ReadBackObservation.Unavailable).errorCode)
+
+            val invalidBranch = adapter.readBranchTip("example-org/sandbox", "../bad")
+            assertTrue(invalidBranch is ReadBackObservation.Unavailable)
+            assertEquals(ErrorCode.VALIDATION_FAILED, (invalidBranch as ReadBackObservation.Unavailable).errorCode)
+
+            assertTrue(server.received.all { it.method == "GET" })
+        }
+    }
 }

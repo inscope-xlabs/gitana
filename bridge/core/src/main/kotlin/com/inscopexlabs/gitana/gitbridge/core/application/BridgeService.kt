@@ -487,6 +487,11 @@ class BridgeService(
                                             ),
                                         )
                                         runCatching { duplicateDetector.markOutcomeUnknown(request.requestId, fingerprint) }
+                                        outcomeReconciler?.let { reconciler ->
+                                            ReconciliationTarget.fromRequest(request, canonicalPath)?.let { target ->
+                                                reconciler.rememberTarget(request.requestId, target)
+                                            }
+                                        }
                                     }
                                 }
                                 current.state == RequestState.EXECUTING -> {
@@ -838,12 +843,45 @@ class BridgeService(
                 ),
             )
         val result = reconciler.reconcile(requestId)
-        // The read-back has resolved: keep the replay cache in step even if the caller has gone.
-        val fingerprint = withContext(NonCancellable) {
-            runCatching { requestStore.find(requestId)?.fingerprint }.getOrNull()
+        // The read-back has resolved: keep the replay cache, audit trail, and principal table in step
+        // even if the caller has gone.
+        val record = withContext(NonCancellable) {
+            runCatching { requestStore.find(requestId) }.getOrNull()
         }
-        syncDuplicateOutcomeAfterReconciliation(requestId, result, fingerprint)
+        syncDuplicateOutcomeAfterReconciliation(requestId, result, record?.fingerprint)
+        auditDeferredReconciliation(requestId, record, result)
         return result
+    }
+
+    private fun auditDeferredReconciliation(
+        requestId: String,
+        record: RequestRecord?,
+        result: ReconciliationResult,
+    ) {
+        when (result) {
+            is ReconciliationResult.ResolvedSucceeded -> {
+                val principal = principals.remove(requestId)
+                val emitter = audit ?: return
+                if (principal != null && record != null) {
+                    emitter.recordStored(record, principal, RequestState.SUCCEEDED, null, result.result)
+                } else {
+                    emitter.noteFailure()
+                }
+            }
+            is ReconciliationResult.ResolvedFailed -> {
+                val principal = principals.remove(requestId)
+                val emitter = audit ?: return
+                if (principal != null && record != null) {
+                    emitter.recordStored(record, principal, RequestState.FAILED, result.error)
+                } else {
+                    emitter.noteFailure()
+                }
+            }
+            is ReconciliationResult.AlreadyTerminal -> {
+                principals.remove(requestId)
+            }
+            else -> Unit
+        }
     }
 
     /** Writes the audit event for [request]; a failure to audit never changes its outcome. */

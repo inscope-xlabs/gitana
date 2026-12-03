@@ -90,6 +90,32 @@ class OutcomeReconcilerStorageB9Test {
                         updatedAtMillis = 10_000L,
                     ),
                 )
+                store1.insert(
+                    RequestRecord(
+                        requestId = "req-room-restart-branch-missing",
+                        fingerprint = "fp-room-restart-branch-missing",
+                        state = RequestState.OUTCOME_UNKNOWN,
+                        operation = ToolOperation.CREATE_BRANCH.wireName,
+                        repo = "example-org/sandbox",
+                        branch = "feature/missing-branch",
+                        owner = "ses-1",
+                        createdAtMillis = 10_000L,
+                        updatedAtMillis = 10_000L,
+                    ),
+                )
+                store1.insert(
+                    RequestRecord(
+                        requestId = "req-room-restart-pr",
+                        fingerprint = "fp-room-restart-pr",
+                        state = RequestState.OUTCOME_UNKNOWN,
+                        operation = ToolOperation.CREATE_PULL_REQUEST.wireName,
+                        repo = "example-org/sandbox",
+                        branch = "feature/b9",
+                        owner = "ses-1",
+                        createdAtMillis = 10_000L,
+                        updatedAtMillis = 10_000L,
+                    ),
+                )
 
                 val readBack1 = fakeReadBack(expectedBlobSha)
                 val reconciler1 = CoreOutcomeReconciler(store1, readBack1, clock)
@@ -132,6 +158,16 @@ class OutcomeReconcilerStorageB9Test {
                     restartDel,
                 )
                 assertEquals(RequestState.SUCCEEDED, store2.find("req-room-restart-del")?.state)
+
+                // Post-restart create_branch where branch is absent -> FAILED.
+                val restartBranchMissing = reconciler2.reconcile("req-room-restart-branch-missing")
+                assertTrue(restartBranchMissing is ReconciliationResult.ResolvedFailed)
+                assertEquals(RequestState.FAILED, store2.find("req-room-restart-branch-missing")?.state)
+
+                // Post-restart create_pull_request lacks persisted base/title -> MANUAL_REVIEW.
+                val restartPr = reconciler2.reconcile("req-room-restart-pr")
+                assertTrue(restartPr is ReconciliationResult.NeedsManualReview)
+                assertEquals(RequestState.MANUAL_REVIEW, store2.find("req-room-restart-pr")?.state)
             } finally {
                 db2.close()
             }
@@ -205,11 +241,30 @@ class OutcomeReconcilerStorageB9Test {
         } finally {
             db.close()
         }
+
+        // Closed database / storage failure fails closed to ManualReview on storage OutcomeReconciler (Stage 3).
+        val closedStore = RoomRequestStore(db)
+        val failingReconciler = OutcomeReconciler(
+            requestStore = closedStore,
+            reader = object : GitHubReadBackPort {
+                override fun readBranchTipHash(branchName: String): String? = null
+                override fun readFileBlobHash(filePath: String, ref: String): String? = null
+                override fun readPullRequestState(pullRequestNumber: Int): String? = null
+            },
+        )
+        assertTrue(
+            failingReconciler.reconcile("req-stor-1", ReconciliationTarget.File("docs/file.md", "main"), "sha-expected")
+                is ReconciliationOutcome.ManualReview,
+        )
     }
 
     private fun fakeReadBack(expectedBlobSha: String): CoreGitHubReadBackPort = object : CoreGitHubReadBackPort {
         override suspend fun readBranchTip(repository: String, branch: String): ReadBackObservation<BranchTipState> =
-            ReadBackObservation.Found(BranchTipState("refs/heads/$branch", "commit-room-1"))
+            if (branch == "feature/missing-branch") {
+                ReadBackObservation.Missing
+            } else {
+                ReadBackObservation.Found(BranchTipState("refs/heads/$branch", "commit-room-1"))
+            }
 
         override suspend fun readCommitSha(repository: String, ref: String): ReadBackObservation<String> =
             ReadBackObservation.Found("commit-room-1")

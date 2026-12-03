@@ -45,8 +45,12 @@ class GitHubReadBackAdapter(
             if (response.status == HTTP_NOT_FOUND) return@guardedRead ReadBackObservation.Missing
             if (!response.isSuccessful) throw UpstreamErrorMapper.failure(response)
 
-            val json = GitHubJson.parseObject(response.body)
-                ?: return@guardedRead ReadBackObservation.Ambiguous("GitHub returned an unreadable branch reference response")
+            val json = parseExactBranchRefObject(response.body, cleanBranch)
+                ?: return@guardedRead if (isPrefixOnlyBranchArray(response.body, cleanBranch)) {
+                    ReadBackObservation.Missing
+                } else {
+                    ReadBackObservation.Ambiguous("GitHub returned an unreadable branch reference response")
+                }
             val obj = GitHubJson.obj(json, "object")
                 ?: return@guardedRead ReadBackObservation.Ambiguous("GitHub branch reference omitted object metadata")
             val objType = GitHubJson.string(obj, "type")
@@ -242,6 +246,24 @@ class GitHubReadBackAdapter(
         return Repository(owner = owner.lowercase(), name = name.lowercase())
     }
 
+    private fun parseExactBranchRefObject(body: String, cleanBranch: String): JsonObject? {
+        GitHubJson.parseObject(body)?.let { return it }
+        val items = GitHubJson.parseArray(body) ?: return null
+        if (items.any { it !is JsonObject }) return null
+        val targetRef = "refs/heads/$cleanBranch"
+        val exactMatches = items.filterIsInstance<JsonObject>().filter {
+            GitHubJson.string(it, "ref") == targetRef
+        }
+        return if (exactMatches.size == 1) exactMatches.first() else null
+    }
+
+    private fun isPrefixOnlyBranchArray(body: String, cleanBranch: String): Boolean {
+        val items = GitHubJson.parseArray(body) ?: return false
+        if (items.any { it !is JsonObject }) return false
+        val targetRef = "refs/heads/$cleanBranch"
+        return items.filterIsInstance<JsonObject>().none { GitHubJson.string(it, "ref") == targetRef }
+    }
+
     private fun resolveHead(approvedOwner: String, rawHead: String): String? {
         val trimmed = rawHead.trim().removePrefix("refs/heads/")
         val separator = trimmed.indexOf(':')
@@ -250,7 +272,7 @@ class GitHubReadBackAdapter(
             return "$approvedOwner:$trimmed"
         }
         val owner = trimmed.substring(0, separator)
-        val branch = trimmed.substring(separator + 1)
+        val branch = trimmed.substring(separator + 1).removePrefix("refs/heads/")
         if (!PR_OWNER_NAME.matches(owner) || !BRANCH_NAME.matches(branch)) return null
         return "$owner:$branch"
     }

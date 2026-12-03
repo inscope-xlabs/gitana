@@ -26,10 +26,17 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.ReadBackObservation
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorePort
 import com.inscopexlabs.gitana.gitbridge.core.ports.TestClock
+import com.inscopexlabs.gitana.gitbridge.contracts.audit.AuditEvent
+import com.inscopexlabs.gitana.gitbridge.core.audit.AuditEmitter
+import com.inscopexlabs.gitana.gitbridge.core.audit.PipelineAuditSink
+import com.inscopexlabs.gitana.gitbridge.core.audit.ValidatingAuditSink
+import com.inscopexlabs.gitana.gitbridge.core.ports.AuditSinkPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.atomicStorageStep
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -602,6 +609,280 @@ class OutcomeReconciliationB9Test {
             assertEquals(2, dispatchCalls.get())
         }
 
+    @Test
+    fun `write_file priorBlobSha delete_file edge cases and PR conflict checks obey B9 rules`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val clock = TestClock(10_000L)
+            val store = RecordingRequestStore()
+            val readBack = FakeReadBackPort()
+            val reconciler = OutcomeReconciler(store, readBack, clock, maxCachedTargets = 2)
+
+            // 1. WriteFile: observed == priorBlobSha proves write did not apply -> FAILED
+            readBack.fileStateHandler = { _, path, _ -> ReadBackObservation.Found(FileState(path, "prior-sha")) }
+            seedUnknown(store, "req-wf-prior", ToolOperation.WRITE_FILE)
+            val wfPrior = reconciler.reconcile(
+                "req-wf-prior",
+                ReconciliationTarget.WriteFile("example-org/sandbox", "docs/note.md", "feature/b9", "new-sha", priorBlobSha = "prior-sha"),
+            )
+            assertTrue(wfPrior is ReconciliationResult.ResolvedFailed)
+            assertEquals(RequestState.FAILED, store.find("req-wf-prior")?.state)
+
+            // 2. WriteFile: observed != priorBlobSha and != expectedBlobSha -> MANUAL_REVIEW
+            readBack.fileStateHandler = { _, path, _ -> ReadBackObservation.Found(FileState(path, "concurrent-sha")) }
+            seedUnknown(store, "req-wf-concurrent", ToolOperation.WRITE_FILE)
+            val wfConc = reconciler.reconcile(
+                "req-wf-concurrent",
+                ReconciliationTarget.WriteFile("example-org/sandbox", "docs/note.md", "feature/b9", "new-sha", priorBlobSha = "prior-sha"),
+            )
+            assertTrue(wfConc is ReconciliationResult.NeedsManualReview)
+            assertTrue((wfConc as ReconciliationResult.NeedsManualReview).observedMismatch)
+            assertEquals(RequestState.MANUAL_REVIEW, store.find("req-wf-concurrent")?.state)
+
+            // 3. DeleteFile: file missing AND branch missing -> MANUAL_REVIEW (cannot prove clean delete)
+            readBack.fileStateHandler = { _, _, _ -> ReadBackObservation.Missing }
+            readBack.branchTipHandler = { _, _ -> ReadBackObservation.Missing }
+            seedUnknown(store, "req-del-nobranch", ToolOperation.DELETE_FILE)
+            val delNoBranch = reconciler.reconcile(
+                "req-del-nobranch",
+                ReconciliationTarget.DeleteFile("example-org/sandbox", "docs/note.md", "feature/b9"),
+            )
+            assertTrue(delNoBranch is ReconciliationResult.NeedsManualReview)
+            assertEquals(RequestState.MANUAL_REVIEW, store.find("req-del-nobranch")?.state)
+
+            // 4. DeleteFile: file exists with modified blob hash != priorBlobSha -> MANUAL_REVIEW
+            readBack.fileStateHandler = { _, path, _ -> ReadBackObservation.Found(FileState(path, "modified-sha")) }
+            seedUnknown(store, "req-del-mod", ToolOperation.DELETE_FILE)
+            val delMod = reconciler.reconcile(
+                "req-del-mod",
+                ReconciliationTarget.DeleteFile("example-org/sandbox", "docs/note.md", "feature/b9", priorBlobSha = "prior-sha"),
+            )
+            assertTrue(delMod is ReconciliationResult.NeedsManualReview)
+            assertTrue((delMod as ReconciliationResult.NeedsManualReview).observedMismatch)
+
+            // 5. CreatePullRequest: multiple open PRs, mismatched title, or non-open/wrong-base PR -> MANUAL_REVIEW
+            readBack.openPullsHandler = { _, _, _ ->
+                ReadBackObservation.Found(
+                    listOf(
+                        PullRequestState(1, "https://github.com/example-org/sandbox/pull/1", "open", "feature/b9", "h1", "main", "T1"),
+                        PullRequestState(2, "https://github.com/example-org/sandbox/pull/2", "open", "feature/b9", "h2", "main", "T1"),
+                    ),
+                )
+            }
+            seedUnknown(store, "req-pr-multi", ToolOperation.CREATE_PULL_REQUEST, path = null)
+            val prMulti = reconciler.reconcile(
+                "req-pr-multi",
+                ReconciliationTarget.CreatePullRequest("example-org/sandbox", "feature/b9", "main", expectedTitle = "T1"),
+            )
+            assertTrue(prMulti is ReconciliationResult.NeedsManualReview)
+            assertTrue((prMulti as ReconciliationResult.NeedsManualReview).observedMismatch)
+
+            readBack.openPullsHandler = { _, _, _ ->
+                ReadBackObservation.Found(
+                    listOf(
+                        PullRequestState(3, "https://github.com/example-org/sandbox/pull/3", "open", "feature/b9", "h1", "main", "Different"),
+                    ),
+                )
+            }
+            seedUnknown(store, "req-pr-title", ToolOperation.CREATE_PULL_REQUEST, path = null)
+            val prTitle = reconciler.reconcile(
+                "req-pr-title",
+                ReconciliationTarget.CreatePullRequest("example-org/sandbox", "feature/b9", "main", expectedTitle = "T1"),
+            )
+            assertTrue(prTitle is ReconciliationResult.NeedsManualReview)
+
+            readBack.pullRequestHandler = { _, _ ->
+                ReadBackObservation.Found(
+                    PullRequestState(4, "https://github.com/example-org/sandbox/pull/4", "closed", "feature/b9", "h1", "main", "T1"),
+                )
+            }
+            seedUnknown(store, "req-pr-closed", ToolOperation.CREATE_PULL_REQUEST, path = null)
+            val prClosed = reconciler.reconcile(
+                "req-pr-closed",
+                ReconciliationTarget.CreatePullRequest("example-org/sandbox", "feature/b9", "main", expectedTitle = "T1", pullRequestNumber = 4),
+            )
+            assertTrue(prClosed is ReconciliationResult.NeedsManualReview)
+            assertTrue((prClosed as ReconciliationResult.NeedsManualReview).observedMismatch)
+
+            // 6. Bounded target cache evicts oldest remembered target once maxCachedTargets (=2) is reached.
+            reconciler.rememberTarget(
+                "req-cache-1",
+                ReconciliationTarget.CreatePullRequest("example-org/sandbox", "b1", "main", "PR1"),
+            )
+            reconciler.rememberTarget(
+                "req-cache-2",
+                ReconciliationTarget.CreatePullRequest("example-org/sandbox", "b2", "main", "PR2"),
+            )
+            reconciler.rememberTarget(
+                "req-cache-3",
+                ReconciliationTarget.CreatePullRequest("example-org/sandbox", "b3", "main", "PR3"),
+            )
+            // req-cache-1 was evicted -> falls back to metadata-only create_pull_request -> MANUAL_REVIEW without calling openPullsHandler.
+            readBack.openPullsHandler = { _, _, _ -> error("should not query PRs after target eviction") }
+            seedUnknown(store, "req-cache-1", ToolOperation.CREATE_PULL_REQUEST, path = null, branch = "b1")
+            assertTrue(reconciler.reconcile("req-cache-1") is ReconciliationResult.NeedsManualReview)
+        }
+
+    @Test
+    fun `BridgeService reconciles create_branch delete_file create_pull_request and mid-dispatch cancellation with audit trail`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val clock = TestClock(20_000L)
+            val store = RecordingRequestStore()
+            val dispatchCalls = AtomicInteger(0)
+            val auditEvents = mutableListOf<AuditEvent>()
+            val auditSink = object : AuditSinkPort {
+                override fun record(event: AuditEvent) {
+                    auditEvents += event
+                }
+            }
+            val auditEmitter = AuditEmitter(ValidatingAuditSink(auditSink), clock)
+
+            var branchExists = true
+            var fileExists = false
+            var prAvailable = false
+            val gateEntered = CompletableDeferred<Unit>()
+            val gateRelease = CompletableDeferred<Unit>()
+            var blockDispatch = false
+
+            val readBack = FakeReadBackPort().apply {
+                commitShaHandler = { _, _ -> ReadBackObservation.Found("0123456789abcdef0123456789abcdef01234567") }
+                branchTipHandler = { _, branch ->
+                    if (branchExists) {
+                        ReadBackObservation.Found(BranchTipState("refs/heads/$branch", "0123456789abcdef0123456789abcdef01234567"))
+                    } else {
+                        ReadBackObservation.Missing
+                    }
+                }
+                fileStateHandler = { _, path, _ ->
+                    if (fileExists) {
+                        ReadBackObservation.Found(FileState(path, GitObjectHash.blobSha1("cancelled-write-body")))
+                    } else {
+                        ReadBackObservation.Missing
+                    }
+                }
+                openPullsHandler = { _, _, _ ->
+                    if (!prAvailable) {
+                        ReadBackObservation.Unavailable("Upstream unavailable", ErrorCode.UPSTREAM_UNAVAILABLE, retryable = true)
+                    } else {
+                        ReadBackObservation.Found(
+                            listOf(
+                                PullRequestState(
+                                    number = 88,
+                                    url = "https://github.com/example-org/sandbox/pull/88",
+                                    state = "open",
+                                    headRef = "feature/b9",
+                                    baseRef = "main",
+                                    title = "Add docs",
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+            val reconciler = OutcomeReconciler(store, readBack, clock)
+            val service = BridgeService(
+                pipeline = RequestPipeline(
+                    policyEngine = object : PolicyEngine {
+                        override suspend fun evaluate(request: RequestEnvelope, canonicalPath: String?): PolicyDecision =
+                            PolicyDecision(allowed = true, requiresApproval = false, reason = "ok")
+                    },
+                    approvalGate = object : ApprovalGate {
+                        override suspend fun requestApproval(request: RequestEnvelope, reason: String): ApprovalResult =
+                            ApprovalResult.APPROVED
+                    },
+                    githubAdapter = object : GitHubAdapter {
+                        override suspend fun dispatch(request: RequestEnvelope, canonicalPath: String?): ToolResult {
+                            dispatchCalls.incrementAndGet()
+                            if (blockDispatch) {
+                                gateEntered.complete(Unit)
+                                awaitCancellation()
+                            }
+                            throw IOException("Lost HTTP ACK after upstream mutation")
+                        }
+                    },
+                    auditSink = PipelineAuditSink(auditEmitter),
+                    writeCoordinator = InMemoryWriteCoordinator(),
+                    clock = clock,
+                ),
+                clock = clock,
+                requestStore = store,
+                audit = auditEmitter,
+                outcomeReconciler = reconciler,
+            )
+
+            // 1. CreateBranch -> SUCCEEDED + cached replay (1 dispatch)
+            val cbReq = createBranchRequest("req-cb-ok")
+            val cbRes = service.submit(cbReq, OpenGuard)
+            assertEquals(RequestState.SUCCEEDED, cbRes.state)
+            assertEquals(ToolResult.BranchCreated("refs/heads/feature/b9", "0123456789abcdef0123456789abcdef01234567"), cbRes.result)
+            assertEquals(RequestState.SUCCEEDED, service.submit(cbReq, OpenGuard).state)
+            assertEquals(1, dispatchCalls.get())
+            assertEquals("succeeded", auditEvents.last { it.requestId == "req-cb-ok" }.outcome)
+
+            // 2. CreateBranch -> FAILED (branch absent): terminal FAILED rejects same requestId with CONFLICT, releases dup slot
+            branchExists = false
+            val cbFailReq = createBranchRequest("req-cb-fail", newBranch = "feature/absent")
+            val cbFailRes = service.submit(cbFailReq, OpenGuard)
+            assertEquals(RequestState.FAILED, cbFailRes.state)
+            assertEquals(2, dispatchCalls.get())
+            val cbRetrySameId = service.submit(cbFailReq, OpenGuard)
+            assertEquals(RequestState.REJECTED, cbRetrySameId.state)
+            assertEquals(ErrorCode.CONFLICT, cbRetrySameId.error?.code)
+            assertEquals(2, dispatchCalls.get())
+            assertEquals("failed", auditEvents.last { it.requestId == "req-cb-fail" }.outcome)
+
+            // 3. DeleteFile -> SUCCEEDED (missing on existing branch)
+            branchExists = true
+            fileExists = false
+            val delReq = deleteFileRequest("req-del-ok")
+            val delRes = service.submit(delReq, OpenGuard)
+            assertEquals(RequestState.SUCCEEDED, delRes.state)
+            assertEquals(ToolResult.FileDeleted("docs/note.md", "0123456789abcdef0123456789abcdef01234567"), delRes.result)
+            assertEquals(3, dispatchCalls.get())
+
+            // 4. CreatePullRequest -> MANUAL_REVIEW, then deferred service.reconcile() -> SUCCEEDED + audit PR #88
+            val prReq = createPullRequest("req-pr-deferred")
+            val prManual = service.submit(prReq, OpenGuard)
+            assertEquals(RequestState.MANUAL_REVIEW, prManual.state)
+            assertEquals(4, dispatchCalls.get())
+            assertEquals("manual_review", auditEvents.last { it.requestId == "req-pr-deferred" }.outcome)
+
+            prAvailable = true
+            val prResolved = service.reconcile("req-pr-deferred")
+            assertEquals(
+                ReconciliationResult.ResolvedSucceeded(
+                    ToolResult.PullRequestCreated(88, "https://github.com/example-org/sandbox/pull/88"),
+                ),
+                prResolved,
+            )
+            val prFinalAudit = auditEvents.last { it.requestId == "req-pr-deferred" }
+            assertEquals("succeeded", prFinalAudit.outcome)
+            assertEquals(88, prFinalAudit.pullRequestNumber)
+            assertEquals(RequestState.SUCCEEDED, service.submit(prReq, OpenGuard).state)
+            assertEquals(4, dispatchCalls.get())
+
+            // 5. Cancellation mid-dispatch transitions to OUTCOME_UNKNOWN, remembers content-free target,
+            //    and deferred service.reconcile() resolves to SUCCEEDED without re-dispatch.
+            blockDispatch = true
+            fileExists = true
+            val cancelledWrite = writeRequest("req-cancel-mid", "cancelled-write-body")
+            val job = launch(start = CoroutineStart.UNDISPATCHED) {
+                service.submit(cancelledWrite, OpenGuard)
+            }
+            gateEntered.await()
+            job.cancel()
+            gateRelease.complete(Unit)
+            job.join()
+
+            assertEquals(RequestState.OUTCOME_UNKNOWN, store.find("req-cancel-mid")?.state)
+            val afterCancel = service.reconcile("req-cancel-mid")
+            assertEquals(
+                ReconciliationResult.ResolvedSucceeded(ToolResult.FileWritten("docs/note.md", "0123456789abcdef0123456789abcdef01234567")),
+                afterCancel,
+            )
+            assertEquals(5, dispatchCalls.get())
+            assertEquals("succeeded", auditEvents.last { it.requestId == "req-cancel-mid" }.outcome)
+        }
+
     private fun writeRequest(requestId: String, content: String = "hello"): RequestEnvelope = RequestEnvelope(
         contractVersion = ContractVersion.CURRENT,
         requestId = requestId,
@@ -615,6 +896,51 @@ class OutcomeReconciliationB9Test {
             content = content,
             branch = "feature/b9",
             message = "Update note",
+        ),
+    )
+
+    private fun createBranchRequest(requestId: String, newBranch: String = "feature/b9"): RequestEnvelope = RequestEnvelope(
+        contractVersion = ContractVersion.CURRENT,
+        requestId = requestId,
+        issuedAtMillis = 1_000L,
+        expiresAtMillis = 100_000L,
+        principal = Principal("local-agent", TransportKind.LOCALHOST),
+        operation = ToolOperation.CREATE_BRANCH,
+        arguments = CreateBranchArgs(
+            repo = "Example-Org/Sandbox",
+            base = "main",
+            newBranch = newBranch,
+        ),
+    )
+
+    private fun deleteFileRequest(requestId: String): RequestEnvelope = RequestEnvelope(
+        contractVersion = ContractVersion.CURRENT,
+        requestId = requestId,
+        issuedAtMillis = 1_000L,
+        expiresAtMillis = 100_000L,
+        principal = Principal("local-agent", TransportKind.LOCALHOST),
+        operation = ToolOperation.DELETE_FILE,
+        arguments = DeleteFileArgs(
+            repo = "Example-Org/Sandbox",
+            path = "docs/note.md",
+            branch = "feature/b9",
+            message = "Delete note",
+        ),
+    )
+
+    private fun createPullRequest(requestId: String): RequestEnvelope = RequestEnvelope(
+        contractVersion = ContractVersion.CURRENT,
+        requestId = requestId,
+        issuedAtMillis = 1_000L,
+        expiresAtMillis = 100_000L,
+        principal = Principal("local-agent", TransportKind.LOCALHOST),
+        operation = ToolOperation.CREATE_PULL_REQUEST,
+        arguments = CreatePullRequestArgs(
+            repo = "Example-Org/Sandbox",
+            head = "feature/b9",
+            base = "main",
+            title = "Add docs",
+            body = "PR_BODY_NEVER_PERSISTED",
         ),
     )
 }

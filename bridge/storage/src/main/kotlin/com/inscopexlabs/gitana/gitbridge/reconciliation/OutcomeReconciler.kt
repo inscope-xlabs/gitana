@@ -114,7 +114,15 @@ class OutcomeReconciler(
         require(requestId.isNotBlank()) { "requestId must not be blank" }
         require(expectedHash.isNotBlank()) { "expectedHash must not be blank" }
 
-        val record = requestStore.find(requestId)
+        val record = try {
+            requestStore.find(requestId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            return ReconciliationOutcome.ManualReview(
+                "Request storage unavailable for requestId=$requestId: ${e::class.simpleName ?: "Exception"}",
+            )
+        }
             ?: return ReconciliationOutcome.ManualReview(
                 "No request record found for requestId=$requestId; " +
                     "cannot determine outcome."
