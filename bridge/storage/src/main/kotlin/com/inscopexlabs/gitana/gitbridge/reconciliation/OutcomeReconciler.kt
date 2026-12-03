@@ -120,29 +120,38 @@ class OutcomeReconciler(
                     "cannot determine outcome."
             )
 
-        val actualHash: String? = when (target) {
-            is ReconciliationTarget.Branch ->
-                reader.readBranchTipHash(target.name)
-            is ReconciliationTarget.File ->
-                reader.readFileBlobHash(target.path, target.ref)
-            is ReconciliationTarget.PullRequest ->
-                reader.readPullRequestState(target.number)
+        val actualHash: String? = try {
+            when (target) {
+                is ReconciliationTarget.Branch ->
+                    reader.readBranchTipHash(target.name)
+                is ReconciliationTarget.File ->
+                    reader.readFileBlobHash(target.path, target.ref)
+                is ReconciliationTarget.PullRequest ->
+                    reader.readPullRequestState(target.number)
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            return ReconciliationOutcome.ManualReview(
+                "Read-back unavailable for ${describeTarget(target)}: ${e::class.simpleName ?: "Exception"}",
+            )
         }
 
         return when {
             actualHash == null -> ReconciliationOutcome.Failed(
                 reason = describeMissingTarget(record.operation, target),
                 expectedHash = expectedHash,
-                actualHash = null
+                actualHash = null,
+            )
+            actualHash.isBlank() -> ReconciliationOutcome.ManualReview(
+                "Incomplete or blank read-back hash for ${describeTarget(target)}",
             )
             actualHash == expectedHash -> ReconciliationOutcome.Succeeded(
                 expectedHash = expectedHash,
-                actualHash = actualHash
+                actualHash = actualHash,
             )
-            else -> ReconciliationOutcome.Failed(
-                reason = "Hash mismatch for ${describeTarget(target)}",
-                expectedHash = expectedHash,
-                actualHash = actualHash
+            else -> ReconciliationOutcome.ManualReview(
+                "Conflicting upstream hash for ${describeTarget(target)}; manual review required",
             )
         }
     }

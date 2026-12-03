@@ -120,6 +120,10 @@ class DuplicateDetector(
     fun releaseBeforeDispatch(requestId: String, fingerprint: String): Boolean =
         store.releaseBeforeDispatch(requestId, fingerprint)
 
+    /** Releases an OUTCOME_UNKNOWN entry only after B9 read-back proves the mutation definitely FAILED. */
+    fun releaseConfirmedFailure(requestId: String, fingerprint: String): Boolean =
+        store.releaseConfirmedFailure(requestId, fingerprint)
+
     private fun canonicalRepo(rawRepo: String): String =
         when (val result = RepositoryAllowList.canonicalize(rawRepo)) {
             is RepoCanonicalizationResult.Canonical -> result.canonicalName
@@ -180,6 +184,7 @@ interface DuplicateRecordStore {
     fun markOutcomeUnknown(requestId: String, fingerprint: String, nowMillis: Long): Boolean
     fun findSucceededResult(requestId: String, fingerprint: String, nowMillis: Long, retentionWindowMillis: Long): ToolResult?
     fun releaseBeforeDispatch(requestId: String, fingerprint: String): Boolean
+    fun releaseConfirmedFailure(requestId: String, fingerprint: String): Boolean = false
 }
 
 /** Bounded process-local implementation holding cached replay results (`Q33`). */
@@ -264,6 +269,14 @@ class InMemoryDuplicateRecordStore(private val maxEntries: Int = DEFAULT_MAX_ENT
     override fun releaseBeforeDispatch(requestId: String, fingerprint: String): Boolean {
         val old = records[requestId] ?: return false
         if (old.fingerprint != fingerprint || old.status != DuplicateStatus.IN_PROGRESS) return false
+        records.remove(requestId)
+        return true
+    }
+
+    @Synchronized
+    override fun releaseConfirmedFailure(requestId: String, fingerprint: String): Boolean {
+        val old = records[requestId] ?: return false
+        if (old.fingerprint != fingerprint || old.status != DuplicateStatus.OUTCOME_UNKNOWN) return false
         records.remove(requestId)
         return true
     }

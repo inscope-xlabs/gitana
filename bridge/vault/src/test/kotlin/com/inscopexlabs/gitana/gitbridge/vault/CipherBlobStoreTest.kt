@@ -1,0 +1,145 @@
+package com.inscopexlabs.gitana.gitbridge.vault
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import javax.crypto.KeyGenerator
+
+class CipherBlobStoreTest {
+
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
+    private fun newStore(): CipherBlobStore =
+        CipherBlobStore(FakeKeyProvider(), temporaryFolder.newFolder("vault"))
+
+    @Test
+    fun `store then load round-trips the plaintext`() {
+        val store = newStore()
+        val secret = "github_pat_value".toCharArray()
+        store.store("GITHUB_PAT", secret)
+        val loaded = store.load("GITHUB_PAT")
+        assertNotNull(loaded)
+        loaded!!.use { assertArrayEquals(secret, it) }
+    }
+
+    @Test
+    fun `load returns null for an unknown alias`() {
+        assertNull(newStore().load("GITHUB_PAT"))
+    }
+
+    @Test
+    fun `store replaces the previous blob for the same alias`() {
+        val store = newStore()
+        store.store("GITHUB_PAT", "first".toCharArray())
+        store.store("GITHUB_PAT", "second".toCharArray())
+        store.load("GITHUB_PAT")!!.use { assertArrayEquals("second".toCharArray(), it) }
+        assertEquals(setOf("GITHUB_PAT"), store.aliases())
+    }
+
+    @Test
+    fun `every stored blob is ciphertext only and unique per write`() {
+        val store = newStore()
+        val secret = "github_pat_value"
+        store.store("GITHUB_PAT", secret.toCharArray())
+        val blobFile = temporaryFolder.root.resolve("vault/GITHUB_PAT.bin")
+        assertTrue(blobFile.isFile)
+        val bytes = blobFile.readBytes()
+        val asText = String(bytes, Charsets.ISO_8859_1)
+        assertFalse(asText.contains(secret))
+        assertFalse(bytes.decodeToString().contains(secret))
+        // Two writes of the same secret must differ (fresh random IV).
+        store.store("GITHUB_PAT", secret.toCharArray())
+        assertFalse(bytes.contentEquals(blobFile.readBytes()))
+    }
+
+    @Test
+    fun `a tampered blob is deleted and reported, never returned as plaintext`() {
+        val store = newStore()
+        store.store("GITHUB_PAT", "github_pat_value".toCharArray())
+        val blobFile = temporaryFolder.root.resolve("vault/GITHUB_PAT.bin")
+        val bytes = blobFile.readBytes()
+        bytes[bytes.size - 1] = (bytes[bytes.size - 1].toInt() xor 0x01).toByte()
+        blobFile.writeBytes(bytes)
+        try {
+            store.load("GITHUB_PAT")
+            throw AssertionError("expected tampered blob to fail")
+        } catch (expected: VaultBlobCorruptedException) {
+            assertFalse("tampered blob must be removed", blobFile.exists())
+        }
+    }
+
+    @Test
+    fun `a truncated or wrong-format blob fails closed`() {
+        val store = newStore()
+        val blobFile = temporaryFolder.root.resolve("vault/RELAY_DEVICE.bin")
+        blobFile.writeBytes(byteArrayOf(1, 2, 3))
+        try {
+            store.load("RELAY_DEVICE")
+            throw AssertionError("expected malformed blob to fail")
+        } catch (expected: VaultBlobCorruptedException) {
+            assertFalse(blobFile.exists())
+        }
+    }
+
+    @Test
+    fun `a blob encrypted under a different key fails closed`() {
+        val store = CipherBlobStore(FakeKeyProvider(), temporaryFolder.newFolder("vault-a"))
+        store.store("GITHUB_PAT", "github_pat_value".toCharArray())
+        val blobFile = temporaryFolder.root.resolve("vault-a/GITHUB_PAT.bin")
+        val copied = temporaryFolder.newFolder("vault-b").resolve("GITHUB_PAT.bin")
+        copied.writeBytes(blobFile.readBytes())
+        val other = CipherBlobStore(FakeKeyProvider(), copied.parentFile)
+        try {
+            other.load("GITHUB_PAT")
+            throw AssertionError("expected foreign-key blob to fail")
+        } catch (expected: VaultBlobCorruptedException) {
+        }
+    }
+
+    @Test
+    fun `delete removes the blob and reports absence afterwards`() {
+        val store = newStore()
+        store.store("GITHUB_PAT", "github_pat_value".toCharArray())
+        assertTrue(store.delete("GITHUB_PAT"))
+        assertFalse(store.delete("GITHUB_PAT"))
+        assertNull(store.load("GITHUB_PAT"))
+    }
+
+    @Test
+    fun `aliases lists only stored credentials`() {
+        val store = newStore()
+        store.store("GITHUB_PAT", "a".toCharArray())
+        store.store("RELAY_DEVICE", "b".toCharArray())
+        assertEquals(setOf("GITHUB_PAT", "RELAY_DEVICE"), store.aliases())
+        store.delete("GITHUB_PAT")
+        assertEquals(setOf("RELAY_DEVICE"), store.aliases())
+    }
+
+    @Test
+    fun `unsupported aliases are rejected before any file is touched`() {
+        val store = newStore()
+        for (alias in listOf("", "../escape", "with space", "with/slash")) {
+            try {
+                store.store(alias, "x".toCharArray())
+                throw AssertionError("expected alias '$alias' to be rejected")
+            } catch (expected: IllegalArgumentException) {
+            }
+        }
+        assertEquals(emptySet<String>(), store.aliases())
+        assertFalse(File(temporaryFolder.root, "vault").listFiles()?.isNotEmpty() == true)
+    }
+}
+
+/** Deterministic AES key so JVM tests can exercise real AES-GCM without Android Keystore. */
+internal class FakeKeyProvider : VaultKeyProvider {
+    private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    override fun getOrCreateKey(): javax.crypto.SecretKey = key
+}

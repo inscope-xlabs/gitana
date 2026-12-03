@@ -120,7 +120,7 @@ class InMemoryRequestStore : RequestStorePort {
             state = nextState,
             updatedAtMillis = atMillis,
             completedAtMillis = completedAtMillis ?: current.completedAtMillis,
-            terminalError = terminalError ?: current.terminalError,
+            terminalError = terminalError,
         )
         true
     }
