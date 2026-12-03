@@ -1,5 +1,6 @@
 package com.inscopexlabs.gitana.gitbridge.di
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -46,7 +47,10 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34])
+// BridgeApplication builds the app's own BridgeGraph in onCreate and loads policy from the same
+// DataStore file. These tests build their own graph, so they run on a plain Application: with two
+// graphs the second DataStore on the file fails with "multiple DataStores active for the same file".
+@Config(sdk = [34], application = Application::class)
 class BridgeGraphPersistenceB11Test {
 
     private val testGuard = object : RequestGuard {
