@@ -3,6 +3,9 @@ package com.inscopexlabs.gitana.gitbridge.reconciliation
 import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
 import com.inscopexlabs.gitana.gitbridge.core.ports.InMemoryRequestStore
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -15,6 +18,7 @@ import org.junit.Test
  * port (`core.ports.RequestStorePort`), so these tests pin the three outcomes and the
  * refusal of a blank identifier.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class OutcomeReconcilerTest {
 
     private class FakeReader(
@@ -27,7 +31,7 @@ class OutcomeReconcilerTest {
         override fun readPullRequestState(pullRequestNumber: Int): String? = pullRequestHash
     }
 
-    private fun storeWith(operation: String?): InMemoryRequestStore {
+    private suspend fun storeWith(operation: String?): InMemoryRequestStore {
         val store = InMemoryRequestStore()
         store.insert(
             RequestRecord(
@@ -45,7 +49,7 @@ class OutcomeReconcilerTest {
     }
 
     @Test
-    fun `matching hash reconciles to succeeded`() {
+    fun `matching hash reconciles to succeeded`() = runTest(UnconfinedTestDispatcher()) {
         val reconciler = OutcomeReconciler(
             requestStore = storeWith("write_file"),
             reader = FakeReader(fileHash = "abc123"),
@@ -62,7 +66,7 @@ class OutcomeReconcilerTest {
     }
 
     @Test
-    fun `mismatched hash reconciles to manual review instead of a decided failure`() {
+    fun `mismatched hash reconciles to manual review instead of a decided failure`() = runTest(UnconfinedTestDispatcher()) {
         val reconciler = OutcomeReconciler(
             requestStore = storeWith("write_file"),
             reader = FakeReader(fileHash = "different"),
@@ -82,7 +86,7 @@ class OutcomeReconcilerTest {
     }
 
     @Test
-    fun `missing target reconciles to failed and names the recorded operation`() {
+    fun `missing target reconciles to failed and names the recorded operation`() = runTest(UnconfinedTestDispatcher()) {
         val reconciler = OutcomeReconciler(
             requestStore = storeWith("write_file"),
             reader = FakeReader(branchHash = null),
@@ -101,7 +105,7 @@ class OutcomeReconcilerTest {
     }
 
     @Test
-    fun `record without a recorded operation still reconciles to failed`() {
+    fun `record without a recorded operation still reconciles to failed`() = runTest(UnconfinedTestDispatcher()) {
         val reconciler = OutcomeReconciler(
             requestStore = storeWith(null),
             reader = FakeReader(pullRequestHash = null),
@@ -118,7 +122,7 @@ class OutcomeReconcilerTest {
     }
 
     @Test
-    fun `unknown request reconciles to manual review`() {
+    fun `unknown request reconciles to manual review`() = runTest(UnconfinedTestDispatcher()) {
         val reconciler = OutcomeReconciler(
             requestStore = InMemoryRequestStore(),
             reader = FakeReader(fileHash = "abc123"),
@@ -135,7 +139,7 @@ class OutcomeReconcilerTest {
     }
 
     @Test
-    fun `blank request identifier is refused`() {
+    fun `blank request identifier is refused`() = runTest(UnconfinedTestDispatcher()) {
         val reconciler = OutcomeReconciler(
             requestStore = storeWith("write_file"),
             reader = FakeReader(fileHash = "abc123"),

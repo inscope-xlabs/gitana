@@ -11,6 +11,12 @@ import androidx.room.Query
  * Standard 1 – Stage 1: insert-if-absent, find, CAS update, terminal prune, owner+state query.
  * Standard 1 – Stage 3: CAS is conditional on expected state; prune only deletes terminal rows;
  *                       no raw body columns are addressable.
+ *
+ * Standard 2 – Stage 4: calls are blocking by design and are made only from [RoomRequestStore],
+ *                       which confines them to its injected IO dispatcher inside a transaction.
+ *                       A state change writes the error columns exactly as given, so a record
+ *                       resolved without an error does not keep a stale one.
+ * Standard 2 – Stage 5: covered through the store contract against a real Room database.
  */
 @Dao
 interface RequestRecordDao {
@@ -27,12 +33,12 @@ interface RequestRecordDao {
         SET state = :nextState,
             updatedAtMillis = :updatedAtMillis,
             completedAtMillis = COALESCE(:completedAtMillis, completedAtMillis),
-            terminalErrorCode = COALESCE(:terminalErrorCode, terminalErrorCode),
-            terminalErrorCategory = COALESCE(:terminalErrorCategory, terminalErrorCategory),
-            terminalErrorHttpStatus = COALESCE(:terminalErrorHttpStatus, terminalErrorHttpStatus),
-            terminalErrorRetryable = COALESCE(:terminalErrorRetryable, terminalErrorRetryable),
-            terminalErrorExecutionState = COALESCE(:terminalErrorExecutionState, terminalErrorExecutionState),
-            terminalErrorMessage = COALESCE(:terminalErrorMessage, terminalErrorMessage)
+            terminalErrorCode = :terminalErrorCode,
+            terminalErrorCategory = :terminalErrorCategory,
+            terminalErrorHttpStatus = :terminalErrorHttpStatus,
+            terminalErrorRetryable = :terminalErrorRetryable,
+            terminalErrorExecutionState = :terminalErrorExecutionState,
+            terminalErrorMessage = :terminalErrorMessage
         WHERE requestId = :requestId AND state = :expectedState
         """,
     )

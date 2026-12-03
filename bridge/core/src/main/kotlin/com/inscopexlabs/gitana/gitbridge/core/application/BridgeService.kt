@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -57,6 +58,10 @@ import java.util.concurrent.atomic.AtomicInteger
  *                       [NonCancellable] so the terminal state is still recorded.
  *                       The clock is injected, so no wall-clock read is hidden
  *                       in the service.
+ *                       B11: request storage suspends. Each storage step completes
+ *                       once started; a cancellation is honoured before any
+ *                       dispatch, and a pipeline result is persisted even if the
+ *                       caller has gone.
  * Standard 2 – Stage 5: The pipeline, request store and clock are constructor-injected
  *                       and nothing is read from a global, so the service is driven
  *                       in tests by fakes and a fixed clock
@@ -107,6 +112,12 @@ class BridgeService(
     private val mutex = Mutex()
     private val inFlight = AtomicInteger()
 
+    /**
+     * Requests currently in [RequestState.AWAITING_APPROVAL], so [isAwaitingApproval] can answer on
+     * the operator's thread without a storage read. Approval waiters live only in this process.
+     */
+    private val awaitingApproval: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** Processing started by [accept], so that cancelling a request also ends its wait. */
     private val jobs = ConcurrentHashMap<String, Job>()
 
@@ -146,7 +157,8 @@ class BridgeService(
                 ),
             ),
         )
-        val answer = CompletableDeferred<Acceptance>()
+        // Null means processing ended without answering.
+        val answer = CompletableDeferred<Acceptance?>()
         val job = owner.launch {
             val own = currentCoroutineContext().job
             try {
@@ -165,34 +177,35 @@ class BridgeService(
                 jobs.remove(request.requestId, own)
             }
         }
-        job.invokeOnCompletion {
-            // Reached only if processing ended without answering: cancelled or crashed.
-            if (!answer.isCompleted) {
-                val state = try {
-                    requestStore.find(request.requestId)?.state
-                } catch (_: Exception) {
-                    null
-                }
-                answer.complete(
-                    Acceptance.Completed(
-                        if (state == RequestState.CANCELLED) {
-                            ResponseEnvelope(request.requestId, RequestState.CANCELLED)
-                        } else {
-                            ResponseEnvelope(
-                                requestId = request.requestId,
-                                state = state ?: RequestState.REJECTED,
-                                error = toBridgeError(
-                                    code = ErrorCode.INTERNAL,
-                                    message = "The request could not be processed",
-                                    executionState = ExecutionState.NOT_STARTED,
-                                ),
-                            )
-                        },
+        // Reached only if processing ended without answering: cancelled or crashed.
+        job.invokeOnCompletion { answer.complete(null) }
+        return answer.await() ?: unanswered(request.requestId)
+    }
+
+    /** The answer for a request whose processing ended before it could answer [accept]. */
+    private suspend fun unanswered(requestId: String): Acceptance {
+        val state = try {
+            requestStore.find(requestId)?.state
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        return Acceptance.Completed(
+            if (state == RequestState.CANCELLED) {
+                ResponseEnvelope(requestId, RequestState.CANCELLED)
+            } else {
+                ResponseEnvelope(
+                    requestId = requestId,
+                    state = state ?: RequestState.REJECTED,
+                    error = toBridgeError(
+                        code = ErrorCode.INTERNAL,
+                        message = "The request could not be processed",
+                        executionState = ExecutionState.NOT_STARTED,
                     ),
                 )
-            }
-        }
-        return answer.await()
+            },
+        )
     }
 
     private suspend fun process(
@@ -406,6 +419,7 @@ class BridgeService(
                                     ),
                                 )
                             }
+                            awaitingApproval.remove(request.requestId)
                             return@withLock TransitionOutcome.EXPIRED
                         }
                         if (!RequestLifecycle.canTransition(current.state, nextState)) {
@@ -417,7 +431,12 @@ class BridgeService(
                             nextState = nextState,
                             atMillis = transitionTime,
                         )
-                        if (applied) TransitionOutcome.APPLIED else TransitionOutcome.REJECTED_INVALID_STATE
+                        if (applied) {
+                            trackApproval(request.requestId, nextState)
+                            TransitionOutcome.APPLIED
+                        } else {
+                            TransitionOutcome.REJECTED_INVALID_STATE
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -425,10 +444,14 @@ class BridgeService(
                     TransitionOutcome.REJECTED_INVALID_STATE
                 }
                 if (outcome == TransitionOutcome.APPLIED) onState(nextState)
+                // A storage step completes once started; stop here, before any dispatch, if the
+                // caller was cancelled while it ran.
+                currentCoroutineContext().ensureActive()
                 outcome
             }
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
+                awaitingApproval.remove(request.requestId)
                 var cleanedUp: RequestState? = null
                 try {
                     mutex.withLock {
@@ -589,85 +612,90 @@ class BridgeService(
             }
         }
 
+        awaitingApproval.remove(request.requestId)
         var audited: ResponseEnvelope? = null
+        // The pipeline has a result: persist it even if the caller has gone, so a dispatched
+        // request is not left in EXECUTING.
         val finalResponse = try {
-            mutex.withLock {
-                val current = requestStore.find(request.requestId)
-                val terminalMillis = clock.nowMillis()
-                val completedAtMillis = if (finalState.terminal) terminalMillis else null
-                when {
-                    current == null -> {
-                        requestStore.insert(
-                            initialRecord.copy(
-                                state = finalState,
-                                updatedAtMillis = terminalMillis,
-                                completedAtMillis = completedAtMillis,
-                                terminalError = responseEnvelope.error,
-                            ),
-                        )
-                        syncDuplicateOutcome(request.requestId, fingerprint, finalState, pipelineResult)
-                        audited = responseEnvelope
-                        responseEnvelope
-                    }
-                    current.state.terminal -> {
-                        syncDuplicateOutcome(request.requestId, fingerprint, current.state, pipelineResult)
-                        envelopeForExistingTerminalState(request.requestId, current, responseEnvelope)
-                    }
-                    RequestLifecycle.canTransition(current.state, finalState) -> {
-                        val applied = requestStore.compareAndSetState(
-                            requestId = request.requestId,
-                            expectedState = current.state,
-                            nextState = finalState,
-                            atMillis = terminalMillis,
-                            completedAtMillis = completedAtMillis,
-                            terminalError = responseEnvelope.error,
-                        )
-                        if (applied) {
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    val current = requestStore.find(request.requestId)
+                    val terminalMillis = clock.nowMillis()
+                    val completedAtMillis = if (finalState.terminal) terminalMillis else null
+                    when {
+                        current == null -> {
+                            requestStore.insert(
+                                initialRecord.copy(
+                                    state = finalState,
+                                    updatedAtMillis = terminalMillis,
+                                    completedAtMillis = completedAtMillis,
+                                    terminalError = responseEnvelope.error,
+                                ),
+                            )
                             syncDuplicateOutcome(request.requestId, fingerprint, finalState, pipelineResult)
                             audited = responseEnvelope
                             responseEnvelope
-                        } else {
-                            val refreshed = requestStore.find(request.requestId)
-                            if (refreshed != null && refreshed.state.terminal) {
-                                syncDuplicateOutcome(request.requestId, fingerprint, refreshed.state, pipelineResult)
-                                envelopeForExistingTerminalState(request.requestId, refreshed, responseEnvelope)
+                        }
+                        current.state.terminal -> {
+                            syncDuplicateOutcome(request.requestId, fingerprint, current.state, pipelineResult)
+                            envelopeForExistingTerminalState(request.requestId, current, responseEnvelope)
+                        }
+                        RequestLifecycle.canTransition(current.state, finalState) -> {
+                            val applied = requestStore.compareAndSetState(
+                                requestId = request.requestId,
+                                expectedState = current.state,
+                                nextState = finalState,
+                                atMillis = terminalMillis,
+                                completedAtMillis = completedAtMillis,
+                                terminalError = responseEnvelope.error,
+                            )
+                            if (applied) {
+                                syncDuplicateOutcome(request.requestId, fingerprint, finalState, pipelineResult)
+                                audited = responseEnvelope
+                                responseEnvelope
                             } else {
-                                if (finalState == RequestState.OUTCOME_UNKNOWN) {
-                                    runCatching { duplicateDetector.markOutcomeUnknown(request.requestId, fingerprint) }
+                                val refreshed = requestStore.find(request.requestId)
+                                if (refreshed != null && refreshed.state.terminal) {
+                                    syncDuplicateOutcome(request.requestId, fingerprint, refreshed.state, pipelineResult)
+                                    envelopeForExistingTerminalState(request.requestId, refreshed, responseEnvelope)
                                 } else {
-                                    runCatching { duplicateDetector.releaseBeforeDispatch(request.requestId, fingerprint) }
+                                    if (finalState == RequestState.OUTCOME_UNKNOWN) {
+                                        runCatching { duplicateDetector.markOutcomeUnknown(request.requestId, fingerprint) }
+                                    } else {
+                                        runCatching { duplicateDetector.releaseBeforeDispatch(request.requestId, fingerprint) }
+                                    }
+                                    ResponseEnvelope(
+                                        requestId = request.requestId,
+                                        state = refreshed?.state ?: current.state,
+                                        error = toBridgeError(
+                                            code = ErrorCode.INTERNAL,
+                                            message = "State transition conflicted during completion",
+                                            executionState = ExecutionState.FAILED,
+                                        ),
+                                    )
                                 }
-                                ResponseEnvelope(
-                                    requestId = request.requestId,
-                                    state = refreshed?.state ?: current.state,
-                                    error = toBridgeError(
-                                        code = ErrorCode.INTERNAL,
-                                        message = "State transition conflicted during completion",
-                                        executionState = ExecutionState.FAILED,
-                                    ),
-                                )
                             }
                         }
-                    }
-                    else -> {
-                        if (current.state == RequestState.OUTCOME_UNKNOWN ||
-                            current.state == RequestState.RECONCILING ||
-                            current.state == RequestState.MANUAL_REVIEW ||
-                            finalState == RequestState.OUTCOME_UNKNOWN
-                        ) {
-                            runCatching { duplicateDetector.markOutcomeUnknown(request.requestId, fingerprint) }
-                        } else {
-                            runCatching { duplicateDetector.releaseBeforeDispatch(request.requestId, fingerprint) }
+                        else -> {
+                            if (current.state == RequestState.OUTCOME_UNKNOWN ||
+                                current.state == RequestState.RECONCILING ||
+                                current.state == RequestState.MANUAL_REVIEW ||
+                                finalState == RequestState.OUTCOME_UNKNOWN
+                            ) {
+                                runCatching { duplicateDetector.markOutcomeUnknown(request.requestId, fingerprint) }
+                            } else {
+                                runCatching { duplicateDetector.releaseBeforeDispatch(request.requestId, fingerprint) }
+                            }
+                            ResponseEnvelope(
+                                requestId = request.requestId,
+                                state = current.state,
+                                error = toBridgeError(
+                                    code = ErrorCode.INTERNAL,
+                                    message = "Illegal state transition from ${current.state} to $finalState",
+                                    executionState = ExecutionState.FAILED,
+                                ),
+                            )
                         }
-                        ResponseEnvelope(
-                            requestId = request.requestId,
-                            state = current.state,
-                            error = toBridgeError(
-                                code = ErrorCode.INTERNAL,
-                                message = "Illegal state transition from ${current.state} to $finalState",
-                                executionState = ExecutionState.FAILED,
-                            ),
-                        )
                     }
                 }
             }
@@ -810,12 +838,9 @@ class BridgeService(
                 ),
             )
         val result = reconciler.reconcile(requestId)
-        val fingerprint = try {
-            requestStore.find(requestId)?.fingerprint
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
+        // The read-back has resolved: keep the replay cache in step even if the caller has gone.
+        val fingerprint = withContext(NonCancellable) {
+            runCatching { requestStore.find(requestId)?.fingerprint }.getOrNull()
         }
         syncDuplicateOutcomeAfterReconciliation(requestId, result, fingerprint)
         return result
@@ -1061,6 +1086,7 @@ class BridgeService(
             val nowMillis = clock.nowMillis()
             val records = requestStore.cancelOwnedInStates(owner, UNDISPATCHED, nowMillis)
             records.forEach { record ->
+                awaitingApproval.remove(record.requestId)
                 if (record.fingerprint.isNotEmpty()) {
                     runCatching { duplicateDetector.releaseBeforeDispatch(record.requestId, record.fingerprint) }
                 }
@@ -1115,6 +1141,7 @@ class BridgeService(
                     terminalError = null,
                 )
             ) {
+                awaitingApproval.remove(requestId)
                 auditCancelled(current)
                 return@withLock CancelResult.Ok(RequestState.CANCELLED)
             }
@@ -1144,15 +1171,21 @@ class BridgeService(
     /**
      * Thread-safe snapshot check used by [com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate]
      * implementations to ensure late approval actions cannot authorize a cancelled, expired, or
-     * otherwise non-awaiting request. Fails closed (`false`) if storage fails.
+     * otherwise non-awaiting request. Reads process memory only, so it is safe on the main thread;
+     * an unknown request is `false` (fails closed). The persisted state is checked again before
+     * any dispatch.
      */
-    fun isAwaitingApproval(requestId: String): Boolean = try {
-        requestStore.find(requestId)?.state == RequestState.AWAITING_APPROVAL
-    } catch (_: Exception) {
-        false
+    fun isAwaitingApproval(requestId: String): Boolean = requestId in awaitingApproval
+
+    private fun trackApproval(requestId: String, state: RequestState) {
+        if (state == RequestState.AWAITING_APPROVAL) {
+            awaitingApproval.add(requestId)
+        } else {
+            awaitingApproval.remove(requestId)
+        }
     }
 
-    internal fun getRecordForTest(requestId: String): RequestRecord? = requestStore.find(requestId)
+    internal suspend fun getRecordForTest(requestId: String): RequestRecord? = requestStore.find(requestId)
 
     internal suspend fun seedStateForTest(requestId: String, state: RequestState) {
         mutex.withLock {
@@ -1169,12 +1202,9 @@ class BridgeService(
         }
     }
 
-    private suspend fun safeFind(requestId: String): RequestRecord? = try {
-        mutex.withLock { requestStore.find(requestId) }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
+    /** Used to classify a crashed pipeline, which must finish even if the caller has gone. */
+    private suspend fun safeFind(requestId: String): RequestRecord? = withContext(NonCancellable) {
+        runCatching { mutex.withLock { requestStore.find(requestId) } }.getOrNull()
     }
 
     private fun extractTargetPath(request: RequestEnvelope): String? = when (val args = request.arguments) {

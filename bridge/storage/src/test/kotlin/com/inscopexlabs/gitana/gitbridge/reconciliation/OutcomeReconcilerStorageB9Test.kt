@@ -143,7 +143,7 @@ class OutcomeReconcilerStorageB9Test {
         }
 
     @Test
-    fun `storage OutcomeReconciler maps match absent conflict and unavailable read-back correctly`() {
+    fun `storage OutcomeReconciler maps match absent conflict and unavailable read-back correctly`() = runBlocking<Unit> {
         val db = BridgeDatabase.open(context(), "b9_storage_scaff_${System.nanoTime()}.db")
         try {
             val store = RoomRequestStore(db)

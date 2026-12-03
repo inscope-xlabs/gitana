@@ -78,12 +78,17 @@ import com.inscopexlabs.gitana.gitbridge.vault.KeystoreKeyProvider
 import com.inscopexlabs.gitana.gitbridge.vault.LocalClientCredentialManager
 import com.inscopexlabs.gitana.gitbridge.vault.RelayDeviceCredentialManager
 import com.inscopexlabs.gitana.gitbridge.vault.VaultKeyProvider
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import java.io.Closeable
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import com.inscopexlabs.gitana.gitbridge.github.GitHubAdapter as GitHubRestAdapter
@@ -94,8 +99,9 @@ import com.inscopexlabs.gitana.gitbridge.github.GitHubAdapter as GitHubRestAdapt
  *
  * Standard 2 – Stage 4: Every collaborator runs in the scope of its caller except
  *                       [serviceScope] (`RTB-D21`) and DataStore IO which are owned
- *                       and torn down cleanly by [close]. Holds only the application
- *                       context, never an Activity, so the graph can outlive a screen.
+ *                       and torn down cleanly by the suspending [close]. Holds only the
+ *                       application context, never an Activity, so the graph can outlive
+ *                       a screen. Request and policy storage run on [ioDispatcher].
  * Standard 2 – Stage 5: The graph binds the real vault, Room request/audit stores,
  *                       DataStore policy store, clock, notifier, policy engine,
  *                       foreground service controller, and transports. Session/task/plan
@@ -104,7 +110,8 @@ import com.inscopexlabs.gitana.gitbridge.github.GitHubAdapter as GitHubRestAdapt
 class BridgeGraph(
     context: Context,
     vaultKeyProvider: VaultKeyProvider = KeystoreKeyProvider(),
-) : Closeable {
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
     private val appContext: Context = context.applicationContext
 
     val clock: ClockPort = object : ClockPort {
@@ -116,7 +123,7 @@ class BridgeGraph(
 
     /** Metadata-only Room database for request lifecycle records and audit history (`RTB-07`). */
     val database: BridgeDatabase = BridgeDatabase.open(appContext)
-    val requestStore: RoomRequestStore = RoomRequestStore(database)
+    val requestStore: RoomRequestStore = RoomRequestStore(database, ioDispatcher)
     val roomAuditSink: RoomAuditSink = RoomAuditSink(database.auditDao(), clock)
 
     /**
@@ -134,9 +141,12 @@ class BridgeGraph(
     fun clearAudit(): Int = roomAuditSink.clearAll()
 
     /** Durable DataStore-backed policy store (`RTB-07`, `Q30`); defaults fail-closed until loaded. */
-    private val policySnapshotStore: AndroidPolicySnapshotStore = AndroidPolicySnapshotStore.create(appContext)
+    private val policySnapshotStore: AndroidPolicySnapshotStore = AndroidPolicySnapshotStore.create(appContext, ioDispatcher = ioDispatcher)
     val policyDataStore: PolicyDataStore = PolicyDataStore(policySnapshotStore)
     private val activePolicyConfig = AtomicReference(PolicyConfig.default())
+
+    /** Keeps a load and a save from activating configurations out of order. */
+    private val policyLock = Mutex()
 
     /** One policy source for request evaluation, session planning, and session access. */
     private val policyConfig: () -> PolicyConfig = { activePolicyConfig.get() }
@@ -145,24 +155,28 @@ class BridgeGraph(
      * Loads persisted policy configuration from DataStore. Fails closed to [PolicyConfig.default]
      * (empty repository allow-list) if the persisted DataStore payload is corrupt or unreadable.
      */
-    suspend fun loadPolicyConfig(): PolicyConfigLoadResult {
+    suspend fun loadPolicyConfig(): PolicyConfigLoadResult = policyLock.withLock {
         val result = policyDataStore.load()
         when (result) {
             is PolicyConfigLoadResult.Ok -> activePolicyConfig.set(result.config)
             is PolicyConfigLoadResult.Failed -> activePolicyConfig.set(PolicyConfig.default())
         }
-        return result
+        result
     }
 
     /**
      * Persists and activates a validated, version-incremented [PolicyConfig] via DataStore CAS.
+     * Once started, the write and the activation complete together, so a screen that closes
+     * mid-save cannot leave the persisted and the active policy different.
      */
-    suspend fun savePolicyConfig(config: PolicyConfig): PolicyConfigLoadResult {
-        val result = policyDataStore.save(config)
-        if (result is PolicyConfigLoadResult.Ok) {
-            activePolicyConfig.set(result.config)
+    suspend fun savePolicyConfig(config: PolicyConfig): PolicyConfigLoadResult = policyLock.withLock {
+        withContext(NonCancellable) {
+            val result = policyDataStore.save(config)
+            if (result is PolicyConfigLoadResult.Ok) {
+                activePolicyConfig.set(result.config)
+            }
+            result
         }
-        return result
     }
 
     fun currentPolicyConfig(): PolicyConfig = activePolicyConfig.get()
@@ -444,10 +458,14 @@ class BridgeGraph(
         nowMillis = clock::nowMillis,
     )
 
-    override fun close() {
+    /**
+     * Stops the graph. Waits for [serviceScope] to finish its cancellation cleanup before closing
+     * the stores that cleanup writes to. Must not be called from within [serviceScope].
+     */
+    suspend fun close() {
         runCatching { networkMonitor.stop() }
         runCatching { relayConnectionManager.stop() }
-        serviceScope.cancel()
+        serviceScope.coroutineContext.job.cancelAndJoin()
         database.close()
         policySnapshotStore.close()
     }

@@ -106,7 +106,7 @@ class OutcomeReconciler(
      *         [ReconciliationOutcome.Failed], [ReconciliationOutcome.ManualReview]
      * @throws IllegalArgumentException if [requestId] or [expectedHash] is blank
      */
-    fun reconcile(
+    suspend fun reconcile(
         requestId: String,
         target: ReconciliationTarget,
         expectedHash: String

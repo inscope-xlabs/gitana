@@ -11,6 +11,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorageException
 import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -29,7 +30,7 @@ class RoomRequestStoreTest {
     private fun context(): Context = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun `request metadata survives database close and reopen`() {
+    fun `request metadata survives database close and reopen`() = runBlocking<Unit> {
         val dbName = "b11_roundtrip_${System.nanoTime()}.db"
         val initial = RequestRecord(
             requestId = "req-1",
@@ -109,7 +110,7 @@ class RoomRequestStoreTest {
     }
 
     @Test
-    fun `duplicate insert and stale or illegal compareAndSetState are rejected`() {
+    fun `duplicate insert and stale or illegal compareAndSetState are rejected`() = runBlocking<Unit> {
         val db = BridgeDatabase.open(context(), "b11_cas_${System.nanoTime()}.db")
         try {
             val store = RoomRequestStore(db)
@@ -173,7 +174,7 @@ class RoomRequestStoreTest {
     }
 
     @Test
-    fun `retention pruning removes expired terminal records while keeping active and unreconciled records`() {
+    fun `retention pruning removes expired terminal records while keeping active and unreconciled records`() = runBlocking<Unit> {
         val db = BridgeDatabase.open(context(), "b11_prune_${System.nanoTime()}.db")
         try {
             val store = RoomRequestStore(db)
@@ -246,7 +247,7 @@ class RoomRequestStoreTest {
     }
 
     @Test
-    fun `corrupt database row and closed storage fail closed with RequestStorageException`() {
+    fun `corrupt database row and closed storage fail closed with RequestStorageException`() = runBlocking<Unit> {
         val dbName = "b11_corrupt_${System.nanoTime()}.db"
         val db = BridgeDatabase.open(context(), dbName)
         val store = RoomRequestStore(db)
@@ -292,7 +293,7 @@ class RoomRequestStoreTest {
     }
 
     @Test
-    fun `schema contains only approved metadata columns and excludes tool bodies or credentials`() {
+    fun `schema contains only approved metadata columns and excludes tool bodies or credentials`() = runBlocking<Unit> {
         val dbName = "b11_minimization_${System.nanoTime()}.db"
         val db = BridgeDatabase.open(context(), dbName)
         try {
@@ -354,7 +355,7 @@ class RoomRequestStoreTest {
     }
 
     @Test
-    fun `cancelOwnedInStates cancels only matching non-terminal records and preserves others`() {
+    fun `cancelOwnedInStates cancels only matching non-terminal records and preserves others`() = runBlocking<Unit> {
         val dbName = "b11_cancel_owned_${System.nanoTime()}.db"
         val db = BridgeDatabase.open(context(), dbName)
         try {
@@ -452,7 +453,7 @@ class RoomRequestStoreTest {
     }
 
     @Test
-    fun `cancelOwnedInStates is no-op for blank owner or empty state set`() {
+    fun `cancelOwnedInStates is no-op for blank owner or empty state set`() = runBlocking<Unit> {
         val dbName = "b11_cancel_noop_${System.nanoTime()}.db"
         val db = BridgeDatabase.open(context(), dbName)
         try {

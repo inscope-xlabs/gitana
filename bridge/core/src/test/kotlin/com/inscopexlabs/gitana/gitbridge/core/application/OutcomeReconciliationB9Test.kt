@@ -26,6 +26,7 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.ReadBackObservation
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorePort
 import com.inscopexlabs.gitana.gitbridge.core.ports.TestClock
+import com.inscopexlabs.gitana.gitbridge.core.ports.atomicStorageStep
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,7 +49,7 @@ class OutcomeReconciliationB9Test {
     ) : RequestStorePort by delegate {
         val transitions = mutableListOf<Pair<RequestState, RequestState>>()
 
-        override fun compareAndSetState(
+        override suspend fun compareAndSetState(
             requestId: String,
             expectedState: RequestState,
             nextState: RequestState,
@@ -114,7 +115,7 @@ class OutcomeReconciliationB9Test {
         }
     }
 
-    private fun seedUnknown(
+    private suspend fun seedUnknown(
         store: RequestStorePort,
         requestId: String,
         operation: ToolOperation,
@@ -138,6 +139,51 @@ class OutcomeReconciliationB9Test {
             ),
         )
     }
+
+    @Test
+    fun `B11 caller cancelled while the verdict is being persisted still resolves the record`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val backing = InMemoryRequestStore()
+            val store = object : RequestStorePort by backing {
+                override suspend fun compareAndSetState(
+                    requestId: String,
+                    expectedState: RequestState,
+                    nextState: RequestState,
+                    atMillis: Long,
+                    completedAtMillis: Long?,
+                    terminalError: BridgeError?,
+                ): Boolean = atomicStorageStep {
+                    if (nextState == RequestState.SUCCEEDED) {
+                        entered.complete(Unit)
+                        release.await()
+                    }
+                    backing.compareAndSetState(requestId, expectedState, nextState, atMillis, completedAtMillis, terminalError)
+                }
+            }
+            val readBack = FakeReadBackPort().apply {
+                commitShaHandler = { _, _ -> ReadBackObservation.Found("base-commit-111") }
+                branchTipHandler = { _, _ ->
+                    ReadBackObservation.Found(BranchTipState("refs/heads/feature/b9", "base-commit-111"))
+                }
+            }
+            seedUnknown(store, "req-b11-verdict", ToolOperation.CREATE_BRANCH, path = null)
+            val reconciler = OutcomeReconciler(store, readBack, TestClock(10_000L))
+
+            val job = launch {
+                reconciler.reconcile(
+                    "req-b11-verdict",
+                    ReconciliationTarget.CreateBranch("example-org/sandbox", baseRef = "main", newBranch = "feature/b9"),
+                )
+            }
+            entered.await()
+            job.cancel()
+            release.complete(Unit)
+            job.join()
+
+            assertEquals(RequestState.SUCCEEDED, backing.find("req-b11-verdict")?.state)
+        }
 
     @Test
     fun `expected branch exists and matches resolves OUTCOME_UNKNOWN to SUCCEEDED per A3`() =

@@ -131,16 +131,16 @@ class ResourceLimitsB10Test {
 
         val trackingStore = object : RequestStorePort {
             private val backing = HashMap<String, RequestRecord>()
-            override fun find(requestId: String): RequestRecord? {
+            override suspend fun find(requestId: String): RequestRecord? {
                 storeWrites.incrementAndGet()
                 return backing[requestId]
             }
-            override fun insert(record: RequestRecord): Boolean {
+            override suspend fun insert(record: RequestRecord): Boolean {
                 storeWrites.incrementAndGet()
                 backing[record.requestId] = record
                 return true
             }
-            override fun compareAndSetState(
+            override suspend fun compareAndSetState(
                 requestId: String,
                 expectedState: RequestState,
                 nextState: RequestState,
@@ -154,13 +154,13 @@ class ResourceLimitsB10Test {
                 backing[requestId] = cur.copy(state = nextState, updatedAtMillis = atMillis, completedAtMillis = completedAtMillis, terminalError = terminalError)
                 return true
             }
-            override fun updateState(requestId: String, state: RequestState, atMillis: Long) {
+            override suspend fun updateState(requestId: String, state: RequestState, atMillis: Long) {
                 storeWrites.incrementAndGet()
                 val cur = backing[requestId] ?: return
                 backing[requestId] = cur.copy(state = state, updatedAtMillis = atMillis)
             }
-            override fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int = 0
-            override fun cancelOwnedInStates(owner: String, states: Set<RequestState>, atMillis: Long): List<RequestRecord> = emptyList()
+            override suspend fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int = 0
+            override suspend fun cancelOwnedInStates(owner: String, states: Set<RequestState>, atMillis: Long): List<RequestRecord> = emptyList()
         }
 
         val pipeline = RequestPipeline(

@@ -26,16 +26,15 @@ import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowList
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowListEntry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.io.Closeable
 import java.io.File
 import java.time.Instant
 import java.util.Base64
@@ -50,12 +49,15 @@ import java.util.Base64
  *
  * Standard 2 – Stage 4: Every read and write runs in the caller's scope under a
  *                       mutex, so a cancelled load cancels rather than leaving a
- *                       half-applied configuration behind, and the store never
- *                       launches a coroutine or owns a scope of its own.
+ *                       half-applied configuration behind. [PolicyDataStore] launches
+ *                       no coroutine; [AndroidPolicySnapshotStore] owns the one scope
+ *                       DataStore needs, on an injected dispatcher, and ends it in a
+ *                       suspending [AndroidPolicySnapshotStore.close] that blocks no thread.
  * Standard 2 – Stage 5: The snapshot store is constructor-injected, so the
  *                       serialization, the validation and the version-conflict
  *                       behaviour are driven in unit tests by [InMemoryPolicySnapshotStore]
- *                       and in Robolectric by [AndroidPolicySnapshotStore] ([PolicyDataStoreTest]).
+ *                       and in Robolectric by [AndroidPolicySnapshotStore] ([PolicyDataStoreTest],
+ *                       `PolicyDataStoreStage5B11Test`).
  */
 interface PolicySnapshotStore {
     suspend fun readRaw(): String?
@@ -87,7 +89,7 @@ class InMemoryPolicySnapshotStore(
 class AndroidPolicySnapshotStore private constructor(
     private val dataStore: DataStore<Preferences>,
     private val scope: CoroutineScope,
-) : PolicySnapshotStore, Closeable {
+) : PolicySnapshotStore {
 
     override suspend fun readRaw(): String? = dataStore.data.first()[POLICY_SNAPSHOT_KEY]
 
@@ -97,10 +99,9 @@ class AndroidPolicySnapshotStore private constructor(
         }
     }
 
-    override fun close() {
-        runBlocking {
-            scope.coroutineContext[Job]?.cancelAndJoin()
-        }
+    /** Ends DataStore's scope and waits for it, after which the same file can be opened again. */
+    suspend fun close() {
+        scope.coroutineContext[Job]?.cancelAndJoin()
     }
 
     companion object {
@@ -115,10 +116,14 @@ class AndroidPolicySnapshotStore private constructor(
         fun create(
             context: Context,
             name: String = DEFAULT_FILE_NAME,
-        ): AndroidPolicySnapshotStore = create(storageFile(context, name))
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): AndroidPolicySnapshotStore = create(storageFile(context, name), ioDispatcher)
 
-        fun create(file: File): AndroidPolicySnapshotStore {
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        fun create(
+            file: File,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): AndroidPolicySnapshotStore {
+            val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
             val store = PreferenceDataStoreFactory.create(
                 corruptionHandler = null,
                 scope = scope,

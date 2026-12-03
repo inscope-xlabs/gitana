@@ -9,7 +9,11 @@ import com.inscopexlabs.gitana.gitbridge.core.application.RequestLifecycle
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorageException
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorePort
+import com.inscopexlabs.gitana.gitbridge.core.ports.atomicStorageStep
 import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Room-backed durable store for bounded request lifecycle metadata (`RTB-07`, `RTB-D26`, spec 8.3).
@@ -26,13 +30,20 @@ import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
  *                       blank request identifiers are refused; illegal lifecycle edges are
  *                       rejected; owner-scoped cancellation preserves foreign and terminal
  *                       records (`RoomRequestStoreTest`).
+ *
+ * Standard 2 – Stage 4: every transaction runs on [ioDispatcher], never the caller's thread, and
+ *                       is atomic under cancellation ([atomicStorageStep]). The store launches no
+ *                       coroutine and owns no scope.
+ * Standard 2 – Stage 5: the database, DAO and dispatcher are constructor-injected
+ *                       (`RoomRequestStoreStage4B11Test`, `RequestStoreContractB11Test`).
  */
 class RoomRequestStore(
     private val database: BridgeDatabase,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val dao: RequestRecordDao = database.requestRecordDao(),
 ) : RequestStorePort {
 
-    override fun insert(record: RequestRecord): Boolean {
+    override suspend fun insert(record: RequestRecord): Boolean {
         if (record.requestId.isBlank()) {
             throw RequestStorageException("requestId must not be blank")
         }
@@ -41,14 +52,14 @@ class RoomRequestStore(
         }
     }
 
-    override fun find(requestId: String): RequestRecord? {
+    override suspend fun find(requestId: String): RequestRecord? {
         if (requestId.isBlank()) return null
         return inStorageTransaction("find") {
             dao.findById(requestId)?.toDomain()
         }
     }
 
-    override fun compareAndSetState(
+    override suspend fun compareAndSetState(
         requestId: String,
         expectedState: RequestState,
         nextState: RequestState,
@@ -84,7 +95,7 @@ class RoomRequestStore(
         }
     }
 
-    override fun updateState(requestId: String, state: RequestState, atMillis: Long) {
+    override suspend fun updateState(requestId: String, state: RequestState, atMillis: Long) {
         if (requestId.isBlank()) return
         inStorageTransaction("updateState") {
             val existing = dao.findById(requestId) ?: return@inStorageTransaction
@@ -98,17 +109,17 @@ class RoomRequestStore(
                 nextState = state.name,
                 updatedAtMillis = atMillis,
                 completedAtMillis = if (state.terminal) atMillis else existing.completedAtMillis,
-                terminalErrorCode = null,
-                terminalErrorCategory = null,
-                terminalErrorHttpStatus = null,
-                terminalErrorRetryable = null,
-                terminalErrorExecutionState = null,
-                terminalErrorMessage = null,
+                terminalErrorCode = existing.terminalErrorCode,
+                terminalErrorCategory = existing.terminalErrorCategory,
+                terminalErrorHttpStatus = existing.terminalErrorHttpStatus,
+                terminalErrorRetryable = existing.terminalErrorRetryable,
+                terminalErrorExecutionState = existing.terminalErrorExecutionState,
+                terminalErrorMessage = existing.terminalErrorMessage,
             )
         }
     }
 
-    override fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int =
+    override suspend fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int =
         inStorageTransaction("pruneExpiredTerminalRecords") {
             dao.deleteExpiredTerminal(
                 terminalStates = TERMINAL_STATE_NAMES,
@@ -116,7 +127,7 @@ class RoomRequestStore(
             )
         }
 
-    override fun cancelOwnedInStates(
+    override suspend fun cancelOwnedInStates(
         owner: String,
         states: Set<RequestState>,
         atMillis: Long,
@@ -150,6 +161,7 @@ class RoomRequestStore(
                         state = RequestState.CANCELLED,
                         updatedAtMillis = atMillis,
                         completedAtMillis = atMillis,
+                        terminalError = null,
                     )
                 }
             }
@@ -157,13 +169,21 @@ class RoomRequestStore(
         }
     }
 
-    private fun <T> inStorageTransaction(operationName: String, block: () -> T): T = try {
-        database.runInTransaction<T> { block() }
-    } catch (e: RequestStorageException) {
-        throw e
-    } catch (e: Exception) {
-        throw RequestStorageException("Request storage $operationName failed: ${e.message ?: e::class.simpleName}", e)
-    }
+    private suspend fun <T> inStorageTransaction(operationName: String, block: () -> T): T =
+        atomicStorageStep {
+            withContext(ioDispatcher) {
+                try {
+                    database.runInTransaction<T> { block() }
+                } catch (e: RequestStorageException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw RequestStorageException(
+                        "Request storage $operationName failed: ${e.message ?: e::class.simpleName}",
+                        e,
+                    )
+                }
+            }
+        }
 
     private fun RequestRecord.toEntity(): RequestRecordEntity {
         val sanitizedError = terminalError?.sanitizeForStorage()
@@ -223,13 +243,13 @@ class RoomRequestStore(
             ?: throw RequestStorageException("Corrupt terminalErrorCategory '$categoryRaw'")
         val executionState = ExecutionState.entries.firstOrNull { it.name == execStateRaw }
             ?: throw RequestStorageException("Corrupt terminalErrorExecutionState '$execStateRaw'")
-        val status = httpStatus ?: throw RequestStorageException("Corrupt null terminalErrorHttpStatus")
         val retry = retryable ?: throw RequestStorageException("Corrupt null terminalErrorRetryable")
         val msg = message ?: throw RequestStorageException("Corrupt null terminalErrorMessage")
         return BridgeError(
             code = code,
             category = category,
-            httpStatus = status,
+            // Optional in the contract: errors raised without an HTTP exchange have none.
+            httpStatus = httpStatus,
             retryable = retry,
             executionState = executionState,
             message = msg,
