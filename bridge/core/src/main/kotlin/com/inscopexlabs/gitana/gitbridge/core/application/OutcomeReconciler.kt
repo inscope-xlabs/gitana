@@ -290,7 +290,9 @@ class OutcomeReconciler(
             )
         }
 
-        return finalizeVerdict(requestId, workingState, verdict)
+        // The verdict is in hand: persist it even if the caller has gone, so the record is not
+        // left in RECONCILING.
+        return withContext(NonCancellable) { finalizeVerdict(requestId, workingState, verdict) }
     }
 
     private sealed interface Verdict {
@@ -704,7 +706,7 @@ class OutcomeReconciler(
         }
     }
 
-    private fun finalizeVerdict(
+    private suspend fun finalizeVerdict(
         requestId: String,
         workingState: RequestState,
         verdict: Verdict,
@@ -777,7 +779,7 @@ class OutcomeReconciler(
         }
     }
 
-    private fun readTerminalOrManualReview(
+    private suspend fun readTerminalOrManualReview(
         requestId: String,
         fallbackMessage: String,
     ): ReconciliationResult {

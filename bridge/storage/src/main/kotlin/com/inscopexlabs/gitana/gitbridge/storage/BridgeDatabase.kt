@@ -62,6 +62,8 @@ abstract class BridgeDatabase : RoomDatabase() {
             name,
         )
             .addMigrations(MIGRATION_1_2)
+            // Still needed by the blocking audit DAO (F2/F4). Request storage does not rely on it:
+            // RoomRequestStore moves every query to its IO dispatcher (B11, Standard 2).
             .allowMainThreadQueries()
             .build()
     }

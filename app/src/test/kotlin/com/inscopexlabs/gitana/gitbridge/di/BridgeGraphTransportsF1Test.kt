@@ -74,7 +74,7 @@ class BridgeGraphTransportsF1Test {
     }
 
     @Test
-    fun `local and relay transports share one bridge, access gate, policy engine and policy source`() {
+    fun `local and relay transports share one bridge, access gate, policy engine and policy source`() = runBlocking<Unit> {
         val context = ApplicationProvider.getApplicationContext<Context>()
         clearPersistedStorage(context)
         val graph = BridgeGraph(context)

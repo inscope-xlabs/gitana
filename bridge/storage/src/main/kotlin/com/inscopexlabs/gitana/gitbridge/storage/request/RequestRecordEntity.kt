@@ -14,6 +14,10 @@ import androidx.room.PrimaryKey
  * pruning and owner-scoped cancellation queries.
  * Standard 1 – Stage 3: no body/credential columns exist; schema minimization is asserted
  * by `RoomRequestStoreTest`.
+ *
+ * Standard 2 – Stage 4: an immutable value with no lifecycle, dispatcher or context reference.
+ * Standard 2 – Stage 5: the column set and the round trip of every column are tested
+ *                       (`RoomRequestStoreTest`, `RequestStoreContractB11Test`).
  */
 @Entity(
     tableName = "request_records",

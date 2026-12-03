@@ -3,6 +3,10 @@ package com.inscopexlabs.gitana.gitbridge.core.ports
 import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
 import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestLifecycle
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
@@ -37,6 +41,18 @@ class RequestStorageException(
 ) : RuntimeException(message, cause)
 
 /**
+ * Runs one storage operation as an indivisible step with respect to coroutine cancellation.
+ *
+ * A caller that is already cancelled never starts [block]. Once started, [block] finishes and its
+ * result is returned, so a caller never loses the answer to a write that was committed. The
+ * cancellation is then observed at the caller's next suspension point.
+ */
+suspend fun <T> atomicStorageStep(block: suspend () -> T): T {
+    currentCoroutineContext().ensureActive()
+    return withContext(NonCancellable) { block() }
+}
+
+/**
  * Core-facing persistence contract for bounded request lifecycle metadata.
  *
  * Implementations live outside `bridge:core` (e.g., Room in `bridge:storage`)
@@ -47,20 +63,26 @@ class RequestStorageException(
  *                       InMemory for pure-JVM tests.
  * Standard 1 – Stage 3: fail-closed on corruption; owner-scoped cancellation;
  *                       terminal-only prune; illegal lifecycle edges rejected.
+ *
+ * Standard 2 – Stage 4: every operation suspends, so an implementation can move storage work off
+ *                       the caller's thread; each is atomic under cancellation (see
+ *                       [atomicStorageStep]). No implementation owns a coroutine scope.
+ * Standard 2 – Stage 5: both implementations are held to one behaviour by a shared contract test
+ *                       (`RequestStoreContractB11Test`).
  */
 interface RequestStorePort {
     /** Atomically inserts [record] if absent; returns `false` if [record.requestId] already exists. */
-    fun insert(record: RequestRecord): Boolean
+    suspend fun insert(record: RequestRecord): Boolean
 
     /** Returns the persisted [RequestRecord] for [requestId], or `null` if absent. */
-    fun find(requestId: String): RequestRecord?
+    suspend fun find(requestId: String): RequestRecord?
 
     /**
      * Atomically transitions [requestId] from [expectedState] to [nextState] only if
      * the persisted state currently equals [expectedState] and [RequestLifecycle.canTransition]
      * permits the edge. Returns `false` on missing record, stale expected state, or illegal edge.
      */
-    fun compareAndSetState(
+    suspend fun compareAndSetState(
         requestId: String,
         expectedState: RequestState,
         nextState: RequestState,
@@ -69,8 +91,12 @@ interface RequestStorePort {
         terminalError: BridgeError? = null,
     ): Boolean
 
-    /** Updates state directly when a legal transition from the current state is required. */
-    fun updateState(requestId: String, state: RequestState, atMillis: Long)
+    /**
+     * Moves [requestId] to [state], keeping its recorded error. Does nothing for an unknown ID.
+     *
+     * @throws RequestStorageException if the lifecycle does not permit the edge.
+     */
+    suspend fun updateState(requestId: String, state: RequestState, atMillis: Long)
 
     /**
      * Deletes only terminal records whose [RequestRecord.updatedAtMillis] is at or before
@@ -78,7 +104,7 @@ interface RequestStorePort {
      * `AUTHORIZED`, `AWAITING_APPROVAL`, `EXECUTING`, `OUTCOME_UNKNOWN`, `RECONCILING`,
      * `MANUAL_REVIEW`). Returns the count of deleted records.
      */
-    fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int
+    suspend fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int
 
     /**
      * Atomically transitions every record owned by [owner] whose current state is in [states]
@@ -86,7 +112,7 @@ interface RequestStorePort {
      * `terminalError = null`) when [RequestLifecycle.canTransition] permits it, and returns
      * the transitioned [RequestRecord]s.
      */
-    fun cancelOwnedInStates(
+    suspend fun cancelOwnedInStates(
         owner: String,
         states: Set<RequestState>,
         atMillis: Long,
@@ -100,40 +126,50 @@ class InMemoryRequestStore : RequestStorePort {
     private val records = ConcurrentHashMap<String, RequestRecord>()
     private val lock = Any()
 
-    override fun insert(record: RequestRecord): Boolean = synchronized(lock) {
-        if (records.containsKey(record.requestId)) {
-            false
-        } else {
-            records[record.requestId] = record
-            true
+    override suspend fun insert(record: RequestRecord): Boolean = atomicStorageStep {
+        synchronized(lock) {
+            if (record.requestId.isBlank()) {
+                throw RequestStorageException("requestId must not be blank")
+            }
+            if (records.containsKey(record.requestId)) {
+                false
+            } else {
+                records[record.requestId] = record
+                true
+            }
         }
     }
 
-    override fun find(requestId: String): RequestRecord? = records[requestId]
+    override suspend fun find(requestId: String): RequestRecord? = atomicStorageStep { records[requestId] }
 
-    override fun compareAndSetState(
+    override suspend fun compareAndSetState(
         requestId: String,
         expectedState: RequestState,
         nextState: RequestState,
         atMillis: Long,
         completedAtMillis: Long?,
         terminalError: BridgeError?,
-    ): Boolean = synchronized(lock) {
-        val current = records[requestId] ?: return false
-        if (current.state != expectedState) return false
-        if (!RequestLifecycle.canTransition(expectedState, nextState)) return false
-        records[requestId] = current.copy(
-            state = nextState,
-            updatedAtMillis = atMillis,
-            completedAtMillis = completedAtMillis ?: current.completedAtMillis,
-            terminalError = terminalError,
-        )
-        true
+    ): Boolean = atomicStorageStep {
+        synchronized(lock) {
+            val current = records[requestId] ?: return@synchronized false
+            if (current.state != expectedState) return@synchronized false
+            if (!RequestLifecycle.canTransition(expectedState, nextState)) return@synchronized false
+            records[requestId] = current.copy(
+                state = nextState,
+                updatedAtMillis = atMillis,
+                completedAtMillis = completedAtMillis ?: current.completedAtMillis,
+                terminalError = terminalError,
+            )
+            true
+        }
     }
 
-    override fun updateState(requestId: String, state: RequestState, atMillis: Long) {
+    override suspend fun updateState(requestId: String, state: RequestState, atMillis: Long) = atomicStorageStep {
         synchronized(lock) {
-            val current = records[requestId] ?: return
+            val current = records[requestId] ?: return@synchronized
+            if (current.state != state && !RequestLifecycle.canTransition(current.state, state)) {
+                throw RequestStorageException("Illegal state transition ${current.state} -> $state")
+            }
             records[requestId] = current.copy(
                 state = state,
                 updatedAtMillis = atMillis,
@@ -142,42 +178,46 @@ class InMemoryRequestStore : RequestStorePort {
         }
     }
 
-    override fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int = synchronized(lock) {
-        var removed = 0
-        val iterator = records.entries.iterator()
-        while (iterator.hasNext()) {
-            val record = iterator.next().value
-            if (record.state.terminal && record.updatedAtMillis <= olderThanMillis) {
-                iterator.remove()
-                removed++
+    override suspend fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int = atomicStorageStep {
+        synchronized(lock) {
+            var removed = 0
+            val iterator = records.entries.iterator()
+            while (iterator.hasNext()) {
+                val record = iterator.next().value
+                if (record.state.terminal && record.updatedAtMillis <= olderThanMillis) {
+                    iterator.remove()
+                    removed++
+                }
             }
+            removed
         }
-        removed
     }
 
-    override fun cancelOwnedInStates(
+    override suspend fun cancelOwnedInStates(
         owner: String,
         states: Set<RequestState>,
         atMillis: Long,
-    ): List<RequestRecord> = synchronized(lock) {
-        if (owner.isBlank() || states.isEmpty()) return emptyList()
-        val cancelled = mutableListOf<RequestRecord>()
-        for (entry in records.entries) {
-            val current = entry.value
-            if (current.owner == owner &&
-                current.state in states &&
-                RequestLifecycle.canTransition(current.state, RequestState.CANCELLED)
-            ) {
-                val updated = current.copy(
-                    state = RequestState.CANCELLED,
-                    updatedAtMillis = atMillis,
-                    completedAtMillis = atMillis,
-                    terminalError = null,
-                )
-                entry.setValue(updated)
-                cancelled += updated
+    ): List<RequestRecord> = atomicStorageStep {
+        synchronized(lock) {
+            if (owner.isBlank() || states.isEmpty()) return@synchronized emptyList()
+            val cancelled = mutableListOf<RequestRecord>()
+            for (entry in records.entries) {
+                val current = entry.value
+                if (current.owner == owner &&
+                    current.state in states &&
+                    RequestLifecycle.canTransition(current.state, RequestState.CANCELLED)
+                ) {
+                    val updated = current.copy(
+                        state = RequestState.CANCELLED,
+                        updatedAtMillis = atMillis,
+                        completedAtMillis = atMillis,
+                        terminalError = null,
+                    )
+                    entry.setValue(updated)
+                    cancelled += updated
+                }
             }
+            cancelled
         }
-        cancelled
     }
 }

@@ -428,9 +428,9 @@ class DuplicateDetectionB8Test {
             val approvalCalls = AtomicInteger(0)
             val dispatchCalls = AtomicInteger(0)
             val failingStore = object : RequestStorePort {
-                override fun insert(record: RequestRecord): Boolean = throw RequestStorageException("Disk I/O error")
-                override fun find(requestId: String): RequestRecord? = throw RequestStorageException("Disk I/O error")
-                override fun compareAndSetState(
+                override suspend fun insert(record: RequestRecord): Boolean = throw RequestStorageException("Disk I/O error")
+                override suspend fun find(requestId: String): RequestRecord? = throw RequestStorageException("Disk I/O error")
+                override suspend fun compareAndSetState(
                     requestId: String,
                     expectedState: RequestState,
                     nextState: RequestState,
@@ -438,11 +438,11 @@ class DuplicateDetectionB8Test {
                     completedAtMillis: Long?,
                     terminalError: BridgeError?,
                 ): Boolean = throw RequestStorageException("Disk I/O error")
-                override fun updateState(requestId: String, state: RequestState, atMillis: Long) =
+                override suspend fun updateState(requestId: String, state: RequestState, atMillis: Long) =
                     throw RequestStorageException("Disk I/O error")
-                override fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int =
+                override suspend fun pruneExpiredTerminalRecords(olderThanMillis: Long): Int =
                     throw RequestStorageException("Disk I/O error")
-                override fun cancelOwnedInStates(
+                override suspend fun cancelOwnedInStates(
                     owner: String,
                     states: Set<RequestState>,
                     atMillis: Long,
