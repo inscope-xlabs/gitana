@@ -19,8 +19,6 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.PullRequestState
 import com.inscopexlabs.gitana.gitbridge.core.ports.ReadBackObservation
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
 import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
-import com.inscopexlabs.gitana.gitbridge.storage.request.RequestMetadata
-import com.inscopexlabs.gitana.gitbridge.storage.request.RequestStatus
 import com.inscopexlabs.gitana.gitbridge.storage.request.RoomRequestStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -149,13 +147,15 @@ class OutcomeReconcilerStorageB9Test {
         val db = BridgeDatabase.open(context(), "b9_storage_scaff_${System.nanoTime()}.db")
         try {
             val store = RoomRequestStore(db)
-            store.save(
-                RequestMetadata(
+            store.insert(
+                RequestRecord(
                     requestId = "req-stor-1",
+                    fingerprint = "fp-stor-1",
+                    state = RequestState.OUTCOME_UNKNOWN,
                     operation = "write_file",
                     targetPath = "docs/file.md",
                     createdAtMillis = 1_000L,
-                    status = RequestStatus.PENDING,
+                    updatedAtMillis = 1_000L,
                 ),
             )
             var mode = "match"
