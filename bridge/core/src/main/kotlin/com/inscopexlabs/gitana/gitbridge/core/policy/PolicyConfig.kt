@@ -221,13 +221,14 @@ class InMemoryPolicyConfigSource(
     }
 }
 
-// ---------------------------------------------------------------------
-// Placeholder – real implementation lives in
-//   bridge/core/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/core/limits/ResourceLimits.kt
-// (task B10). It is declared here so that `PolicyConfig` is a complete
-// aggregate from B4's perspective. When B10 lands, move this class to its
-// own file and update the import in this file.
-// ---------------------------------------------------------------------
+/**
+ * Policy-level resource caps carried by [PolicyConfig].
+ *
+ * Distinct from the runtime [com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits]
+ * interface (B10 / Appendix D). This type is the durable, operator-editable
+ * snapshot of the limits that PolicyConfig persists via PolicyDataStore.
+ * B10 will later align the runtime enforcement values with the numbers stored here.
+ */
 data class ResourceLimits(
     val maxRequestBytes: Long = 64L * 1024,
     val maxFilesPerRequest: Int = 100,
