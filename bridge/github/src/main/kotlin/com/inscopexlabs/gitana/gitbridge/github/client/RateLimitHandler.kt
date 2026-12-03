@@ -69,7 +69,11 @@ class RateLimitHandler(
 
     /** True when a retry after [delayMillis] would be sent before the deadline. */
     fun fitsDeadline(delayMillis: Long, deadlineMillis: Long, nowMillis: Long): Boolean =
-        nowMillis + delayMillis < deadlineMillis
+        if (delayMillis <= 0L) {
+            nowMillis < deadlineMillis
+        } else {
+            nowMillis <= Long.MAX_VALUE - delayMillis && nowMillis + delayMillis < deadlineMillis
+        }
 
     companion object {
         private const val MILLIS_PER_SECOND: Long = 1_000L

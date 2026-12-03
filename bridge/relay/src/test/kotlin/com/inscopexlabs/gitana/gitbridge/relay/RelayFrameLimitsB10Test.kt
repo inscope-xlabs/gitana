@@ -148,6 +148,30 @@ class RelayFrameLimitsB10Test {
         assertEquals(ErrorCode.PAYLOAD_TOO_LARGE, failed.failure.error.code)
     }
 
+    @Test
+    fun `RelayClient default ReplayGuard enforces custom relayApprovalWindowMillis`() = runBlocking {
+        // Default connectRelaySession clock is 1_700_000_000_000L (2023-11-14T22:13:20Z).
+        // Set max relay approval lifetime to 60s (< 300s default).
+        val customLimits = DefaultResourceLimits(relayApprovalWindowMillis = 60_000L)
+        val fixture = connectRelaySession(resourceLimits = customLimits)
+
+        // Inbound frame claiming 120s lifetime (> 60s custom limit, < 300s Appendix D default) must be rejected.
+        val overLifetimeJson = """
+            {"relay_version":"1.0","type":"ack","device_id":"dev_test_b10","session_id":"ses_test_b10","seq":2,"issued_at":"2023-11-14T22:13:20Z","expires_at":"2023-11-14T22:15:20Z","correlation_id":"corr_lifetime","payload":{"ok":true}}
+        """.trim()
+        val tag = RelayMac.encodeTag(RelayMac.sign(fixture.receiveKey, overLifetimeJson.toByteArray(Charsets.UTF_8)))
+        fixture.listener.onMessage(fixture.socket, "$tag${FrameLimits.MAC_SEPARATOR}$overLifetimeJson")
+
+        val disconnected = withTimeout(2_000L) {
+            fixture.client.events().first { it is RelayClientEvent.Disconnected }
+        } as RelayClientEvent.Disconnected
+        assertTrue(
+            "Expected ReplayDetected for custom relayApprovalWindowMillis breach, got ${disconnected.failure}",
+            disconnected.failure is RelayFailure.ReplayDetected,
+        )
+        assertEquals(ErrorCode.REPLAY_DETECTED, disconnected.failure.error.code)
+    }
+
     private suspend fun connectRelaySession(
         resourceLimits: ResourceLimits = ResourceLimits.DEFAULT,
     ): ConnectedRelayFixture {
@@ -213,8 +237,10 @@ class RelayFrameLimitsB10Test {
             sessionId = sessionId,
         )
         val relayNonceB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(relayNonce)
+        val helloLifetimeMillis = minOf(300_000L, resourceLimits.relayApprovalWindowMillis)
+        val helloExpiresAt = java.time.Instant.ofEpochMilli(1_700_000_000_000L + helloLifetimeMillis).toString()
         val helloJson = """
-            {"relay_version":"1.0","type":"session_hello","device_id":"$deviceId","session_id":"$sessionId","seq":1,"issued_at":"2023-11-14T22:13:20Z","expires_at":"2023-11-14T22:18:20Z","payload":{"relay_nonce":"$relayNonceB64"}}
+            {"relay_version":"1.0","type":"session_hello","device_id":"$deviceId","session_id":"$sessionId","seq":1,"issued_at":"2023-11-14T22:13:20Z","expires_at":"$helloExpiresAt","payload":{"relay_nonce":"$relayNonceB64"}}
         """.trim()
         val helloTag = RelayMac.encodeTag(RelayMac.sign(keys.toPhone, helloJson.toByteArray(Charsets.UTF_8)))
         listener.onMessage(fakeSocket, "$helloTag${FrameLimits.MAC_SEPARATOR}$helloJson")

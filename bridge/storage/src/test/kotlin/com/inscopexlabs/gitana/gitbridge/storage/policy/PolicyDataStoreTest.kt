@@ -11,6 +11,7 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectedPathRule
 import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectedPaths
 import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectionDecision
 import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectionMode
+import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowList
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowListEntry
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -126,6 +127,38 @@ class PolicyDataStoreTest {
         val corruptLimitsBacking = InMemoryPolicySnapshotStore("schema=2\nversion=1\nlimit.maxRequestBytes=0\n")
         val corruptLimitsLoaded = PolicyDataStore(corruptLimitsBacking).load()
         assertTrue(corruptLimitsLoaded is PolicyConfigLoadResult.Failed)
+    }
+
+    @Test
+    fun `custom ResourceLimits across all 18 fields survive encode and decode round-trip`() = runTest(UnconfinedTestDispatcher()) {
+        val backing = InMemoryPolicySnapshotStore()
+        val writer = PolicyDataStore(backing)
+        val initial = (writer.load() as PolicyConfigLoadResult.Ok).config
+        val customLimits = DefaultResourceLimits(
+            maxRequestBytes = 512_000L,
+            maxResponseBytes = 1_024_000L,
+            maxFrameBytes = 262_144,
+            maxInFlightOperations = 4,
+            maxLocalHttpConcurrency = 12,
+            localRateLimitPerMinute = 45,
+            connectTimeoutMillis = 10_000L,
+            githubRequestTimeoutMillis = 30_000L,
+            localRequestTimeoutMillis = 25_000L,
+            relayApprovalWindowMillis = 180_000L,
+            localApprovalWindowMillis = 480_000L,
+            executionTimeoutMillis = 90_000L,
+            relayEndToEndDeadlineMillis = 300_000L,
+            localEndToEndDeadlineMillis = 600_000L,
+            backoffInitialMillis = 500L,
+            backoffMaxMillis = 20_000L,
+            backoffMultiplier = 1.5,
+            backoffMaxAttempts = 4,
+        )
+        val updated = initial.withChanges(resourceLimits = customLimits)
+        assertTrue(writer.save(updated) is PolicyConfigLoadResult.Ok)
+
+        val reloaded = (PolicyDataStore(backing).load() as PolicyConfigLoadResult.Ok).config
+        assertEquals(customLimits, reloaded.resourceLimits)
     }
 }
 

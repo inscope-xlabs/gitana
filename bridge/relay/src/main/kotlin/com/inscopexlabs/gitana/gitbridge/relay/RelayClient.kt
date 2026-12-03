@@ -117,7 +117,10 @@ class RelayClient(
     }
 
     /** The replay guard (E4). It owns the accepted sequence numbers. */
-    private val guard: ReplayGuard = replayGuard ?: ReplayGuard(clock = clock)
+    private val guard: ReplayGuard = replayGuard ?: ReplayGuard(
+        maxLifetimeMillis = resourceLimits.relayApprovalWindowMillis,
+        clock = clock,
+    )
 
     @Volatile
     private var cachedSocketConfig: Pair<Int, Long>? = null
@@ -263,8 +266,11 @@ class RelayClient(
         }
         currentSocket.set(socket)
 
-        val deadlineMillis =
-            (config.connectTimeoutSeconds + config.deadPeerTimeoutSeconds) * 1_000L
+        val connectMillis = minOf(
+            config.connectTimeoutSeconds.toLong() * 1_000L,
+            resourceLimits.connectTimeoutMillis,
+        ).coerceAtLeast(1L)
+        val deadlineMillis = connectMillis + config.deadPeerTimeoutSeconds.toLong() * 1_000L
         val outcome = withTimeoutOrNull(deadlineMillis) { connection.ready.await() }
         if (outcome == null) {
             socket.cancel()

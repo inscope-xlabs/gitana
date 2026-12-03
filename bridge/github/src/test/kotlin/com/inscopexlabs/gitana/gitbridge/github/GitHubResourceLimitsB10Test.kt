@@ -142,6 +142,15 @@ class GitHubResourceLimitsB10Test {
     }
 
     @Test
+    fun `rate limit handler fitsDeadline avoids signed Long overflow`() {
+        val handler = RateLimitHandler.from(ResourceLimits.DEFAULT) { 1.0 }
+        assertFalse(handler.fitsDeadline(delayMillis = 1_000L, deadlineMillis = Long.MAX_VALUE, nowMillis = Long.MAX_VALUE - 500L))
+        assertTrue(handler.fitsDeadline(delayMillis = 499L, deadlineMillis = Long.MAX_VALUE, nowMillis = Long.MAX_VALUE - 500L))
+        assertFalse(handler.fitsDeadline(delayMillis = 0L, deadlineMillis = 1_000L, nowMillis = 1_000L))
+        assertTrue(handler.fitsDeadline(delayMillis = 0L, deadlineMillis = 1_000L, nowMillis = 999L))
+    }
+
+    @Test
     fun `read file rejects custom ResourceLimits response ceiling at limit plus one`() = runTest {
         val custom = DefaultResourceLimits(maxResponseBytes = 64L)
         val adapter = GitHubAdapter(
