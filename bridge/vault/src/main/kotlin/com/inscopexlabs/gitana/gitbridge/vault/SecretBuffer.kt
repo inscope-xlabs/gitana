@@ -3,8 +3,8 @@ package com.inscopexlabs.gitana.gitbridge.vault
 /**
  * Holds credential plaintext for the shortest possible time (spec 6.1, RTB-31).
  *
- * Standard 1 – Stage 1: owns the only mutable copy of the plaintext; `use` runs the
- *                       caller's block and wipes best-effort afterwards.
+ * Standard 1 – Stage 1: owns its own copy of the plaintext; `use` runs the caller's
+ *                       block with a copy the caller owns and wipes this buffer afterwards.
  * Standard 1 – Stage 3: `wipe` is idempotent and safe after any outcome, including a
  *                       block that throws; `toString` never includes any content.
  *
@@ -22,10 +22,16 @@ class SecretBuffer(chars: CharArray) {
     /**
      * Runs [block] with the plaintext, then wipes this buffer, whether the block
      * returns normally or throws. The block's result is returned unchanged.
+     *
+     * The block is given its own copy of the plaintext, which it owns and MUST wipe
+     * (the GitHub client does). The copy stays readable after [use] returns, so a
+     * caller that keeps the reference it was handed still holds the value it was
+     * given; the buffer's own copy is wiped as soon as the block ends.
      */
     fun <T> use(block: (CharArray) -> T): T {
+        val copy = plaintextOrThrow().copyOf()
         try {
-            return block(plaintextOrThrow())
+            return block(copy)
         } finally {
             wipe()
         }

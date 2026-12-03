@@ -62,7 +62,7 @@ class OutcomeReconcilerTest {
     }
 
     @Test
-    fun `mismatched hash reconciles to failed`() {
+    fun `mismatched hash reconciles to manual review instead of a decided failure`() {
         val reconciler = OutcomeReconciler(
             requestStore = storeWith("write_file"),
             reader = FakeReader(fileHash = "different"),
@@ -74,8 +74,11 @@ class OutcomeReconcilerTest {
             expectedHash = "abc123",
         )
 
-        assertTrue(outcome is ReconciliationOutcome.Failed)
-        assertTrue((outcome as ReconciliationOutcome.Failed).reason.contains("Hash mismatch"))
+        // A differing hash is not proof that the mutation failed: the file may have been changed
+        // after the write. The request therefore stays in manual review and is never replayed
+        // blindly (B9, RTB-44), which is what the core reconciler and the room-backed test say.
+        assertTrue(outcome is ReconciliationOutcome.ManualReview)
+        assertTrue((outcome as ReconciliationOutcome.ManualReview).reason.contains("Hash mismatch"))
     }
 
     @Test

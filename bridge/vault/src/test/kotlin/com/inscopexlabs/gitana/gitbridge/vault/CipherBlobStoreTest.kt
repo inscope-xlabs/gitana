@@ -96,7 +96,7 @@ class CipherBlobStoreTest {
         val blobFile = temporaryFolder.root.resolve("vault-a/GITHUB_PAT.bin")
         val copied = temporaryFolder.newFolder("vault-b").resolve("GITHUB_PAT.bin")
         copied.writeBytes(blobFile.readBytes())
-        val other = CipherBlobStore(FakeKeyProvider(), copied.parentFile)
+        val other = CipherBlobStore(FakeKeyProvider(FakeKeyProvider.foreignKey()), copied.parentFile)
         try {
             other.load("GITHUB_PAT")
             throw AssertionError("expected foreign-key blob to fail")
@@ -138,8 +138,25 @@ class CipherBlobStoreTest {
     }
 }
 
-/** Deterministic AES key so JVM tests can exercise real AES-GCM without Android Keystore. */
-internal class FakeKeyProvider : VaultKeyProvider {
-    private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+/**
+ * Deterministic AES key so JVM tests can exercise real AES-GCM without Android Keystore.
+ *
+ * The device's Keystore key outlives the process, so the fake key is stable across instances:
+ * a blob written by one instance is readable by another over the same directory. [foreignKey]
+ * is a key that is deliberately not the stable one.
+ */
+internal class FakeKeyProvider(
+    private val key: javax.crypto.SecretKey = STABLE_KEY,
+) : VaultKeyProvider {
     override fun getOrCreateKey(): javax.crypto.SecretKey = key
+
+    companion object {
+        /** The one key every fake provider uses, standing in for the device's Keystore key. */
+        val STABLE_KEY: javax.crypto.SecretKey =
+            KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+        /** A key that is not [STABLE_KEY], for the foreign-key read-back test. */
+        fun foreignKey(): javax.crypto.SecretKey =
+            KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    }
 }

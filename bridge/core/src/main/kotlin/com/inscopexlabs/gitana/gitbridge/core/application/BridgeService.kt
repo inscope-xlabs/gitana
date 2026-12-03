@@ -71,6 +71,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * @param maxInFlight requests being processed at once (`DV-RTB-MAX-INFLIGHT`).
  * @param requestStore durable metadata-only store ([RequestStorePort]).
  * @param audit writes one metadata-only event for each accepted request's outcome (F2); null writes none.
+ * @param outcomeReconciler resolves an unknown outcome by read-back (B9); null leaves the outcome unknown.
  */
 class BridgeService(
     private val pipeline: RequestPipeline,
@@ -84,6 +85,7 @@ class BridgeService(
         clock = clock,
     ),
     private val audit: AuditEmitter? = null,
+    private val outcomeReconciler: OutcomeReconciler? = null,
 ) {
 
     /**
@@ -670,14 +672,125 @@ class BridgeService(
                 )
             }
         }
+        // B9: an unknown outcome is resolved by read-back, never by replaying the mutation.
+        val reconciled = if (finalResponse.state == RequestState.OUTCOME_UNKNOWN) {
+            reconcileUnknownOutcome(request, canonicalPath, fingerprint)
+        } else {
+            null
+        }
+        val response = reconciled ?: finalResponse
+
         // Written outside the lock: the sink may block on storage. Only a write made here is
         // recorded, so a request already ended by a cancellation is not recorded twice. The event of
         // a successful dispatch was written by the pipeline, where a failure to write it changes the outcome.
-        audited?.let {
-            if (it.state != RequestState.SUCCEEDED) auditRequest(request, it.state, it.result, it.error, canonicalPath)
+        // The pipeline writes no event for an unknown outcome, so the reconciled outcome is the one
+        // recorded when the read-back resolved it.
+        if (reconciled != null) {
+            auditRequest(request, response.state, response.result, response.error, canonicalPath)
+        } else {
+            audited?.let {
+                if (it.state != RequestState.SUCCEEDED) auditRequest(request, it.state, it.result, it.error, canonicalPath)
+            }
         }
-        if (finalResponse.state.terminal) principals.remove(request.requestId)
-        return finalResponse
+        if (response.state.terminal) principals.remove(request.requestId)
+        return response
+    }
+
+    /**
+     * Resolves an unknown outcome by read-back only (B9, `RTB-43`, `RTB-44`): the mutation is
+     * never replayed. Returns the resolved envelope, or null when the outcome stays unknown.
+     */
+    private suspend fun reconcileUnknownOutcome(
+        request: RequestEnvelope,
+        canonicalPath: String?,
+        fingerprint: String,
+    ): ResponseEnvelope? {
+        val reconciler = outcomeReconciler ?: return null
+        val record = try {
+            requestStore.find(request.requestId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        if (record.state != RequestState.OUTCOME_UNKNOWN) {
+            // The record is not in the state the read-back resolves; the outcome stays unknown.
+            return null
+        }
+        val target = ReconciliationTarget.fromRequest(request, canonicalPath)
+        if (target != null) {
+            reconciler.rememberTarget(request.requestId, target)
+        }
+        val result = try {
+            reconciler.reconcile(request.requestId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A failed read-back leaves the outcome unknown; it is not a failure of the request.
+            return null
+        }
+        syncDuplicateOutcomeAfterReconciliation(request.requestId, result, fingerprint)
+        return envelopeForReconciliation(request.requestId, result)
+    }
+
+    /** Keeps the duplicate replay cache in step with a reconciled outcome (B8). */
+    private fun syncDuplicateOutcomeAfterReconciliation(
+        requestId: String,
+        result: ReconciliationResult,
+        fingerprint: String?,
+    ) {
+        when (result) {
+            is ReconciliationResult.ResolvedSucceeded ->
+                if (fingerprint != null) {
+                    runCatching { duplicateDetector.recordSuccess(requestId, fingerprint, result.result) }
+                }
+            is ReconciliationResult.ResolvedFailed ->
+                if (fingerprint != null) {
+                    runCatching { duplicateDetector.releaseConfirmedFailure(requestId, fingerprint) }
+                }
+            else -> Unit
+        }
+    }
+
+    /** The envelope that answers a reconciled outcome. */
+    private fun envelopeForReconciliation(requestId: String, result: ReconciliationResult): ResponseEnvelope? =
+        when (result) {
+            is ReconciliationResult.ResolvedSucceeded ->
+                ResponseEnvelope(requestId, RequestState.SUCCEEDED, result = result.result)
+            is ReconciliationResult.ResolvedFailed ->
+                ResponseEnvelope(requestId, RequestState.FAILED, error = result.error)
+            is ReconciliationResult.NeedsManualReview ->
+                ResponseEnvelope(requestId, RequestState.MANUAL_REVIEW, error = result.error)
+            is ReconciliationResult.AlreadyTerminal ->
+                ResponseEnvelope(requestId, result.state, error = result.error)
+            is ReconciliationResult.InProgress ->
+                ResponseEnvelope(requestId, result.state)
+            ReconciliationResult.NotFound -> null
+        }
+
+    /**
+     * Reconciles a request whose outcome is unknown, by read-back only (B9, `RTB-44`). The
+     * mutation is never replayed. Safe to call again while the outcome is still unknown.
+     */
+    suspend fun reconcile(requestId: String): ReconciliationResult {
+        val reconciler = outcomeReconciler
+            ?: return ReconciliationResult.NeedsManualReview(
+                error = toBridgeError(
+                    code = ErrorCode.NOT_IMPLEMENTED,
+                    message = "Outcome reconciliation is not configured",
+                    executionState = ExecutionState.OUTCOME_UNKNOWN,
+                ),
+            )
+        val result = reconciler.reconcile(requestId)
+        val fingerprint = try {
+            requestStore.find(requestId)?.fingerprint
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        syncDuplicateOutcomeAfterReconciliation(requestId, result, fingerprint)
+        return result
     }
 
     /** Writes the audit event for [request]; a failure to audit never changes its outcome. */

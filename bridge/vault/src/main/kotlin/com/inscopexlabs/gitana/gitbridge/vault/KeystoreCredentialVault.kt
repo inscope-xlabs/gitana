@@ -53,7 +53,7 @@ class KeystoreCredentialVault(
         val chars = generatedChars(bytes)
         bytes.fill(0)
         blobs.store(aliasOf(credentialClass), chars)
-        return SecretBuffer(chars)
+        return SecretBuffer(chars).also { chars.fill('\u0000') }
     }
 
     /** Whether a credential is provisioned for [credentialClass]. */
@@ -79,7 +79,13 @@ class KeystoreCredentialVault(
         } catch (_: VaultException) {
             null
         } ?: return null
-        return buffer.use { it.copyOf() }
+        return buffer.use { copy ->
+            try {
+                copy.copyOf()
+            } finally {
+                copy.fill('\u0000')
+            }
+        }
     }
 
     override fun verify(credentialClass: CredentialClass, presented: CharArray): Boolean {
@@ -89,7 +95,13 @@ class KeystoreCredentialVault(
             return false
         } ?: return constantTimeAgainstDummy(presented)
         return try {
-            buffer.use { stored -> SecretBuffer.constantTimeEquals(stored, presented) }
+            buffer.use { stored ->
+                try {
+                    SecretBuffer.constantTimeEquals(stored, presented)
+                } finally {
+                    stored.fill('\u0000')
+                }
+            }
         } catch (e: VaultException) {
             false
         }
@@ -115,16 +127,25 @@ class KeystoreCredentialVault(
         ),
     )
 
-    private fun constantTimeAgainstDummy(presented: CharArray): Boolean =
+    /**
+     * Burns the time a comparison against a stored credential would take, then fails closed:
+     * a class that holds no credential never verifies, whatever the caller presents.
+     */
+    private fun constantTimeAgainstDummy(presented: CharArray): Boolean {
         SecretBuffer.constantTimeEquals(presented, DUMMY_SECRET)
+        return false
+    }
 
     companion object {
         const val DEFAULT_GENERATED_BYTES = 32
         const val MIN_GENERATED_BYTES = 16
         const val MAX_GENERATED_BYTES = 64
 
-        /** Same length as a typical generated credential, so a missing credential does not change timing. */
-        private val DUMMY_SECRET = CharArray(DEFAULT_GENERATED_BYTES)
+        /**
+         * Same length as a typical generated credential, so a missing credential does not change
+         * timing. It holds no credential's characters, so nothing can match it by accident.
+         */
+        private val DUMMY_SECRET = CharArray(DEFAULT_GENERATED_BYTES) { '\u0001' }
 
         /**
          * Base64url characters of [bytes], 43 characters for 32 bytes (local-client

@@ -274,7 +274,18 @@ Acceptance: a test asserts ordering of two concurrent writes.
 fingerprint (RTB-45) within 24 hours (`DV-RTB-DUPLICATE-WINDOW-S`). Acceptance: replay after `SUCCEEDED` returns the stored result with
 no second GitHub call.
 
-**B9. Outcome reconciliation** *(STANDARD_1_COMPLETE — 2 December 2026; Standard 2 pass pending)* (6b#15) `core:ports/GitHubReadBackPort.kt`, `github:GitHubReadBackAdapter.kt`, `core:application/OutcomeReconciler.kt`, `core:application/BridgeService.kt`, `core:application/DuplicateDetector.kt`, `storage:reconciliation/OutcomeReconciler.kt`, `app:di/BridgeGraph.kt`, `GitHubReadBackAdapterTest.kt`, `OutcomeReconciliationB9Test.kt`, `OutcomeReconcilerStorageB9Test.kt`. Strictly read-only C1 read-back checks (`create_branch` tip vs resolved base SHA, `write_file` blob SHA-1 digest, `delete_file` 404 absence vs existing tip, `create_pull_request` open PR lookup) storing hashes/metadata only (`RTB-07`). Enforces A3 CAS transitions (`OUTCOME_UNKNOWN -> RECONCILING -> SUCCEEDED|FAILED|MANUAL_REVIEW`, `MANUAL_REVIEW -> SUCCEEDED|FAILED`, `NonCancellable` fallback to `MANUAL_REVIEW` on cancellation), B1 post-dispatch routing from `OUTCOME_UNKNOWN`, B8 duplicate cache release only on confirmed `FAILED`, and no blind replay (`RTB-43`, `RTB-44`).
+**B9. Outcome reconciliation** *(STANDARD_1_COMPLETE — 2 December 2026; the `BridgeService` wiring was completed on 3 December 2026 and the Standard 2 pass is pending)* (6b#15) `core:ports/GitHubReadBackPort.kt`, `github:GitHubReadBackAdapter.kt`, `core:application/OutcomeReconciler.kt`, `core:application/BridgeService.kt`, `core:application/DuplicateDetector.kt`, `storage:reconciliation/OutcomeReconciler.kt`, `app:di/BridgeGraph.kt`, `GitHubReadBackAdapterTest.kt`, `OutcomeReconciliationB9Test.kt`, `OutcomeReconcilerStorageB9Test.kt`. Strictly read-only C1 read-back checks (`create_branch` tip vs resolved base SHA, `write_file` blob SHA-1 digest, `delete_file` 404 absence vs existing tip, `create_pull_request` open PR lookup) storing hashes/metadata only (`RTB-07`). Enforces A3 CAS transitions (`OUTCOME_UNKNOWN -> RECONCILING -> SUCCEEDED|FAILED|MANUAL_REVIEW`, `MANUAL_REVIEW -> SUCCEEDED|FAILED`, `NonCancellable` fallback to `MANUAL_REVIEW` on cancellation), B1 post-dispatch routing from `OUTCOME_UNKNOWN`, B8 duplicate cache release only on confirmed `FAILED`, and no blind replay (`RTB-43`, `RTB-44`).
+>
+> **B9 wiring completed (3 December 2026).** `BridgeService` now holds the reconciler and calls it:
+> an `OUTCOME_UNKNOWN` outcome is resolved by read-back instead of being replayed, the resolved
+> outcome is the one written to the audit trail, and the duplicate cache follows it (a resolved
+> success is cached for replay, a confirmed failure releases it). `BridgeService.reconcile(requestId)`
+> resolves a request later, for an operator who retries once the upstream is reachable. The
+> reconciler is built in `BridgeGraph` over the read-only `GitHubReadBackAdapter` and the Room
+> request store. The two storage tests disagreed on a differing hash; the rule is now one rule, the
+> one the core reconciler and the room-backed test already used: a differing hash is
+> `MANUAL_REVIEW`, because it does not prove that the mutation failed, and `FAILED` would release
+> the duplicate record and allow a blind replay.
 
 **B10. Resource limits** (6a#9) `core:limits/ResourceLimits.kt` *(STANDARD_1_IN_PROGRESS — pre-scaffold only, so not yet compliant: it defines the `ResourceLimits` contract and fail-fast `DefaultResourceLimits`; Appendix D numeric alignment and `PolicyConfig` / `BridgeService` enforcement wiring remain for B10 execution)*. Enforce the Appendix D values (2 MiB request, 4 MiB
 response, 1 MiB frame, 2 in-flight, timeouts, backoff). Replace the placeholder values. The end-to-end deadline is 420 seconds on the relay path
@@ -699,9 +710,18 @@ credential and session secrets. Acceptance: no secret in logs or plain storage.
 DataStore for policy configuration, latest stable at implementation time, pinned (Room `2.8.5` and DataStore `1.3.0`,
 both verified as the latest stable release on 2 December 2026). B11 follows `RTB-D26`.
 
-**F5. Operator app** *(NOT_STARTED)* (`app:ui`, `app:service`, screens are scaffolds). Credential and repository setup, task entry, plan
+**F5. Operator app** *(IN_PROGRESS — the operator screens and the `specialUse` foreground service are on `main`; the phase is not closed and the remaining screens and their acceptance checks are still open)* (`app:ui`, `app:service`). Credential and repository setup, task entry, plan
 review and approval, bootstrap status, copy URL or bearer, pairing confirmation, request approval with diff,
 pause, revoke, audit view, and the foreground service that keeps both paths alive. Declare the service type `specialUse` with a written justification. Depends on S2, S4, S6.
+>
+> **F5 build status (3 December 2026).** The build on `main` was red from the F5 pass onward, in three
+> places, and all three are fixed. The vault: `SecretBuffer.use` handed the caller the buffer's own
+> array, so the wipe emptied the plaintext the caller was still holding, and `verify` returned the
+> comparison against the dummy secret, so a class with no credential verified a zero-filled array
+> of the dummy's length. The test key provider now holds one stable key, as the device's Keystore
+> key does, so a blob written by one instance is readable by another. B9: `BridgeService` did not yet
+> hold the reconciler, so `OutcomeReconciliationB9Test` did not compile and the unknown outcome was
+> never resolved. See the B9 note above.
 
 ---
 
