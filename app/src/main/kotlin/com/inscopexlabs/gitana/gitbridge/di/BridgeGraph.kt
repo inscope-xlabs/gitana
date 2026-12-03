@@ -192,7 +192,7 @@ class BridgeGraph(
         ),
     )
     val relayDeviceCredentialManager: RelayDeviceCredentialManager = RelayDeviceCredentialManager(credentialVault)
-    val localClientCredentialManager: LocalClientCredentialManager = LocalClientCredentialManager(credentialVault)
+    val localClientCredentialManager: LocalClientCredentialManager = LocalClientCredentialManager()
     val credentialStore: CredentialStorePort = credentialVault
 
     /**
@@ -282,8 +282,9 @@ class BridgeGraph(
 
     private val relayHttpClient: OkHttpClient = OkHttpClient()
 
-    private val relayCredentialSource: RelayCredentialSource = RelayCredentialSource {
-        credentialVault.readForTransport(CredentialClass.RELAY_DEVICE)
+    private val relayCredentialSource: RelayCredentialSource = object : RelayCredentialSource {
+        override fun readDeviceCredential(): CharArray? =
+            credentialVault.readForTransport(CredentialClass.RELAY_DEVICE)
     }
 
     val relayClient: RelayClient = RelayClient(

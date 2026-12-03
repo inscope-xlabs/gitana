@@ -162,18 +162,18 @@ data class ApprovalChangePreview(
                         operationLabel = "Create branch",
                         targetRepo = args.repo,
                         targetBranch = args.newBranch,
-                        baseBranch = args.fromBranch,
+                        baseBranch = args.base,
                         targetPath = null,
                         addedLines = 0,
                         removedLines = 0,
                         contentBytes = 0,
                         contentSha256 = null,
-                        overwriteNote = "Creates branch '${args.newBranch}' from '${args.fromBranch}'. No existing content is overwritten.",
+                        overwriteNote = "Creates branch '${args.newBranch}' from '${args.base}'. No existing content is overwritten.",
                     )
                 }
 
                 is CreatePullRequestArgs -> {
-                    val bodyText = args.body
+                    val bodyText = args.body.orEmpty()
                     val bodyBytes = bodyText.toByteArray(StandardCharsets.UTF_8)
                     val combined = buildString {
                         append("Title: ").append(args.title)
