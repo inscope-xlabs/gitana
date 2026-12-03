@@ -150,8 +150,12 @@ class OutcomeReconciler(
                 expectedHash = expectedHash,
                 actualHash = actualHash,
             )
+            // The target exists with another hash. That may mean the mutation never applied, or
+            // that it applied and the target changed afterwards, so it is not decided here: the
+            // request stays in manual review and is never replayed blindly (B9, `RTB-44`).
             else -> ReconciliationOutcome.ManualReview(
-                "Conflicting upstream hash for ${describeTarget(target)}; manual review required",
+                "Hash mismatch for ${describeTarget(target)}: expected '$expectedHash' but found " +
+                    "'$actualHash'; manual review required",
             )
         }
     }

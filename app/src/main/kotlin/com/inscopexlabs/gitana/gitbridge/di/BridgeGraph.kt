@@ -15,6 +15,7 @@ import com.inscopexlabs.gitana.gitbridge.core.application.GitHostDispatcher
 import com.inscopexlabs.gitana.gitbridge.core.application.GitHubAdapter
 import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryDuplicateRecordStore
 import com.inscopexlabs.gitana.gitbridge.core.application.InMemoryWriteCoordinator
+import com.inscopexlabs.gitana.gitbridge.core.application.OutcomeReconciler
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline
 import com.inscopexlabs.gitana.gitbridge.core.application.WriteCoordinator
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
@@ -27,6 +28,7 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngineImpl
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
+import com.inscopexlabs.gitana.gitbridge.core.ports.GitHubReadBackPort
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRegistry
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRevokeListener
 import com.inscopexlabs.gitana.gitbridge.core.session.DraftCommandService
@@ -46,6 +48,7 @@ import com.inscopexlabs.gitana.gitbridge.core.session.TaskIntake
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.UndispatchedRequestCanceller
 import com.inscopexlabs.gitana.gitbridge.github.GitHubBootstrapReader
+import com.inscopexlabs.gitana.gitbridge.github.GitHubReadBackAdapter
 import com.inscopexlabs.gitana.gitbridge.github.GitHubRepositoryInfoReader
 import com.inscopexlabs.gitana.gitbridge.github.client.GitHubHttpClient
 import com.inscopexlabs.gitana.gitbridge.local.KtorListenerFactory
@@ -218,6 +221,18 @@ class BridgeGraph(
     )
 
     /**
+     * Outcome reconciliation (B9). A lost acknowledgement is resolved by a strictly read-only
+     * read-back, never by replaying the mutation (`RTB-43`, `RTB-44`).
+     */
+    private val readBackPort: GitHubReadBackPort = GitHubReadBackAdapter(gitHubClient)
+
+    val outcomeReconciler: OutcomeReconciler = OutcomeReconciler(
+        requestStore = requestStore,
+        readBackPort = readBackPort,
+        clock = clock,
+    )
+
+    /**
      * The one audit path into the pipeline and the bootstrapper (F2).
      */
     private val pipelineAuditSink: AuditSink = PipelineAuditSink(auditEmitter)
@@ -358,6 +373,7 @@ class BridgeGraph(
         requestStore = requestStore,
         duplicateDetector = duplicateDetector,
         audit = auditEmitter,
+        outcomeReconciler = outcomeReconciler,
     ).also { service ->
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
         // S6: when a session ends or is paused, its undispatched requests are cancelled.
