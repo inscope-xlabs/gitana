@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.inscopexlabs.gitana.gitbridge.R
@@ -133,9 +134,10 @@ class BridgeNavHostLaunchTest {
         launch()
         composeRule.onNodeWithTag("nav_session_tab").performClick()
 
-        composeRule.onNodeWithTag("task_id_field").assertIsDisplayed()
-        composeRule.onNodeWithTag("task_repository_field").assertIsDisplayed()
-        composeRule.onNodeWithTag("task_submit_button").assertIsDisplayed()
+        // The form scrolls, so each field is scrolled into view before it is checked.
+        composeRule.onNodeWithTag("task_id_field").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("task_repository_field").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("task_submit_button").performScrollTo().assertIsDisplayed()
     }
 
     @Test
