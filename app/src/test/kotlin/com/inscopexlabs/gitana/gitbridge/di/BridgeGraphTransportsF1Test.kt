@@ -100,7 +100,9 @@ class BridgeGraphTransportsF1Test {
             clearPersistedStorage(context)
             val graph = BridgeGraph(context)
             try {
-                val initial = (graph.loadPolicyConfig() as PolicyConfigLoadResult.Ok).config
+                val loaded = graph.loadPolicyConfig()
+                assertTrue("policy load returned $loaded", loaded is PolicyConfigLoadResult.Ok)
+                val initial = (loaded as PolicyConfigLoadResult.Ok).config
                 assertTrue(
                     graph.localBinding.policyConfig().repositoryAllowList
                         .evaluate("example-org/sandbox") is AllowListDecision.Denied,
@@ -115,7 +117,8 @@ class BridgeGraphTransportsF1Test {
                         listOf(RepositoryAllowListEntry("example-org/sandbox")),
                     ),
                 )
-                assertTrue(graph.savePolicyConfig(allowed) is PolicyConfigLoadResult.Ok)
+                val saved = graph.savePolicyConfig(allowed)
+                assertTrue("policy save returned $saved", saved is PolicyConfigLoadResult.Ok)
 
                 assertEquals(AllowListDecision.Allowed, graph.localBinding.policyConfig().repositoryAllowList.evaluate("example-org/sandbox"))
                 assertEquals(AllowListDecision.Allowed, graph.relayBinding.policyConfig().repositoryAllowList.evaluate("example-org/sandbox"))
@@ -162,7 +165,8 @@ class BridgeGraphTransportsF1Test {
                         listOf(RepositoryAllowListEntry("example-org/sandbox")),
                     ),
                 )
-                assertTrue(graph.savePolicyConfig(allowed) is PolicyConfigLoadResult.Ok)
+                val saved = graph.savePolicyConfig(allowed)
+                assertTrue("policy save returned $saved", saved is PolicyConfigLoadResult.Ok)
 
                 val response = graph.relayBinding.bridge.submit(
                     readRequest(
