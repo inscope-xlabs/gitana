@@ -69,7 +69,22 @@ jobs:
         run: gradle --no-daemon --stacktrace :app:assembleDebug
 
       - name: Unit tests
-        run: gradle --no-daemon --stacktrace testDebugUnitTest test
+        # --continue runs every module's tests, and the init script prints each failure's full
+        # exception and cause chain in the log, so a failing test can be read without the HTML report.
+        run: |
+          cat > "$RUNNER_TEMP/test-logging.init.gradle" <<'EOF'
+          allprojects {
+            tasks.withType(Test).configureEach {
+              testLogging {
+                events "failed"
+                exceptionFormat "full"
+                showStackTraces true
+                showCauses true
+              }
+            }
+          }
+          EOF
+          gradle --no-daemon --continue --stacktrace -I "$RUNNER_TEMP/test-logging.init.gradle" testDebugUnitTest test
 
       - name: Lint
         # The lint baseline is unknown for this scaffold, so it is reported without failing the job.
