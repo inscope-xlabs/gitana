@@ -29,11 +29,28 @@ import com.inscopexlabs.gitana.gitbridge.R
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalDecider
 import com.inscopexlabs.gitana.gitbridge.ui.approvals.ApprovalsScreen
 import com.inscopexlabs.gitana.gitbridge.ui.approvals.ApprovalsViewModel
+import com.inscopexlabs.gitana.gitbridge.ui.audit.AuditHistoryPort
+import com.inscopexlabs.gitana.gitbridge.ui.audit.AuditScreen
+import com.inscopexlabs.gitana.gitbridge.ui.audit.AuditViewModel
+import com.inscopexlabs.gitana.gitbridge.ui.common.SensitiveClipboardCopier
+import com.inscopexlabs.gitana.gitbridge.ui.session.SessionFlowPort
+import com.inscopexlabs.gitana.gitbridge.ui.session.SessionFlowScreen
+import com.inscopexlabs.gitana.gitbridge.ui.session.SessionFlowViewModel
+import com.inscopexlabs.gitana.gitbridge.ui.setup.SetupPort
+import com.inscopexlabs.gitana.gitbridge.ui.setup.SetupScreen
+import com.inscopexlabs.gitana.gitbridge.ui.setup.SetupViewModel
+import com.inscopexlabs.gitana.gitbridge.service.ServiceHealth
+import com.inscopexlabs.gitana.gitbridge.ui.status.ServiceControl
 import com.inscopexlabs.gitana.gitbridge.ui.status.StatusScreen
+import com.inscopexlabs.gitana.gitbridge.ui.status.StatusViewModel
+import kotlinx.coroutines.flow.StateFlow
 
 private enum class BridgeDestination {
     STATUS,
+    SESSION,
     APPROVALS,
+    AUDIT,
+    SETUP,
 }
 
 /**
@@ -52,11 +69,29 @@ private enum class BridgeDestination {
 @Composable
 fun BridgeNavHost(
     approvalDecider: ApprovalDecider,
+    auditPort: AuditHistoryPort,
+    setupPort: SetupPort,
+    sessionFlowPort: SessionFlowPort,
+    serviceHealth: StateFlow<ServiceHealth>,
+    serviceControl: ServiceControl,
+    clipboardCopier: SensitiveClipboardCopier,
 ) {
     val approvalsViewModel: ApprovalsViewModel = viewModel(
         factory = viewModelFactory {
             initializer { ApprovalsViewModel(approvalDecider) }
         },
+    )
+    val auditViewModel: AuditViewModel = viewModel(
+        factory = viewModelFactory { initializer { AuditViewModel(auditPort) } },
+    )
+    val statusViewModel: StatusViewModel = viewModel(
+        factory = viewModelFactory { initializer { StatusViewModel(serviceHealth, serviceControl) } },
+    )
+    val sessionViewModel: SessionFlowViewModel = viewModel(
+        factory = viewModelFactory { initializer { SessionFlowViewModel(sessionFlowPort) } },
+    )
+    val setupViewModel: SetupViewModel = viewModel(
+        factory = viewModelFactory { initializer { SetupViewModel(setupPort) } },
     )
     val pending by approvalsViewModel.pendingApprovals.collectAsStateWithLifecycle()
     var destination by remember { mutableStateOf(BridgeDestination.STATUS) }
@@ -82,6 +117,18 @@ fun BridgeNavHost(
                     modifier = Modifier.testTag("nav_status_tab"),
                 )
                 NavigationBarItem(
+                    selected = destination == BridgeDestination.SESSION,
+                    onClick = { destination = BridgeDestination.SESSION },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_approval_notification),
+                            contentDescription = stringResource(R.string.nav_session),
+                        )
+                    },
+                    label = { Text(stringResource(R.string.nav_session)) },
+                    modifier = Modifier.testTag("nav_session_tab"),
+                )
+                NavigationBarItem(
                     selected = destination == BridgeDestination.APPROVALS,
                     onClick = { destination = BridgeDestination.APPROVALS },
                     icon = {
@@ -101,14 +148,47 @@ fun BridgeNavHost(
                     label = { Text(stringResource(R.string.nav_approvals)) },
                     modifier = Modifier.testTag("nav_approvals_tab"),
                 )
+                NavigationBarItem(
+                    selected = destination == BridgeDestination.AUDIT,
+                    onClick = { destination = BridgeDestination.AUDIT },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_approval_notification),
+                            contentDescription = stringResource(R.string.nav_audit),
+                        )
+                    },
+                    label = { Text(stringResource(R.string.nav_audit)) },
+                    modifier = Modifier.testTag("nav_audit_tab"),
+                )
+                NavigationBarItem(
+                    selected = destination == BridgeDestination.SETUP,
+                    onClick = { destination = BridgeDestination.SETUP },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_approval_notification),
+                            contentDescription = stringResource(R.string.nav_setup),
+                        )
+                    },
+                    label = { Text(stringResource(R.string.nav_setup)) },
+                    modifier = Modifier.testTag("nav_setup_tab"),
+                )
             }
         },
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
             when (destination) {
-                BridgeDestination.STATUS -> StatusScreen()
+                BridgeDestination.STATUS -> StatusScreen(viewModel = statusViewModel)
                 BridgeDestination.APPROVALS -> ApprovalsScreen(
                     viewModel = approvalsViewModel,
+                )
+                BridgeDestination.SESSION -> SessionFlowScreen(
+                    viewModel = sessionViewModel,
+                    clipboardCopier = clipboardCopier,
+                )
+                BridgeDestination.AUDIT -> AuditScreen(viewModel = auditViewModel)
+                BridgeDestination.SETUP -> SetupScreen(
+                    viewModel = setupViewModel,
+                    clipboardCopier = clipboardCopier,
                 )
             }
         }

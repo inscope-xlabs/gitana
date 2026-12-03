@@ -1,0 +1,179 @@
+package com.inscopexlabs.gitana.gitbridge.di
+
+import com.inscopexlabs.gitana.gitbridge.core.session.BootstrapConflict
+import com.inscopexlabs.gitana.gitbridge.core.session.BootstrapReceipt
+import com.inscopexlabs.gitana.gitbridge.core.session.BootstrapResult
+import com.inscopexlabs.gitana.gitbridge.core.session.Session
+import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlan
+import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanResult
+import com.inscopexlabs.gitana.gitbridge.core.session.SessionResult
+import com.inscopexlabs.gitana.gitbridge.core.session.TaskIntakeResult
+import com.inscopexlabs.gitana.gitbridge.ui.session.BootstrapView
+import com.inscopexlabs.gitana.gitbridge.ui.session.FlowResult
+import com.inscopexlabs.gitana.gitbridge.ui.session.HandoverView
+import com.inscopexlabs.gitana.gitbridge.ui.session.PlanView
+import com.inscopexlabs.gitana.gitbridge.ui.session.SessionFlowPort
+import com.inscopexlabs.gitana.gitbridge.ui.session.SessionStateView
+import com.inscopexlabs.gitana.gitbridge.ui.session.TaskEntry
+import com.inscopexlabs.gitana.task.contract.AcceptanceCriterion
+import com.inscopexlabs.gitana.task.contract.GeneralTaskContract
+import com.inscopexlabs.gitana.task.contract.TaskAuthority
+import com.inscopexlabs.gitana.task.contract.TaskBoundary
+import com.inscopexlabs.gitana.task.contract.TaskCore
+import com.inscopexlabs.gitana.task.contract.TaskDeliverable
+import com.inscopexlabs.gitana.task.contract.Verification
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * The session screens' port, over the graph's task intake, plan service, bootstrapper and session
+ * service (plan task F5).
+ *
+ * Standard 1 – Stage 1: task entry, plan, approval, bootstrap, session start, pairing, pause,
+ *                       resume and revoke each reach the real service.
+ * Standard 1 – Stage 2: it keeps only the bootstrap receipt between bootstrap and session start,
+ *                       because the session service needs it and it is not stored elsewhere.
+ * Standard 1 – Stage 3: every refusal becomes a message with no task content, token or capability.
+ */
+class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
+
+    private val receipts = ConcurrentHashMap<String, BootstrapReceipt>()
+
+    override suspend fun submitTask(entry: TaskEntry): FlowResult<String> {
+        val now = graph.clock.nowMillis()
+        val operations = setOf("read_file", "create_branch", "write_file", "create_pull_request")
+        val core = TaskCore(
+            taskId = entry.taskId.trim(),
+            boundary = TaskBoundary.Repository(entry.repository.trim()),
+            createdBy = "operator",
+            createdAtMillis = now,
+            title = entry.title.trim(),
+            objective = entry.objective.trim(),
+            deliverables = listOf(TaskDeliverable("pr", "Pull request", "pull_request")),
+            acceptance = listOf(
+                AcceptanceCriterion("review", "The operator accepts the change.", Verification.HumanReview("operator")),
+            ),
+            authority = TaskAuthority(
+                allowedOperations = operations,
+                approvalRequired = setOf("write_file", "create_pull_request"),
+                expiresAtMillis = now + TASK_LIFETIME_MILLIS,
+            ),
+        )
+        return when (val result = graph.taskIntake.submit(GeneralTaskContract(core))) {
+            is TaskIntakeResult.Accepted -> FlowResult.Ok(result.task.taskId)
+            is TaskIntakeResult.Invalid ->
+                FlowResult.Failed(result.issues.joinToString("; ") { "${it.field}: ${it.message}" })
+            is TaskIntakeResult.Stale, is TaskIntakeResult.RevisionConflict ->
+                FlowResult.Failed("A task with this id already exists. Use a new task id.")
+            is TaskIntakeResult.NotFound -> FlowResult.Failed("The task was not found.")
+            is TaskIntakeResult.Unavailable -> FlowResult.Failed("Task storage is unavailable: ${result.reason}")
+        }
+    }
+
+    override suspend fun draftPlan(taskId: String): FlowResult<PlanView> =
+        planResult(graph.sessionPlanService.draft(taskId))
+
+    override suspend fun approvePlan(taskId: String, digest: String): FlowResult<PlanView> =
+        planResult(graph.sessionPlanService.approve(taskId, digest))
+
+    override suspend fun discardPlan(taskId: String): FlowResult<Unit> =
+        when (val result = graph.sessionPlanService.discard(taskId)) {
+            is SessionPlanResult.Unavailable -> FlowResult.Failed(result.reason)
+            else -> FlowResult.Ok(Unit)
+        }
+
+    override suspend fun bootstrap(taskId: String): FlowResult<BootstrapView> =
+        when (val result = graph.sessionBootstrapper.bootstrap(taskId)) {
+            is BootstrapResult.Completed -> {
+                receipts[taskId] = result.receipt
+                FlowResult.Ok(BootstrapView(result.receipt.plan.taskBranch, result.receipt.taskCommitSha))
+            }
+            is BootstrapResult.Stopped -> FlowResult.Failed(stopped(result.conflict))
+            is BootstrapResult.Failed -> FlowResult.Failed(
+                "Bootstrap failed at ${result.step}: ${result.reason}" +
+                    if (result.mayHaveApplied) " A change may have been made; check the repository." else "",
+            )
+            is BootstrapResult.PlanNotUsable -> FlowResult.Failed("The approved plan is no longer usable. Draft it again.")
+            is BootstrapResult.AlreadyRunning -> FlowResult.Failed("Bootstrap is already running for this task.")
+        }
+
+    override suspend fun startSession(taskId: String): FlowResult<HandoverView> {
+        val receipt = receipts[taskId] ?: return FlowResult.Failed("Bootstrap has not completed for this task.")
+        return when (val result = graph.sessionService.create(receipt)) {
+            is SessionResult.Created -> {
+                receipts.remove(taskId)
+                FlowResult.Ok(
+                    HandoverView(result.session.id, result.credential.handover, result.credential.expiresAtMillis),
+                )
+            }
+            is SessionResult.Refused -> FlowResult.Failed(result.reason)
+            is SessionResult.PlanNotUsable -> FlowResult.Failed("The approved plan is no longer usable.")
+            is SessionResult.Updated -> FlowResult.Failed("Unexpected session result.")
+        }
+    }
+
+    override suspend fun sessionState(sessionId: String): FlowResult<SessionStateView> =
+        sessionResult(graph.sessionService.current(sessionId))
+
+    override suspend fun confirmPairing(sessionId: String): FlowResult<SessionStateView> =
+        sessionResult(graph.sessionService.confirmPairing(sessionId))
+
+    override suspend fun pause(sessionId: String): FlowResult<SessionStateView> =
+        sessionResult(graph.sessionService.pause(sessionId))
+
+    override suspend fun resume(sessionId: String): FlowResult<SessionStateView> =
+        sessionResult(graph.sessionService.resume(sessionId))
+
+    override suspend fun revoke(sessionId: String): FlowResult<SessionStateView> =
+        sessionResult(graph.sessionService.revoke(sessionId))
+
+    private fun planResult(result: SessionPlanResult): FlowResult<PlanView> = when (result) {
+        is SessionPlanResult.Drafted -> FlowResult.Ok(view(result.plan))
+        is SessionPlanResult.Approved -> FlowResult.Ok(view(result.plan))
+        is SessionPlanResult.Rejected -> FlowResult.Failed(result.issues.joinToString("; ") { it.message })
+        is SessionPlanResult.TaskUnavailable -> FlowResult.Failed("The task is not available.")
+        is SessionPlanResult.RepositoryUnavailable -> FlowResult.Failed(
+            "The repository could not be read: ${result.reason}" + if (result.retryable) " Try again." else "",
+        )
+        is SessionPlanResult.NotFound -> FlowResult.Failed("No plan exists for this task.")
+        is SessionPlanResult.NotApproved -> FlowResult.Failed("The plan is not approved.")
+        is SessionPlanResult.Changed -> FlowResult.Failed("The task changed. Draft the plan again.")
+        is SessionPlanResult.Collision -> FlowResult.Failed(
+            "tasks/<slug> already exists on the base branch. Edit the task with a new id or abandon it.",
+        )
+        is SessionPlanResult.Unavailable -> FlowResult.Failed(result.reason)
+    }
+
+    private fun sessionResult(result: SessionResult): FlowResult<SessionStateView> = when (result) {
+        is SessionResult.Updated -> FlowResult.Ok(view(result.session))
+        is SessionResult.Created -> FlowResult.Ok(view(result.session))
+        is SessionResult.Refused -> FlowResult.Failed(result.reason)
+        is SessionResult.PlanNotUsable -> FlowResult.Failed("The approved plan is no longer usable.")
+    }
+
+    private fun view(plan: SessionPlan) = PlanView(
+        taskId = plan.taskId,
+        repository = plan.repository,
+        baseBranch = plan.baseBranch,
+        taskBranch = plan.taskBranch,
+        taskDirectory = plan.taskDirectory,
+        operations = plan.operations.map { it.wireName },
+        readablePaths = plan.readablePaths,
+        lifetimeSeconds = plan.lifetimeSeconds,
+        digest = plan.digest,
+    )
+
+    private fun view(session: Session) = SessionStateView(
+        sessionId = session.id,
+        state = session.state.name,
+        expiresAtMillis = session.expiresAtMillis,
+        pairingChallenge = graph.sessionService.pairingChallengeForOperator(session.id),
+        terminal = session.state.terminal,
+    )
+
+    private fun stopped(conflict: BootstrapConflict): String =
+        "Bootstrap stopped with nothing overwritten: $conflict. Edit the task with a new id or abandon it."
+
+    private companion object {
+        const val TASK_LIFETIME_MILLIS = 8L * 60 * 60 * 1000
+    }
+}
