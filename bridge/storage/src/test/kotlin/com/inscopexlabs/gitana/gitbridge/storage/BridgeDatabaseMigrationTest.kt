@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.inscopexlabs.gitana.gitbridge.contracts.lifecycle.RequestState
 import com.inscopexlabs.gitana.gitbridge.storage.request.RoomRequestStore
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -19,7 +20,7 @@ import org.robolectric.annotation.Config
 class BridgeDatabaseMigrationTest {
 
     @Test
-    fun `migration from v1 to v2 preserves existing request records and adds index and metadata columns`() {
+    fun `migration from v1 to v2 preserves existing request records and adds index and metadata columns`() = runBlocking<Unit> {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "b11_mig_1_2_${System.nanoTime()}.db"
         val dbFile = context.getDatabasePath(dbName)

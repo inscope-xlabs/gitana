@@ -1,0 +1,89 @@
+> Task :bridge:storage:mergeDebugUnitTestResources FROM-CACHE
+> Task :bridge:storage:processDebugUnitTestManifest
+> Task :bridge:storage:processDebugUnitTestResources FROM-CACHE
+> Task :bridge:storage:kspDebugUnitTestKotlin
+
+e: file:///home/runner/work/gitana/gitana/bridge/storage/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/storage/BridgeDatabaseMigrationTest.kt:80:32 Suspend function 'suspend fun find(requestId: String): RequestRecord?' can only be called from a coroutine or another suspend function.
+> Task :bridge:storage:compileDebugUnitTestKotlin
+
+> Task :bridge:storage:compileDebugUnitTestKotlin FAILED
+> Task :bridge:storage:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :bridge:storage:generateDebugUnitTestAssets UP-TO-DATE
+> Task :bridge:storage:mergeDebugUnitTestAssets
+> Task :bridge:storage:packageDebugUnitTestForUnitTest
+> Task :bridge:storage:generateDebugUnitTestConfig
+> Task :bridge:vault:preDebugUnitTestBuild UP-TO-DATE
+> Task :bridge:vault:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :bridge:relay:compileDebugUnitTestKotlin
+> Task :bridge:relay:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :bridge:relay:processDebugUnitTestJavaRes
+> Task :bridge:local:compileDebugUnitTestKotlin
+> Task :bridge:local:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :bridge:local:processDebugUnitTestJavaRes
+
+> Task :bridge:vault:compileDebugUnitTestKotlin
+w: file:///home/runner/work/gitana/gitana/bridge/vault/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/vault/CipherBlobStoreTest.kt:99:84 Java type mismatch: inferred type is 'File?', but 'File' was expected.
+
+> Task :bridge:vault:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :bridge:vault:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :bridge:vault:processDebugUnitTestJavaRes
+> Task :bridge:local:testDebugUnitTest
+> Task :bridge:relay:testDebugUnitTest
+> Task :bridge:contracts:processTestResources NO-SOURCE
+> Task :bridge:contracts:compileTestKotlin FROM-CACHE
+> Task :bridge:contracts:compileTestJava NO-SOURCE
+> Task :bridge:contracts:testClasses UP-TO-DATE
+> Task :bridge:contracts:test FROM-CACHE
+> Task :bridge:core:processTestResources NO-SOURCE
+> Task :app:compileDebugUnitTestKotlin
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:processDebugUnitTestJavaRes
+> Task :bridge:vault:testDebugUnitTest
+> Task :bridge:github:processTestResources NO-SOURCE
+> Task :bridge:local:test
+> Task :bridge:relay:test
+> Task :bridge:vault:test
+> Task :task:contract:compileTestKotlin FROM-CACHE
+> Task :task:contract:compileTestJava NO-SOURCE
+> Task :task:contract:processTestResources NO-SOURCE
+> Task :task:contract:testClasses UP-TO-DATE
+> Task :task:contract:test FROM-CACHE
+
+> Task :bridge:github:compileTestKotlin
+w: file:///home/runner/work/gitana/gitana/bridge/github/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/github/AdapterFixture.kt:29:28 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///home/runner/work/gitana/gitana/bridge/github/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/github/client/GitHubHttpClientTest.kt:118:32 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///home/runner/work/gitana/gitana/bridge/github/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/github/client/GitHubHttpClientTest.kt:163:24 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+
+> Task :bridge:github:compileTestJava NO-SOURCE
+> Task :bridge:github:testClasses UP-TO-DATE
+> Task :bridge:core:compileTestKotlin
+> Task :bridge:core:compileTestJava NO-SOURCE
+> Task :bridge:core:testClasses UP-TO-DATE
+> Task :bridge:github:test
+> Task :bridge:core:test
+> Task :app:testDebugUnitTest
+> Task :app:test
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_7-1796337843702.json
+
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+[Incubating] Problems report is available at: file:///home/runner/work/gitana/gitana/build/reports/problems/problems-report.html
+Execution failed for task ':bridge:storage:compileDebugUnitTestKotlin'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+   > Kotlin compiler: ILLEGAL_SUSPEND_FUNCTION_CALL
+       Kotlin compiler error
+         Suspend function 'suspend fun find(requestId: String): RequestRecord?' can only be called from a coroutine or another suspend function.
+         Location: /home/runner/work/gitana/gitana/bridge/storage/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/storage/BridgeDatabaseMigrationTest.kt line 80
+
+* Try:
+> Run with --info or --debug option to get more log output.
+
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+* Exception is:
+org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':bridge:storage:compileDebugUnitTestKotlin'.
