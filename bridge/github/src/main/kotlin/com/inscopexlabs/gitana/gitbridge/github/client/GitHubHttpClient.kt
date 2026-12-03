@@ -5,6 +5,8 @@ import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCategory
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
+import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
 import com.inscopexlabs.gitana.gitbridge.github.GitHubApiVersion
 import java.io.ByteArrayOutputStream
@@ -117,6 +119,24 @@ class GitHubHttpClient(
     @Dispatcher(GitHubDispatcher.IO)
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : GitHubTransport {
+
+    constructor(
+        credentials: CredentialStorePort,
+        resourceLimits: ResourceLimits,
+        baseUrl: String = BASE_URL,
+        @Dispatcher(GitHubDispatcher.IO)
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(
+        credentials = credentials,
+        connectTimeoutMillis = resourceLimits.connectTimeoutMillis
+            .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+        readTimeoutMillis = resourceLimits.githubRequestTimeoutMillis
+            .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+        maxResponseBytes = resourceLimits.maxResponseBytes
+            .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+        baseUrl = baseUrl,
+        ioDispatcher = ioDispatcher,
+    )
 
     override suspend fun send(request: GitHubRequest): GitHubResponse =
         withContext(ioDispatcher) {
@@ -334,13 +354,13 @@ class GitHubHttpClient(
         const val USER_AGENT: String = "GitanaToolBridge/0.1"
 
         /** Outbound connect timeout (`DV-RTB-TIMEOUT-CONNECT-S`). */
-        const val CONNECT_TIMEOUT_MILLIS: Int = 15_000
+        const val CONNECT_TIMEOUT_MILLIS: Int = DefaultResourceLimits.DEFAULT_CONNECT_TIMEOUT_MILLIS.toInt()
 
         /** GitHub request timeout (`DV-RTB-TIMEOUT-GITHUB-S`). */
-        const val READ_TIMEOUT_MILLIS: Int = 45_000
+        const val READ_TIMEOUT_MILLIS: Int = DefaultResourceLimits.DEFAULT_GITHUB_REQUEST_TIMEOUT_MILLIS.toInt()
 
         /** Maximum buffered response size (`DV-RTB-RESPONSE-MAX-BYTES`). */
-        const val MAX_RESPONSE_BYTES: Int = 4 * 1024 * 1024
+        const val MAX_RESPONSE_BYTES: Int = DefaultResourceLimits.DEFAULT_MAX_RESPONSE_BYTES.toInt()
 
         /** Size of the copy buffer used while reading a response. */
         private const val CHUNK_SIZE: Int = 8 * 1024

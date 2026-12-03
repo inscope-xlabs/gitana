@@ -1,6 +1,8 @@
 // bridge/relay/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/relay/RelayConnectionManager.kt
 package com.inscopexlabs.gitana.gitbridge.relay
 
+import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import kotlin.math.min
 import kotlin.math.pow
@@ -44,6 +46,24 @@ class RelayConnectionManager(
     private val backoffMultiplier: Double = BACKOFF_MULTIPLIER,
     private val maxBackoffMillis: Long = MAX_BACKOFF_MILLIS,
 ) {
+    constructor(
+        client: RelayClient,
+        scope: CoroutineScope,
+        clock: ClockPort,
+        random: RelayRandom,
+        resourceLimits: ResourceLimits,
+        limits: FrameLimits = FrameLimits,
+    ) : this(
+        client = client,
+        scope = scope,
+        clock = clock,
+        random = random,
+        limits = limits,
+        maxAttempts = resourceLimits.backoffMaxAttempts,
+        initialBackoffMillis = resourceLimits.backoffInitialMillis,
+        backoffMultiplier = resourceLimits.backoffMultiplier,
+        maxBackoffMillis = resourceLimits.backoffMaxMillis,
+    )
 
     private val _state = MutableStateFlow<RelayConnectionState>(RelayConnectionState.Idle)
     private val outboundEvents = Channel<RelayClientEvent>(EVENT_BUFFER)
@@ -193,16 +213,16 @@ class RelayConnectionManager(
 
     companion object {
         /** Maximum attempts per connection cycle (`DV-RTB-BACKOFF`). */
-        const val MAX_ATTEMPTS: Int = 5
+        const val MAX_ATTEMPTS: Int = DefaultResourceLimits.DEFAULT_BACKOFF_MAX_ATTEMPTS
 
         /** Initial backoff interval in milliseconds (`DV-RTB-BACKOFF`). */
-        const val INITIAL_BACKOFF_MILLIS: Long = 1_000L
+        const val INITIAL_BACKOFF_MILLIS: Long = DefaultResourceLimits.DEFAULT_BACKOFF_INITIAL_MILLIS
 
         /** Backoff multiplier (`DV-RTB-BACKOFF`). */
-        const val BACKOFF_MULTIPLIER: Double = 2.0
+        const val BACKOFF_MULTIPLIER: Double = DefaultResourceLimits.DEFAULT_BACKOFF_MULTIPLIER
 
         /** Maximum backoff interval in milliseconds (`DV-RTB-BACKOFF`). */
-        const val MAX_BACKOFF_MILLIS: Long = 60_000L
+        const val MAX_BACKOFF_MILLIS: Long = DefaultResourceLimits.DEFAULT_BACKOFF_MAX_MILLIS
 
         private const val EVENT_BUFFER: Int = 256
     }

@@ -36,6 +36,12 @@ class GitHostDispatcher(
     override suspend fun dispatch(request: RequestEnvelope, canonicalPath: String?): ToolResult =
         host.execute(withCanonicalPath(request, canonicalPath))
 
+    override suspend fun dispatch(
+        request: RequestEnvelope,
+        canonicalPath: String?,
+        deadlineMillis: Long,
+    ): ToolResult = host.execute(withCanonicalPath(request, canonicalPath), deadlineMillis)
+
     private fun withCanonicalPath(request: RequestEnvelope, canonicalPath: String?): RequestEnvelope =
         when (val args = request.arguments) {
             is ReadFileArgs -> request.copy(arguments = args.copy(path = canonicalOrRefuse(canonicalPath)))

@@ -10,8 +10,9 @@ import com.inscopexlabs.gitana.gitbridge.github.client.GitHubRequest
 import com.inscopexlabs.gitana.gitbridge.github.client.GitHubTransport
 import com.inscopexlabs.gitana.gitbridge.github.client.UpstreamErrorMapper
 import com.inscopexlabs.gitana.gitbridge.github.client.encodePathSegments
+import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
+import com.inscopexlabs.gitana.gitbridge.core.limits.utf8ByteLengthExceeds
 import com.inscopexlabs.gitana.gitbridge.github.codec.Base64Content
-import java.nio.charset.StandardCharsets
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -31,14 +32,16 @@ import kotlinx.serialization.json.put
  *
  * Spec 7, 7.1, RTB-T17, RTB-T18, RTB-48, `DV-RTB-REQUEST-MAX-BYTES`.
  */
-internal class WriteFile(private val transport: GitHubTransport) {
+internal class WriteFile(
+    private val transport: GitHubTransport,
+    private val maxContentBytes: Int = DEFAULT_MAX_CONTENT_BYTES,
+) {
 
     /** Writes `args.content` to `args.path` on `args.branch`. */
     suspend fun run(owner: String, name: String, args: WriteFileArgs): ToolResult.FileWritten {
-        val contentBytes = args.content.toByteArray(StandardCharsets.UTF_8)
-        if (contentBytes.size > MAX_CONTENT_BYTES) {
+        if (utf8ByteLengthExceeds(args.content, maxContentBytes.toLong())) {
             throw GitHubFailure.payloadTooLarge(
-                "The file content exceeds the $MAX_CONTENT_BYTES byte ceiling",
+                "The file content exceeds the $maxContentBytes byte ceiling",
             )
         }
 
@@ -103,7 +106,7 @@ internal class WriteFile(private val transport: GitHubTransport) {
 
     private companion object {
         /** Maximum size of the written content (`DV-RTB-REQUEST-MAX-BYTES`). */
-        const val MAX_CONTENT_BYTES: Int = 2 * 1024 * 1024
+        const val DEFAULT_MAX_CONTENT_BYTES: Int = DefaultResourceLimits.DEFAULT_MAX_REQUEST_BYTES.toInt()
 
         /** Status that means the file does not exist yet. */
         const val HTTP_NOT_FOUND: Int = 404

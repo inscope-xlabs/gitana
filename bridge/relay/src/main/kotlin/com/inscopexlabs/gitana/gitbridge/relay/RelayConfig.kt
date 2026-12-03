@@ -1,6 +1,7 @@
 // bridge/relay/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/relay/RelayConfig.kt
 package com.inscopexlabs.gitana.gitbridge.relay
 
+import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
 import java.net.URI
 import java.security.SecureRandom
 
@@ -91,7 +92,8 @@ data class RelayConfig(
 
     companion object {
         /** Outbound connect and TLS handshake timeout (`DV-RTB-TIMEOUT-CONNECT-S`). */
-        const val CONNECT_TIMEOUT_SECONDS: Int = 15
+        const val CONNECT_TIMEOUT_SECONDS: Int =
+            (DefaultResourceLimits.DEFAULT_CONNECT_TIMEOUT_MILLIS / 1_000L).toInt()
 
         /** The opaque device identifier shape (`dev_<opaque>`). */
         private val DEVICE_ID_PATTERN = Regex("^dev_[A-Za-z0-9_-]{1,128}$")

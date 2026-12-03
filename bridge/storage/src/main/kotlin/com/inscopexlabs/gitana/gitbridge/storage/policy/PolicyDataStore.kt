@@ -22,9 +22,9 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyConfigValidationResul
 import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectedPathRule
 import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectedPaths
 import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectionMode
+import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowList
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowListEntry
-import com.inscopexlabs.gitana.gitbridge.core.policy.ResourceLimits
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -198,16 +198,29 @@ class PolicyDataStore(
     }
 
     internal fun encode(config: PolicyConfig): String = buildString {
-        appendLine("schema=1")
+        appendLine("schema=2")
         appendLine("version=${config.version}")
         appendLine("updatedAtMillis=${config.updatedAt.toEpochMilli()}")
         appendLine("branchDefault=${config.branchRules.defaultLevel.name}")
         appendLine("confirmationDefault=${config.confirmationRules.unknownOperationLevel.name}")
         appendLine("maxRequestBytes=${config.resourceLimits.maxRequestBytes}")
-        appendLine("maxFilesPerRequest=${config.resourceLimits.maxFilesPerRequest}")
-        appendLine("maxConcurrentRequests=${config.resourceLimits.maxConcurrentRequests}")
-        appendLine("maxUploadBytes=${config.resourceLimits.maxUploadBytes}")
-        appendLine("maxDispatchDurationSeconds=${config.resourceLimits.maxDispatchDurationSeconds}")
+        appendLine("maxResponseBytes=${config.resourceLimits.maxResponseBytes}")
+        appendLine("maxFrameBytes=${config.resourceLimits.maxFrameBytes}")
+        appendLine("maxInFlightOperations=${config.resourceLimits.maxInFlightOperations}")
+        appendLine("maxLocalHttpConcurrency=${config.resourceLimits.maxLocalHttpConcurrency}")
+        appendLine("localRateLimitPerMinute=${config.resourceLimits.localRateLimitPerMinute}")
+        appendLine("connectTimeoutMillis=${config.resourceLimits.connectTimeoutMillis}")
+        appendLine("githubRequestTimeoutMillis=${config.resourceLimits.githubRequestTimeoutMillis}")
+        appendLine("localRequestTimeoutMillis=${config.resourceLimits.localRequestTimeoutMillis}")
+        appendLine("relayApprovalWindowMillis=${config.resourceLimits.relayApprovalWindowMillis}")
+        appendLine("localApprovalWindowMillis=${config.resourceLimits.localApprovalWindowMillis}")
+        appendLine("executionTimeoutMillis=${config.resourceLimits.executionTimeoutMillis}")
+        appendLine("relayEndToEndDeadlineMillis=${config.resourceLimits.relayEndToEndDeadlineMillis}")
+        appendLine("localEndToEndDeadlineMillis=${config.resourceLimits.localEndToEndDeadlineMillis}")
+        appendLine("backoffInitialMillis=${config.resourceLimits.backoffInitialMillis}")
+        appendLine("backoffMaxMillis=${config.resourceLimits.backoffMaxMillis}")
+        appendLine("backoffMultiplier=${config.resourceLimits.backoffMultiplier}")
+        appendLine("backoffMaxAttempts=${config.resourceLimits.backoffMaxAttempts}")
         for (entry in config.repositoryAllowList.entries) {
             appendLine("allow=${b64(entry.canonicalName)}|${b64(entry.note)}")
         }
@@ -235,10 +248,23 @@ class PolicyDataStore(
         var branchDefault: BranchProtectionLevel? = null
         var confirmationDefault: ConfirmationLevel? = null
         var maxRequestBytes: Long? = null
-        var maxFilesPerRequest: Int? = null
-        var maxConcurrentRequests: Int? = null
-        var maxUploadBytes: Long? = null
-        var maxDispatchDurationSeconds: Long? = null
+        var maxResponseBytes: Long? = null
+        var maxFrameBytes: Int? = null
+        var maxInFlightOperations: Int? = null
+        var maxLocalHttpConcurrency: Int? = null
+        var localRateLimitPerMinute: Int? = null
+        var connectTimeoutMillis: Long? = null
+        var githubRequestTimeoutMillis: Long? = null
+        var localRequestTimeoutMillis: Long? = null
+        var relayApprovalWindowMillis: Long? = null
+        var localApprovalWindowMillis: Long? = null
+        var executionTimeoutMillis: Long? = null
+        var relayEndToEndDeadlineMillis: Long? = null
+        var localEndToEndDeadlineMillis: Long? = null
+        var backoffInitialMillis: Long? = null
+        var backoffMaxMillis: Long? = null
+        var backoffMultiplier: Double? = null
+        var backoffMaxAttempts: Int? = null
 
         val allowEntries = mutableListOf<RepositoryAllowListEntry>()
         val pathRules = mutableListOf<ProtectedPathRule>()
@@ -257,10 +283,23 @@ class PolicyDataStore(
                 "branchDefault" -> branchDefault = BranchProtectionLevel.valueOf(value)
                 "confirmationDefault" -> confirmationDefault = ConfirmationLevel.valueOf(value)
                 "maxRequestBytes" -> maxRequestBytes = value.toLong()
-                "maxFilesPerRequest" -> maxFilesPerRequest = value.toInt()
-                "maxConcurrentRequests" -> maxConcurrentRequests = value.toInt()
-                "maxUploadBytes" -> maxUploadBytes = value.toLong()
-                "maxDispatchDurationSeconds" -> maxDispatchDurationSeconds = value.toLong()
+                "maxResponseBytes" -> maxResponseBytes = value.toLong()
+                "maxFrameBytes" -> maxFrameBytes = value.toInt()
+                "maxInFlightOperations" -> maxInFlightOperations = value.toInt()
+                "maxLocalHttpConcurrency" -> maxLocalHttpConcurrency = value.toInt()
+                "localRateLimitPerMinute" -> localRateLimitPerMinute = value.toInt()
+                "connectTimeoutMillis" -> connectTimeoutMillis = value.toLong()
+                "githubRequestTimeoutMillis" -> githubRequestTimeoutMillis = value.toLong()
+                "localRequestTimeoutMillis" -> localRequestTimeoutMillis = value.toLong()
+                "relayApprovalWindowMillis" -> relayApprovalWindowMillis = value.toLong()
+                "localApprovalWindowMillis" -> localApprovalWindowMillis = value.toLong()
+                "executionTimeoutMillis" -> executionTimeoutMillis = value.toLong()
+                "relayEndToEndDeadlineMillis" -> relayEndToEndDeadlineMillis = value.toLong()
+                "localEndToEndDeadlineMillis" -> localEndToEndDeadlineMillis = value.toLong()
+                "backoffInitialMillis" -> backoffInitialMillis = value.toLong()
+                "backoffMaxMillis" -> backoffMaxMillis = value.toLong()
+                "backoffMultiplier" -> backoffMultiplier = value.toDouble()
+                "backoffMaxAttempts" -> backoffMaxAttempts = value.toInt()
                 "allow" -> {
                     val parts = value.split('|')
                     require(parts.size == 2) { "Malformed allow entry" }
@@ -300,7 +339,7 @@ class PolicyDataStore(
             }
         }
 
-        require(schema == 1) { "Unsupported policy schema version: $schema" }
+        require(schema == 2) { "Unsupported policy schema version: $schema" }
         val config = PolicyConfig(
             version = requireNotNull(version) { "Missing version" },
             repositoryAllowList = RepositoryAllowList(allowEntries),
@@ -313,12 +352,25 @@ class PolicyDataStore(
                 rules = confirmRules,
                 unknownOperationLevel = requireNotNull(confirmationDefault) { "Missing confirmationDefault" },
             ),
-            resourceLimits = ResourceLimits(
+            resourceLimits = DefaultResourceLimits(
                 maxRequestBytes = requireNotNull(maxRequestBytes),
-                maxFilesPerRequest = requireNotNull(maxFilesPerRequest),
-                maxConcurrentRequests = requireNotNull(maxConcurrentRequests),
-                maxUploadBytes = requireNotNull(maxUploadBytes),
-                maxDispatchDurationSeconds = requireNotNull(maxDispatchDurationSeconds),
+                maxResponseBytes = requireNotNull(maxResponseBytes),
+                maxFrameBytes = requireNotNull(maxFrameBytes),
+                maxInFlightOperations = requireNotNull(maxInFlightOperations),
+                maxLocalHttpConcurrency = requireNotNull(maxLocalHttpConcurrency),
+                localRateLimitPerMinute = requireNotNull(localRateLimitPerMinute),
+                connectTimeoutMillis = requireNotNull(connectTimeoutMillis),
+                githubRequestTimeoutMillis = requireNotNull(githubRequestTimeoutMillis),
+                localRequestTimeoutMillis = requireNotNull(localRequestTimeoutMillis),
+                relayApprovalWindowMillis = requireNotNull(relayApprovalWindowMillis),
+                localApprovalWindowMillis = requireNotNull(localApprovalWindowMillis),
+                executionTimeoutMillis = requireNotNull(executionTimeoutMillis),
+                relayEndToEndDeadlineMillis = requireNotNull(relayEndToEndDeadlineMillis),
+                localEndToEndDeadlineMillis = requireNotNull(localEndToEndDeadlineMillis),
+                backoffInitialMillis = requireNotNull(backoffInitialMillis),
+                backoffMaxMillis = requireNotNull(backoffMaxMillis),
+                backoffMultiplier = requireNotNull(backoffMultiplier),
+                backoffMaxAttempts = requireNotNull(backoffMaxAttempts),
             ),
             updatedAt = Instant.ofEpochMilli(requireNotNull(updatedAtMillis)),
         )

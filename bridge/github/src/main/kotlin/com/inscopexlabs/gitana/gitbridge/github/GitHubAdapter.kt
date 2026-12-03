@@ -16,6 +16,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolArguments
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.ports.GitHostPort
 import com.inscopexlabs.gitana.gitbridge.github.client.GitHubFailure
 import com.inscopexlabs.gitana.gitbridge.github.client.GitHubTransport
@@ -51,15 +52,25 @@ import kotlinx.coroutines.delay
  */
 class GitHubAdapter(
     private val client: GitHubTransport,
-    private val rateLimitHandler: RateLimitHandler = RateLimitHandler(),
+    rateLimitHandler: RateLimitHandler? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
+    private val resourceLimits: ResourceLimits = ResourceLimits.DEFAULT,
 ) : GitHostPort {
+
+    private val effectiveRateLimitHandler: RateLimitHandler =
+        rateLimitHandler ?: RateLimitHandler.from(resourceLimits)
 
     private val listBranches = ListBranches(client)
     private val createBranch = CreateBranch(client)
-    private val readFile = ReadFile(client)
-    private val writeFile = WriteFile(client)
+    private val readFile = ReadFile(
+        client,
+        maxContentBytes = resourceLimits.maxResponseBytes.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+    )
+    private val writeFile = WriteFile(
+        client,
+        maxContentBytes = resourceLimits.maxRequestBytes.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+    )
     private val deleteFile = DeleteFile(client)
     private val createPullRequest = CreatePullRequest(client)
 
@@ -72,10 +83,17 @@ class GitHubAdapter(
      * says nothing about whether the write was applied, so the caller must
      * treat the outcome as unknown and reconcile (RTB-43, RTB-44).
      */
-    override suspend fun execute(request: RequestEnvelope): ToolResult {
+    override suspend fun execute(request: RequestEnvelope): ToolResult =
+        execute(request, request.expiresAtMillis)
+
+    /**
+     * Executes [request] against GitHub bounded by [deadlineMillis] as well as [RequestEnvelope.expiresAtMillis].
+     */
+    override suspend fun execute(request: RequestEnvelope, deadlineMillis: Long): ToolResult {
         val repository = parseRepository(request.arguments.repo)
+        val effectiveDeadlineMillis = minOf(request.expiresAtMillis, deadlineMillis)
         return when (request.operation) {
-            ToolOperation.LIST_BRANCHES -> withRetry(request, mutating = false) {
+            ToolOperation.LIST_BRANCHES -> withRetry(effectiveDeadlineMillis, mutating = false) {
                 listBranches.run(
                     repository.owner,
                     repository.name,
@@ -83,7 +101,7 @@ class GitHubAdapter(
                 )
             }
 
-            ToolOperation.CREATE_BRANCH -> withRetry(request, mutating = true) {
+            ToolOperation.CREATE_BRANCH -> withRetry(effectiveDeadlineMillis, mutating = true) {
                 createBranch.run(
                     repository.owner,
                     repository.name,
@@ -91,7 +109,7 @@ class GitHubAdapter(
                 )
             }
 
-            ToolOperation.READ_FILE -> withRetry(request, mutating = false) {
+            ToolOperation.READ_FILE -> withRetry(effectiveDeadlineMillis, mutating = false) {
                 readFile.run(
                     repository.owner,
                     repository.name,
@@ -99,7 +117,7 @@ class GitHubAdapter(
                 )
             }
 
-            ToolOperation.WRITE_FILE -> withRetry(request, mutating = true) {
+            ToolOperation.WRITE_FILE -> withRetry(effectiveDeadlineMillis, mutating = true) {
                 writeFile.run(
                     repository.owner,
                     repository.name,
@@ -107,7 +125,7 @@ class GitHubAdapter(
                 )
             }
 
-            ToolOperation.DELETE_FILE -> withRetry(request, mutating = true) {
+            ToolOperation.DELETE_FILE -> withRetry(effectiveDeadlineMillis, mutating = true) {
                 deleteFile.run(
                     repository.owner,
                     repository.name,
@@ -115,7 +133,7 @@ class GitHubAdapter(
                 )
             }
 
-            ToolOperation.CREATE_PULL_REQUEST -> withRetry(request, mutating = true) {
+            ToolOperation.CREATE_PULL_REQUEST -> withRetry(effectiveDeadlineMillis, mutating = true) {
                 createPullRequest.run(
                     repository.owner,
                     repository.name,
@@ -127,11 +145,11 @@ class GitHubAdapter(
 
     /**
      * Runs [block] and retries it while the failure is retryable, the
-     * attempt budget allows another try and the request deadline has not
+     * attempt budget allows another try and [deadlineMillis] has not
      * passed.
      */
     private suspend fun <T> withRetry(
-        request: RequestEnvelope,
+        deadlineMillis: Long,
         mutating: Boolean,
         block: suspend () -> T,
     ): T {
@@ -142,18 +160,17 @@ class GitHubAdapter(
             } catch (failure: GitHubFailure) {
                 val error = finalError(failure, mutating)
                 val now = clock()
-                val deadline = request.expiresAtMillis
-                if (!error.retryable || !rateLimitHandler.canRetry(attempt, deadline, now)) {
+                if (!error.retryable || !effectiveRateLimitHandler.canRetry(attempt, deadlineMillis, now)) {
                     throw BridgeException(error)
                 }
-                val waitMillis = rateLimitHandler.delayMillis(attempt, failure.retryAfterSeconds)
-                if (!rateLimitHandler.fitsDeadline(waitMillis, deadline, now)) {
+                val waitMillis = effectiveRateLimitHandler.delayMillis(attempt, failure.retryAfterSeconds)
+                if (!effectiveRateLimitHandler.fitsDeadline(waitMillis, deadlineMillis, now)) {
                     throw BridgeException(error)
                 }
                 pause(waitMillis)
                 // A wait can overrun, for example while the device sleeps,
                 // and an expired request must not be sent (RTB-47).
-                if (clock() >= deadline) throw BridgeException(error)
+                if (clock() >= deadlineMillis) throw BridgeException(error)
                 attempt++
             }
         }

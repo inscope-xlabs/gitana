@@ -1,5 +1,7 @@
 package com.inscopexlabs.gitana.gitbridge.local.limits
 
+import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
@@ -12,18 +14,18 @@ import kotlin.math.ceil
  */
 data class LocalLimits(
     /** `DV-RTB-REQUEST-MAX-BYTES`. */
-    val maxRequestBytes: Long = 2_097_152,
+    val maxRequestBytes: Long = DefaultResourceLimits.DEFAULT_MAX_REQUEST_BYTES,
     /** `DV-RTB-RESPONSE-MAX-BYTES`. */
-    val maxResponseBytes: Long = 4_194_304,
+    val maxResponseBytes: Long = DefaultResourceLimits.DEFAULT_MAX_RESPONSE_BYTES,
     /** `DV-RTB-TIMEOUT-LOCAL-S`. */
-    val requestTimeoutSeconds: Int = 60,
+    val requestTimeoutSeconds: Int = (DefaultResourceLimits.DEFAULT_LOCAL_REQUEST_TIMEOUT_MILLIS / 1_000L).toInt(),
     /** `DV-RTB-RATE-LOCAL`. */
-    val rateLimitPerMinute: Int = 30,
+    val rateLimitPerMinute: Int = DefaultResourceLimits.DEFAULT_LOCAL_RATE_LIMIT_PER_MINUTE,
     /**
      * `DV-RTB-LOCAL-HTTP-CONCURRENCY`. Requests being processed by the bridge are limited
      * separately (`DV-RTB-MAX-INFLIGHT`).
      */
-    val maxConcurrentRequests: Int = 8,
+    val maxConcurrentRequests: Int = DefaultResourceLimits.DEFAULT_MAX_LOCAL_HTTP_CONCURRENCY,
 ) {
     init {
         require(maxRequestBytes in 1024L..4_194_304L) { "maxRequestBytes out of range" }
@@ -41,6 +43,17 @@ data class LocalLimits(
         // A digit string too large for a Long is certainly over the limit.
         val length = value.toLongOrNull() ?: return ContentLengthCheck.TOO_LARGE
         return if (length > maxRequestBytes) ContentLengthCheck.TOO_LARGE else ContentLengthCheck.ACCEPTED
+    }
+
+    companion object {
+        /** Builds [LocalLimits] from the authoritative bridge [ResourceLimits]. */
+        fun from(limits: ResourceLimits): LocalLimits = LocalLimits(
+            maxRequestBytes = limits.maxRequestBytes,
+            maxResponseBytes = limits.maxResponseBytes,
+            requestTimeoutSeconds = (limits.localRequestTimeoutMillis / 1_000L).toInt(),
+            rateLimitPerMinute = limits.localRateLimitPerMinute,
+            maxConcurrentRequests = limits.maxLocalHttpConcurrency,
+        )
     }
 }
 

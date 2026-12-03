@@ -74,6 +74,13 @@ class PolicyDataStoreTest {
             BranchProtectionLevel.BLOCKED,
             reloaded.branchRules.evaluate("prod/release").level,
         )
+        assertEquals(initial.resourceLimits, reloaded.resourceLimits)
+        assertEquals(2_097_152L, reloaded.resourceLimits.maxRequestBytes)
+        assertEquals(4_194_304L, reloaded.resourceLimits.maxResponseBytes)
+        assertEquals(1_048_576, reloaded.resourceLimits.maxFrameBytes)
+        assertEquals(2, reloaded.resourceLimits.maxInFlightOperations)
+        assertEquals(420_000L, reloaded.resourceLimits.relayEndToEndDeadlineMillis)
+        assertEquals(720_000L, reloaded.resourceLimits.localEndToEndDeadlineMillis)
     }
 
     @Test
@@ -115,6 +122,10 @@ class PolicyDataStoreTest {
         val loaded = store.load()
         assertTrue(loaded is PolicyConfigLoadResult.Failed)
         assertEquals(ErrorCode.VALIDATION_FAILED, (loaded as PolicyConfigLoadResult.Failed).errorCode)
+
+        val corruptLimitsBacking = InMemoryPolicySnapshotStore("schema=2\nversion=1\nlimit.maxRequestBytes=0\n")
+        val corruptLimitsLoaded = PolicyDataStore(corruptLimitsBacking).load()
+        assertTrue(corruptLimitsLoaded is PolicyConfigLoadResult.Failed)
     }
 }
 

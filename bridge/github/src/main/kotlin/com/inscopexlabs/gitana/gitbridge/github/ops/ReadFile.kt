@@ -10,8 +10,9 @@ import com.inscopexlabs.gitana.gitbridge.github.client.GitHubRequest
 import com.inscopexlabs.gitana.gitbridge.github.client.GitHubTransport
 import com.inscopexlabs.gitana.gitbridge.github.client.UpstreamErrorMapper
 import com.inscopexlabs.gitana.gitbridge.github.client.encodePathSegments
+import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
+import com.inscopexlabs.gitana.gitbridge.core.limits.utf8ByteLengthExceeds
 import com.inscopexlabs.gitana.gitbridge.github.codec.Base64Content
-import java.nio.charset.StandardCharsets
 
 /**
  * Standard 1 – Stage 1: A file is read through
@@ -29,7 +30,10 @@ import java.nio.charset.StandardCharsets
  *
  * Spec 7, 7.1, RTB-T19, `DV-RTB-RESPONSE-MAX-BYTES`.
  */
-internal class ReadFile(private val transport: GitHubTransport) {
+internal class ReadFile(
+    private val transport: GitHubTransport,
+    private val maxContentBytes: Int = DEFAULT_MAX_CONTENT_BYTES,
+) {
 
     /** Reads `args.path` at `args.ref` from `owner/name`. */
     suspend fun run(owner: String, name: String, args: ReadFileArgs): ToolResult.FileContent {
@@ -82,9 +86,9 @@ internal class ReadFile(private val transport: GitHubTransport) {
             is Base64Content.DecodeResult.Decoded -> decoded.content
         }
 
-        if (content.toByteArray(StandardCharsets.UTF_8).size > MAX_CONTENT_BYTES) {
+        if (utf8ByteLengthExceeds(content, maxContentBytes.toLong())) {
             throw GitHubFailure.payloadTooLarge(
-                "The file content exceeds the $MAX_CONTENT_BYTES byte ceiling",
+                "The file content exceeds the $maxContentBytes byte ceiling",
             )
         }
 
@@ -98,6 +102,6 @@ internal class ReadFile(private val transport: GitHubTransport) {
 
     private companion object {
         /** Maximum size of decoded file content (`DV-RTB-RESPONSE-MAX-BYTES`). */
-        const val MAX_CONTENT_BYTES: Int = 4 * 1024 * 1024
+        const val DEFAULT_MAX_CONTENT_BYTES: Int = DefaultResourceLimits.DEFAULT_MAX_RESPONSE_BYTES.toInt()
     }
 }

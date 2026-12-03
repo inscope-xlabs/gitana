@@ -18,6 +18,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.policy.BranchRules
 import com.inscopexlabs.gitana.gitbridge.core.policy.ConfirmationLevel
 import com.inscopexlabs.gitana.gitbridge.core.policy.ConfirmationRule
@@ -29,7 +30,6 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngineImpl
 import com.inscopexlabs.gitana.gitbridge.core.policy.ProtectedPaths
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowList
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowListEntry
-import com.inscopexlabs.gitana.gitbridge.core.policy.ResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.InMemoryRequestStore
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord

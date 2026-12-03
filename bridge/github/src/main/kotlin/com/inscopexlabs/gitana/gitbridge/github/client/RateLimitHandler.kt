@@ -1,6 +1,8 @@
 // bridge/github/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/github/client/RateLimitHandler.kt
 package com.inscopexlabs.gitana.gitbridge.github.client
 
+import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
 import kotlin.math.min
 import kotlin.math.pow
 
@@ -73,15 +75,27 @@ class RateLimitHandler(
         private const val MILLIS_PER_SECOND: Long = 1_000L
 
         /** Maximum attempts, including the first (`DV-RTB-BACKOFF`). */
-        const val MAX_ATTEMPTS: Int = 5
+        const val MAX_ATTEMPTS: Int = DefaultResourceLimits.DEFAULT_BACKOFF_MAX_ATTEMPTS
 
         /** Initial backoff interval in milliseconds (`DV-RTB-BACKOFF`). */
-        const val INITIAL_DELAY_MILLIS: Long = 1_000L
+        const val INITIAL_DELAY_MILLIS: Long = DefaultResourceLimits.DEFAULT_BACKOFF_INITIAL_MILLIS
 
         /** Backoff multiplier (`DV-RTB-BACKOFF`). */
-        const val MULTIPLIER: Double = 2.0
+        const val MULTIPLIER: Double = DefaultResourceLimits.DEFAULT_BACKOFF_MULTIPLIER
 
         /** Maximum backoff interval in milliseconds (`DV-RTB-BACKOFF`). */
-        const val MAX_DELAY_MILLIS: Long = 60_000L
+        const val MAX_DELAY_MILLIS: Long = DefaultResourceLimits.DEFAULT_BACKOFF_MAX_MILLIS
+
+        /** Creates a [RateLimitHandler] configured from authoritative [ResourceLimits]. */
+        fun from(
+            limits: ResourceLimits,
+            random: () -> Double = { Math.random() },
+        ): RateLimitHandler = RateLimitHandler(
+            maxAttempts = limits.backoffMaxAttempts,
+            initialDelayMillis = limits.backoffInitialMillis,
+            multiplier = limits.backoffMultiplier,
+            maxDelayMillis = limits.backoffMaxMillis,
+            random = random,
+        )
     }
 }

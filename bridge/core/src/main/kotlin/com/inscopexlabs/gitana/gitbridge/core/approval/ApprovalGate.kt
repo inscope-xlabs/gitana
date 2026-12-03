@@ -2,6 +2,7 @@ package com.inscopexlabs.gitana.gitbridge.core.approval
 
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
 import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
+import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
 
 /** Result returned after the user responds to an approval request or a deadline lapses. */
 enum class ApprovalResult {
@@ -17,10 +18,12 @@ enum class ApprovalResult {
  */
 object ApprovalDeadlines {
     /** Maximum request & approval lifetime on the relay path (300 seconds). */
-    const val RELAY_APPROVAL_WINDOW_MILLIS: Long = 300_000L
+    const val RELAY_APPROVAL_WINDOW_MILLIS: Long =
+        DefaultResourceLimits.DEFAULT_RELAY_APPROVAL_WINDOW_MILLIS
 
     /** Maximum local-path approval window from request acceptance (600 seconds). */
-    const val LOCAL_APPROVAL_WINDOW_MILLIS: Long = 600_000L
+    const val LOCAL_APPROVAL_WINDOW_MILLIS: Long =
+        DefaultResourceLimits.DEFAULT_LOCAL_APPROVAL_WINDOW_MILLIS
 
     fun maxWindowMillis(transport: TransportKind): Long = when (transport) {
         TransportKind.RELAY -> RELAY_APPROVAL_WINDOW_MILLIS

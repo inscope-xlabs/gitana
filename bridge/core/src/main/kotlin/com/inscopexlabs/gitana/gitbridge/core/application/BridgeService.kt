@@ -18,6 +18,8 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.PipelineResult
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.TransitionOutcome
 import com.inscopexlabs.gitana.gitbridge.core.audit.AuditEmitter
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
+import com.inscopexlabs.gitana.gitbridge.core.limits.exceedsRequestSizeLimit
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepoCanonicalizationResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowList
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
@@ -77,7 +79,7 @@ class BridgeService(
     private val pipeline: RequestPipeline,
     private val clock: ClockPort,
     private val scope: CoroutineScope? = null,
-    private val maxInFlight: Int = DEFAULT_MAX_IN_FLIGHT,
+    maxInFlight: Int? = null,
     private val requestStore: RequestStorePort = InMemoryRequestStore(),
     private val duplicateDetector: DuplicateDetector = DuplicateDetector(
         store = InMemoryDuplicateRecordStore(),
@@ -86,7 +88,15 @@ class BridgeService(
     ),
     private val audit: AuditEmitter? = null,
     private val outcomeReconciler: OutcomeReconciler? = null,
+    private val resourceLimits: ResourceLimits = ResourceLimits.DEFAULT,
 ) {
+    private val effectiveMaxInFlight: Int = maxInFlight ?: resourceLimits.maxInFlightOperations
+
+    init {
+        require(effectiveMaxInFlight > 0) {
+            "maxInFlight must be > 0 (was $effectiveMaxInFlight)"
+        }
+    }
 
     /**
      * Who sent each request still in flight, so a cancellation by the session can be audited with
@@ -205,8 +215,7 @@ class BridgeService(
         }
 
         // Refused before a record exists, so the same request ID can be sent again.
-        if (inFlight.incrementAndGet() > maxInFlight) {
-            inFlight.decrementAndGet()
+        if (!tryAcquireInFlight()) {
             return ResponseEnvelope(
                 requestId = request.requestId,
                 state = RequestState.REJECTED,
@@ -224,6 +233,14 @@ class BridgeService(
         }
     }
 
+    private fun tryAcquireInFlight(): Boolean {
+        while (true) {
+            val current = inFlight.get()
+            if (current >= effectiveMaxInFlight) return false
+            if (inFlight.compareAndSet(current, current + 1)) return true
+        }
+    }
+
     private sealed interface AdmissionOutcome {
         data object Claimed : AdmissionOutcome
         data class Replay(val cachedResult: ToolResult?) : AdmissionOutcome
@@ -236,7 +253,7 @@ class BridgeService(
         onInserted: () -> Unit,
         onState: (RequestState) -> Unit,
     ): ResponseEnvelope {
-        // 2. Validate envelope structure/version before computing canonical fingerprint or claiming IDs.
+        // 2. Validate envelope structure/version and size bounds before computing canonical fingerprint or claiming IDs.
         val preValidation = pipeline.validateRequestEnvelope(request)
         if (preValidation != null) {
             return ResponseEnvelope(
@@ -245,6 +262,17 @@ class BridgeService(
                 error = toBridgeError(
                     code = preValidation.errorCode,
                     message = preValidation.reason,
+                    executionState = ExecutionState.NOT_STARTED,
+                ),
+            )
+        }
+        if (exceedsRequestSizeLimit(request, resourceLimits.maxRequestBytes)) {
+            return ResponseEnvelope(
+                requestId = request.requestId,
+                state = RequestState.REJECTED,
+                error = toBridgeError(
+                    code = ErrorCode.PAYLOAD_TOO_LARGE,
+                    message = "Request payload exceeds the ${resourceLimits.maxRequestBytes} byte ceiling",
                     executionState = ExecutionState.NOT_STARTED,
                 ),
             )
@@ -1260,9 +1288,6 @@ class BridgeService(
     }
 
     private companion object {
-        /** `DV-RTB-MAX-INFLIGHT`. */
-        const val DEFAULT_MAX_IN_FLIGHT = 2
-
         /** States before dispatch. `MANUAL_REVIEW` follows a dispatch, so it is not here. */
         val UNDISPATCHED = setOf(
             RequestState.RECEIVED,

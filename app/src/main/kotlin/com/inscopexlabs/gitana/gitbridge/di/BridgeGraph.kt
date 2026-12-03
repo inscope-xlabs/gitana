@@ -22,6 +22,7 @@ import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.audit.AuditEmitter
 import com.inscopexlabs.gitana.gitbridge.core.audit.PipelineAuditSink
 import com.inscopexlabs.gitana.gitbridge.core.audit.ValidatingAuditSink
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyConfig
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyConfigLoadResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
@@ -55,6 +56,7 @@ import com.inscopexlabs.gitana.gitbridge.local.KtorListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalDiagnostics
 import com.inscopexlabs.gitana.gitbridge.local.LocalListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalServer
+import com.inscopexlabs.gitana.gitbridge.local.limits.LocalLimits
 import com.inscopexlabs.gitana.gitbridge.relay.RelayClient
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConfig
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConfigValidation
@@ -165,6 +167,9 @@ class BridgeGraph(
 
     fun currentPolicyConfig(): PolicyConfig = activePolicyConfig.get()
 
+    /** Authoritative Appendix D limits bound into every boundary of the bridge. */
+    val resourceLimits: ResourceLimits = activePolicyConfig.get().resourceLimits
+
     val policyEngine: PolicyEngine = PolicyEngineImpl(policyConfig)
 
     val approvalNotifier: ApprovalNotifier = AndroidApprovalNotifier(appContext, clock = clock)
@@ -172,6 +177,8 @@ class BridgeGraph(
     val approvalCoordinator: ApprovalCoordinator = ApprovalCoordinator(
         notifier = approvalNotifier,
         clock = clock,
+        relayWindowMillis = resourceLimits.relayApprovalWindowMillis,
+        localWindowMillis = resourceLimits.localApprovalWindowMillis,
     )
     val approvalGate: ApprovalGate = approvalCoordinator
     val approvalNotificationReceiver: ApprovalNotificationReceiver =
@@ -201,7 +208,7 @@ class BridgeGraph(
     /**
      * Session planning (S2). Held strictly in memory (`Q10`).
      */
-    private val gitHubClient = GitHubHttpClient(credentialStore)
+    private val gitHubClient = GitHubHttpClient(credentialStore, resourceLimits)
 
     val sessionPlanRepository: SessionPlanRepository = InMemorySessionPlanRepository()
     val sessionPlanService: SessionPlanService = SessionPlanService(
@@ -217,7 +224,11 @@ class BridgeGraph(
      * the GitHub REST adapter.
      */
     private val gitHubDispatcher: GitHubAdapter = GitHostDispatcher(
-        GitHubRestAdapter(client = gitHubClient, clock = clock::nowMillis),
+        GitHubRestAdapter(
+            client = gitHubClient,
+            clock = clock::nowMillis,
+            resourceLimits = resourceLimits,
+        ),
     )
 
     /**
@@ -308,6 +319,7 @@ class BridgeGraph(
         credentialSource = relayCredentialSource,
         clock = clock,
         random = SecureRelayRandom(),
+        resourceLimits = resourceLimits,
     )
 
     val relayConnectionManager: RelayConnectionManager = RelayConnectionManager(
@@ -315,6 +327,7 @@ class BridgeGraph(
         scope = serviceScope,
         clock = clock,
         random = SecureRelayRandom(),
+        resourceLimits = resourceLimits,
     )
 
     /**
@@ -357,6 +370,7 @@ class BridgeGraph(
         auditSink = pipelineAuditSink,
         writeCoordinator = writeCoordinator,
         clock = clock,
+        resourceLimits = resourceLimits,
     )
 
     /** Process-memory duplicate replay cache (`Q33`: stored results never touch disk; `Q34`: 24h window). */
@@ -374,6 +388,7 @@ class BridgeGraph(
         duplicateDetector = duplicateDetector,
         audit = auditEmitter,
         outcomeReconciler = outcomeReconciler,
+        resourceLimits = resourceLimits,
     ).also { service ->
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
         // S6: when a session ends or is paused, its undispatched requests are cancelled.
@@ -399,6 +414,7 @@ class BridgeGraph(
         diagnostics = localDiagnostics,
         agents = localBinding.accessGate,
         bridge = localBinding.bridge,
+        limits = LocalLimits.from(resourceLimits),
     )
 
     val localServer: LocalServer = LocalServer(

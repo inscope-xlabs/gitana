@@ -5,6 +5,8 @@ import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCategory
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
+import com.inscopexlabs.gitana.gitbridge.core.limits.utf8ByteLengthExceeds
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import java.io.IOException
 import java.net.ConnectException
@@ -65,6 +67,8 @@ class RelayClient(
     private val limits: FrameLimits = FrameLimits,
     mapper: RelayEnvelopeMapper? = null,
     replayGuard: ReplayGuard? = null,
+    private val resourceLimits: ResourceLimits = ResourceLimits.DEFAULT,
+    private val webSocketOpener: ((OkHttpClient, Request, WebSocketListener) -> WebSocket)? = null,
 ) {
     constructor(
         httpClient: OkHttpClient,
@@ -75,6 +79,7 @@ class RelayClient(
         limits: FrameLimits = FrameLimits,
         mapper: RelayEnvelopeMapper? = null,
         replayGuard: ReplayGuard? = null,
+        resourceLimits: ResourceLimits = ResourceLimits.DEFAULT,
     ) : this(
         httpClient = httpClient,
         configProvider = { config },
@@ -84,6 +89,7 @@ class RelayClient(
         limits = limits,
         mapper = mapper,
         replayGuard = replayGuard,
+        resourceLimits = resourceLimits,
     )
 
     private val customMapper: RelayEnvelopeMapper? = mapper
@@ -114,24 +120,32 @@ class RelayClient(
     private val guard: ReplayGuard = replayGuard ?: ReplayGuard(clock = clock)
 
     @Volatile
-    private var cachedSocketConfig: Pair<Int, Int>? = null
+    private var cachedSocketConfig: Pair<Int, Long>? = null
 
     @Volatile
     private var cachedWebSocketClient: OkHttpClient? = null
+
+    private fun effectiveMaxFrameBytes(): Int = minOf(limits.MAX_FRAME_BYTES, resourceLimits.maxFrameBytes)
+
+    private fun isFrameOversized(sizeBytes: Int): Boolean = sizeBytes > effectiveMaxFrameBytes()
 
     /**
      * The injected client is derived, never mutated: the copy carries the
      * protocol heartbeat and the connect timeout this configuration asks for.
      */
     private fun currentWebSocketClient(config: RelayConfig): OkHttpClient {
-        val signature = config.pingIntervalSeconds to config.connectTimeoutSeconds
+        val connectTimeoutMillis = minOf(
+            config.connectTimeoutSeconds.toLong() * 1_000L,
+            resourceLimits.connectTimeoutMillis,
+        ).coerceAtLeast(1L)
+        val signature = config.pingIntervalSeconds to connectTimeoutMillis
         val existing = cachedWebSocketClient
         if (existing != null && cachedSocketConfig == signature) {
             return existing
         }
         return httpClient.newBuilder()
             .pingInterval(config.pingIntervalSeconds.toLong(), TimeUnit.SECONDS)
-            .connectTimeout(config.connectTimeoutSeconds.toLong(), TimeUnit.SECONDS)
+            .connectTimeout(connectTimeoutMillis, TimeUnit.MILLISECONDS)
             .build()
             .also {
                 cachedWebSocketClient = it
@@ -240,7 +254,9 @@ class RelayClient(
         }
 
         val socket = try {
-            currentWebSocketClient(config).newWebSocket(request, RelayListener(connection))
+            val client = currentWebSocketClient(config)
+            val listener = RelayListener(connection)
+            webSocketOpener?.invoke(client, request, listener) ?: client.newWebSocket(request, listener)
         } catch (_: RuntimeException) {
             clearConnection(connection)
             return RelayConnectResult.Failed(RelayFailure.Transport("The relay socket could not be created"))
@@ -282,6 +298,13 @@ class RelayClient(
     fun send(envelopeJson: String): RelaySendResult {
         val current = session.get() ?: return RelaySendResult.Failed(RelayFailure.NotConnected)
         return try {
+            val macOverhead = limits.MAC_TAG_BASE64URL_LENGTH + 1
+            val maxFrameBytes = effectiveMaxFrameBytes()
+            val maxEnvelopeBytes = (maxFrameBytes - macOverhead).coerceAtLeast(0).toLong()
+            if (utf8ByteLengthExceeds(envelopeJson, maxEnvelopeBytes)) {
+                val frameBytes = utf8Length(envelopeJson) + macOverhead
+                return RelaySendResult.Failed(RelayFailure.OversizedFrame(frameBytes))
+            }
             // The outbound envelope is read by the same mapper as the inbound
             // one, so a frame that breaks the contract is never put on the
             // wire.
@@ -296,8 +319,8 @@ class RelayClient(
                 )
             }
             val envelopeBytes = envelopeJson.toByteArray(StandardCharsets.UTF_8)
-            val frameBytes = envelopeBytes.size + limits.MAC_TAG_BASE64URL_LENGTH + 1
-            if (limits.isOversized(frameBytes)) {
+            val frameBytes = envelopeBytes.size + macOverhead
+            if (isFrameOversized(frameBytes)) {
                 return RelaySendResult.Failed(RelayFailure.OversizedFrame(frameBytes))
             }
             val tag = RelayMac.sign(current.sendKey, envelopeBytes)
@@ -371,7 +394,7 @@ class RelayClient(
     private fun sendControlFrame(current: RelaySession, frameJson: String): RelaySendResult {
         val frameBytes = frameJson.toByteArray(StandardCharsets.UTF_8)
         val size = frameBytes.size + limits.MAC_TAG_BASE64URL_LENGTH + 1
-        if (limits.isOversized(size)) {
+        if (isFrameOversized(size)) {
             return RelaySendResult.Failed(RelayFailure.OversizedFrame(size))
         }
         val tag = RelayMac.sign(current.sendKey, frameBytes)
@@ -396,7 +419,7 @@ class RelayClient(
         if (connection !== currentConnection.get()) return
 
         val sizeBytes = utf8Length(text)
-        if (limits.isOversized(sizeBytes)) {
+        if (isFrameOversized(sizeBytes)) {
             fail(connection, RelayFailure.OversizedFrame(sizeBytes))
             return
         }
@@ -688,7 +711,7 @@ class RelayClient(
 
     private fun failureForCloseCode(code: Int): RelayFailure = when (code) {
         CLOSE_UNAUTHORIZED -> RelayFailure.AuthenticationFailed
-        CLOSE_MESSAGE_TOO_BIG -> RelayFailure.OversizedFrame(limits.MAX_FRAME_BYTES)
+        CLOSE_MESSAGE_TOO_BIG -> RelayFailure.OversizedFrame(effectiveMaxFrameBytes())
         CLOSE_PROTOCOL_ERROR -> RelayFailure.MalformedFrame("The relay reported a protocol error")
         else -> RelayFailure.ConnectionClosed(code)
     }

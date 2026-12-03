@@ -19,6 +19,11 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
+import com.inscopexlabs.gitana.gitbridge.core.limits.effectiveEndToEndDeadlineMillis
+import com.inscopexlabs.gitana.gitbridge.core.limits.effectiveExecutionDeadlineMillis
+import com.inscopexlabs.gitana.gitbridge.core.limits.exceedsRequestSizeLimit
+import com.inscopexlabs.gitana.gitbridge.core.limits.exceedsResponseSizeLimit
 import com.inscopexlabs.gitana.gitbridge.core.policy.PathNormalizationResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PathNormalizer
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
@@ -28,6 +33,8 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Request pipeline with B7 write serialization and the agent [RequestGuard] (S5).
@@ -59,6 +66,7 @@ class RequestPipeline(
     private val pathNormalizer: PathNormalizer = PathNormalizer(),
     private val sessionActiveProvider: () -> Boolean = { false },
     private val sessionExpiresAtMillisProvider: () -> Long? = { null },
+    private val resourceLimits: ResourceLimits = ResourceLimits.DEFAULT,
 ) {
 
     enum class TransitionOutcome {
@@ -169,6 +177,13 @@ class RequestPipeline(
         val validation = validateEnvelope(request)
         if (validation != null) return validation
 
+        if (exceedsRequestSizeLimit(request, resourceLimits.maxRequestBytes)) {
+            return PipelineResult.Reject(
+                "Request payload exceeds the ${resourceLimits.maxRequestBytes} byte ceiling",
+                ErrorCode.PAYLOAD_TOO_LARGE,
+            )
+        }
+
         val acceptedAtMillis = clock.nowMillis()
         if (request.isExpired(acceptedAtMillis)) {
             return PipelineResult.Expire("Request expired")
@@ -206,8 +221,22 @@ class RequestPipeline(
             return PipelineResult.Reject(admission.reason, admission.errorCode)
         }
 
-        if (request.isExpired(clock.nowMillis())) {
+        val effectiveSessionExpiry = listOfNotNull(
+            sessionExpiresAtMillisProvider(),
+            permit.sessionExpiresAtMillis,
+        ).minOrNull()
+        val e2eDeadlineMillis = resourceLimits.effectiveEndToEndDeadlineMillis(
+            request = request,
+            acceptedAtMillis = acceptedAtMillis,
+            sessionExpiresAtMillis = effectiveSessionExpiry,
+        )
+
+        val preAuthNow = clock.nowMillis()
+        if (request.isExpired(preAuthNow)) {
             return PipelineResult.Expire("Request expired")
+        }
+        if (preAuthNow >= e2eDeadlineMillis) {
+            return timeoutFail("Request exceeded end-to-end deadline before authorization", ExecutionState.NOT_STARTED)
         }
         when (transition(RequestState.AUTHORIZED)) {
             TransitionOutcome.APPLIED -> Unit
@@ -219,8 +248,12 @@ class RequestPipeline(
 
         if (policyDecision.requiresApproval || permit.requiresApproval) {
             currentCoroutineContext().ensureActive()
-            if (request.isExpired(clock.nowMillis())) {
+            val preApprovalNow = clock.nowMillis()
+            if (request.isExpired(preApprovalNow)) {
                 return PipelineResult.Expire("Request expired")
+            }
+            if (preApprovalNow >= e2eDeadlineMillis) {
+                return timeoutFail("Request exceeded end-to-end deadline before approval", ExecutionState.NOT_STARTED)
             }
             when (transition(RequestState.AWAITING_APPROVAL)) {
                 TransitionOutcome.APPLIED -> Unit
@@ -233,10 +266,7 @@ class RequestPipeline(
                 request = request,
                 reason = policyDecision.reason.ifBlank { "Every agent change needs approval" },
                 acceptedAtMillis = acceptedAtMillis,
-                sessionExpiresAtMillis = listOfNotNull(
-                    sessionExpiresAtMillisProvider(),
-                    permit.sessionExpiresAtMillis,
-                ).minOrNull(),
+                sessionExpiresAtMillis = effectiveSessionExpiry,
             )
             currentCoroutineContext().ensureActive()
             when (approvalResult) {
@@ -260,8 +290,20 @@ class RequestPipeline(
         }
 
         currentCoroutineContext().ensureActive()
-        if (request.isExpired(clock.nowMillis())) {
+        val execStartMillis = clock.nowMillis()
+        if (request.isExpired(execStartMillis)) {
             return PipelineResult.Expire("Request expired")
+        }
+        val dispatchDeadlineMillis = resourceLimits.effectiveExecutionDeadlineMillis(
+            executionStartedAtMillis = execStartMillis,
+            endToEndDeadlineMillis = e2eDeadlineMillis,
+            requestExpiresAtMillis = request.expiresAtMillis,
+        )
+        if (execStartMillis >= dispatchDeadlineMillis) {
+            return timeoutFail(
+                "Request exceeded end-to-end deadline before execution",
+                ExecutionState.NOT_STARTED,
+            )
         }
         val recheck = guard?.check(request, canonicalPath)
         if (recheck is GuardDecision.Deny) {
@@ -296,10 +338,45 @@ class RequestPipeline(
                 return PipelineResult.Reject("Request is no longer eligible for dispatch", ErrorCode.CONFLICT)
         }
 
+        val dispatchedToAdapter = AtomicBoolean(false)
+        val remainingExecMillis = dispatchDeadlineMillis - execStartMillis
         val dispatchResult = try {
-            dispatchWithWriteSerialization(request, canonicalPath, guard)
+            val completed = withTimeoutOrNull(remainingExecMillis) {
+                dispatchWithWriteSerialization(
+                    request = request,
+                    canonicalPath = canonicalPath,
+                    guard = guard,
+                    deadlineMillis = dispatchDeadlineMillis,
+                    dispatchedToAdapter = dispatchedToAdapter,
+                )
+            }
+            currentCoroutineContext().ensureActive()
+            completed ?: run {
+                if (dispatchedToAdapter.get() && request.operation.mutating) {
+                    return PipelineResult.OutcomeUnknown(
+                        "Execution timed out after mutating dispatch may have occurred",
+                        BridgeError(
+                            code = ErrorCode.OUTCOME_UNKNOWN,
+                            category = ErrorCategory.TRANSPORT,
+                            httpStatus = 504,
+                            retryable = false,
+                            executionState = ExecutionState.OUTCOME_UNKNOWN,
+                            message = "Execution timed out after mutating dispatch may have occurred",
+                        ),
+                    )
+                }
+                return timeoutFail(
+                    "Request exceeded execution deadline",
+                    if (dispatchedToAdapter.get()) ExecutionState.FAILED else ExecutionState.NOT_STARTED,
+                )
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (timeoutBeforeSend: DispatchTimeoutBeforeSend) {
+            return timeoutFail(
+                timeoutBeforeSend.message ?: "Request exceeded execution deadline before dispatch",
+                ExecutionState.NOT_STARTED,
+            )
         } catch (refused: DispatchRefused) {
             // Nothing was sent, so this is a known failure and not an unknown outcome.
             val errorCategory = when (refused.denial.errorCode) {
@@ -350,6 +427,21 @@ class RequestPipeline(
             )
         }
 
+        if (exceedsResponseSizeLimit(dispatchResult, resourceLimits.maxResponseBytes)) {
+            return PipelineResult.Fail(
+                "Response payload exceeds the ${resourceLimits.maxResponseBytes} byte ceiling",
+                ErrorCode.PAYLOAD_TOO_LARGE,
+                BridgeError(
+                    code = ErrorCode.PAYLOAD_TOO_LARGE,
+                    category = ErrorCategory.RESOURCE_LIMIT,
+                    httpStatus = 413,
+                    retryable = false,
+                    executionState = ExecutionState.FAILED,
+                    message = "Response payload exceeds the ${resourceLimits.maxResponseBytes} byte ceiling",
+                ),
+            )
+        }
+
         try {
             auditSink.record(request, dispatchResult, canonicalPath)
         } catch (cancelled: CancellationException) {
@@ -375,29 +467,31 @@ class RequestPipeline(
         request: RequestEnvelope,
         canonicalPath: String?,
         guard: RequestGuard?,
+        deadlineMillis: Long,
+        dispatchedToAdapter: AtomicBoolean,
     ): ToolResult = when (val args = request.arguments) {
         is WriteFileArgs -> writeCoordinator.serialize(
             repo = canonicalRepo(args.repo),
             path = requireNotNull(canonicalPath) { "Write path was not canonicalized" },
         ) {
-            dispatchChecked(request, canonicalPath, guard)
+            dispatchChecked(request, canonicalPath, guard, deadlineMillis, dispatchedToAdapter)
         }
 
         is DeleteFileArgs -> writeCoordinator.serialize(
             repo = canonicalRepo(args.repo),
             path = requireNotNull(canonicalPath) { "Delete path was not canonicalized" },
         ) {
-            dispatchChecked(request, canonicalPath, guard)
+            dispatchChecked(request, canonicalPath, guard, deadlineMillis, dispatchedToAdapter)
         }
 
         is CreateBranchArgs -> writeCoordinator.serialize(
             repo = canonicalRepo(args.repo),
             path = "@refs/heads/${args.newBranch.removePrefix("refs/heads/")}",
         ) {
-            dispatchChecked(request, canonicalPath, guard)
+            dispatchChecked(request, canonicalPath, guard, deadlineMillis, dispatchedToAdapter)
         }
 
-        else -> dispatchChecked(request, canonicalPath, guard)
+        else -> dispatchChecked(request, canonicalPath, guard, deadlineMillis, dispatchedToAdapter)
     }
 
     private fun canonicalRepo(rawRepo: String): String =
@@ -411,10 +505,16 @@ class RequestPipeline(
         request: RequestEnvelope,
         canonicalPath: String?,
         guard: RequestGuard?,
+        deadlineMillis: Long,
+        dispatchedToAdapter: AtomicBoolean,
     ): ToolResult {
         currentCoroutineContext().ensureActive()
-        if (request.isExpired(clock.nowMillis())) {
+        val nowMillis = clock.nowMillis()
+        if (request.isExpired(nowMillis)) {
             throw DispatchRefused(GuardDecision.Deny(ErrorCode.EXPIRED, "Request expired while waiting to dispatch"))
+        }
+        if (nowMillis >= deadlineMillis) {
+            throw DispatchTimeoutBeforeSend("Request exceeded deadline while waiting to dispatch")
         }
         if (guard != null) {
             val decision = try {
@@ -426,8 +526,25 @@ class RequestPipeline(
             }
             if (decision is GuardDecision.Deny) throw DispatchRefused(decision)
         }
-        return githubAdapter.dispatch(request, canonicalPath)
+        dispatchedToAdapter.set(true)
+        return githubAdapter.dispatch(request, canonicalPath, deadlineMillis)
     }
+
+    private fun timeoutFail(
+        message: String,
+        executionState: ExecutionState,
+    ): PipelineResult.Fail = PipelineResult.Fail(
+        reason = message,
+        errorCode = ErrorCode.TIMEOUT,
+        error = BridgeError(
+            code = ErrorCode.TIMEOUT,
+            category = ErrorCategory.TRANSPORT,
+            httpStatus = 504,
+            retryable = false,
+            executionState = executionState,
+            message = message,
+        ),
+    )
 
     private fun validateEnvelope(request: RequestEnvelope): PipelineResult.Reject? {
         if (!request.contractVersion.isCompatibleWith(ContractVersion.CURRENT)) {
@@ -470,11 +587,18 @@ class RequestPipeline(
     }
 
     private class DispatchRefused(val denial: GuardDecision.Deny) : RuntimeException(denial.reason)
+    private class DispatchTimeoutBeforeSend(message: String) : RuntimeException(message)
 }
 
 /** Implemented by the GitHub adapter module. */
 interface GitHubAdapter {
     suspend fun dispatch(request: RequestEnvelope, canonicalPath: String?): ToolResult
+
+    suspend fun dispatch(
+        request: RequestEnvelope,
+        canonicalPath: String?,
+        deadlineMillis: Long,
+    ): ToolResult = dispatch(request, canonicalPath)
 }
 
 /**

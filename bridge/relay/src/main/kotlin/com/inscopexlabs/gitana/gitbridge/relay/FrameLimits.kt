@@ -1,6 +1,8 @@
 // bridge/relay/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/relay/FrameLimits.kt
 package com.inscopexlabs.gitana.gitbridge.relay
 
+import com.inscopexlabs.gitana.gitbridge.core.limits.DefaultResourceLimits
+
 /**
  * Standard 1 – Stage 1: The frame ceiling, the relay message lifetime and the
  *                       sequence window are named constants, so the transport
@@ -25,13 +27,14 @@ object FrameLimits {
      * The ceiling covers the whole frame as it arrives, including the
      * per-message MAC prefix.
      */
-    const val MAX_FRAME_BYTES: Int = 1_048_576
+    const val MAX_FRAME_BYTES: Int = DefaultResourceLimits.DEFAULT_MAX_FRAME_BYTES
 
     /**
      * Maximum lifetime of a relay message, in seconds
      * (`DV-RTB-RELAY-EXPIRY-S`).
      */
-    const val RELAY_REQUEST_EXPIRY_SECONDS: Int = 300
+    const val RELAY_REQUEST_EXPIRY_SECONDS: Int =
+        (DefaultResourceLimits.DEFAULT_RELAY_APPROVAL_WINDOW_MILLIS / 1_000L).toInt()
 
     /**
      * Accepted relay sequence window, in sequence numbers
