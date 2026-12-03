@@ -2,6 +2,7 @@
 package com.inscopexlabs.gitana.gitbridge.core.policy
 
 import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -88,6 +89,28 @@ data class PolicyConfig(
                     "Unknown confirmation rule operation '${rule.operation}'",
                 )
             }
+        }
+        if (resourceLimits.maxRequestBytes <= 0L ||
+            resourceLimits.maxResponseBytes <= 0L ||
+            resourceLimits.maxFrameBytes <= 0 ||
+            resourceLimits.maxInFlightOperations <= 0 ||
+            resourceLimits.maxLocalHttpConcurrency <= 0 ||
+            resourceLimits.localRateLimitPerMinute <= 0 ||
+            resourceLimits.connectTimeoutMillis <= 0L ||
+            resourceLimits.githubRequestTimeoutMillis <= 0L ||
+            resourceLimits.localRequestTimeoutMillis <= 0L ||
+            resourceLimits.relayApprovalWindowMillis <= 0L ||
+            resourceLimits.localApprovalWindowMillis <= 0L ||
+            resourceLimits.executionTimeoutMillis <= 0L ||
+            resourceLimits.relayEndToEndDeadlineMillis <= 0L ||
+            resourceLimits.localEndToEndDeadlineMillis <= 0L ||
+            resourceLimits.backoffInitialMillis <= 0L ||
+            resourceLimits.backoffMaxMillis < resourceLimits.backoffInitialMillis ||
+            !resourceLimits.backoffMultiplier.isFinite() ||
+            resourceLimits.backoffMultiplier <= 1.0 ||
+            resourceLimits.backoffMaxAttempts <= 0
+        ) {
+            return PolicyConfigValidationResult.Invalid("Invalid resourceLimits configuration")
         }
         return PolicyConfigValidationResult.Valid
     }
@@ -218,33 +241,5 @@ class InMemoryPolicyConfigSource(
         }
         current = config
         PolicyConfigLoadResult.Ok(current)
-    }
-}
-
-/**
- * Policy-level resource caps carried by [PolicyConfig].
- *
- * Distinct from the runtime [com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits]
- * interface (B10 / Appendix D). This type is the durable, operator-editable
- * snapshot of the limits that PolicyConfig persists via PolicyDataStore.
- * B10 will later align the runtime enforcement values with the numbers stored here.
- */
-data class ResourceLimits(
-    val maxRequestBytes: Long = 64L * 1024,
-    val maxFilesPerRequest: Int = 100,
-    val maxConcurrentRequests: Int = 4,
-    val maxUploadBytes: Long = 16L * 1024 * 1024,
-    val maxDispatchDurationSeconds: Long = 120,
-) {
-    init {
-        require(maxRequestBytes > 0)            { "maxRequestBytes must be > 0" }
-        require(maxFilesPerRequest > 0)         { "maxFilesPerRequest must be > 0" }
-        require(maxConcurrentRequests > 0)      { "maxConcurrentRequests must be > 0" }
-        require(maxUploadBytes > 0)             { "maxUploadBytes must be > 0" }
-        require(maxDispatchDurationSeconds > 0) { "maxDispatchDurationSeconds must be > 0" }
-    }
-
-    companion object {
-        val DEFAULT = ResourceLimits()
     }
 }
