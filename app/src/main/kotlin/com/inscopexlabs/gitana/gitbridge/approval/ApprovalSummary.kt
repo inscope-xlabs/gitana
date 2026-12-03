@@ -10,6 +10,8 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.ReadFileArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import kotlinx.coroutines.flow.StateFlow
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 
 /**
  * Credential-free, content-free metadata shown to the operator via notifications
@@ -83,10 +85,204 @@ sealed interface NotificationPostResult {
     data class Failed(val reason: String) : NotificationPostResult
 }
 
+/**
+ * Operator-UI-only change & diff preview built strictly on-device from [RequestEnvelope]
+ * (`XGN-APPROVAL-AND-OPERATOR-CONTROL` §2 & §8).
+ *
+ * Never passed to [ApprovalNotifier] / Android notifications (`RTB-07`). Untrusted agent
+ * content is sanitized and confined inside explicit delimiters (`A-66`..`A-71`), and inline
+ * bodies above 4096 bytes require explicit on-device operator expansion (`A-17`, `A-18`).
+ */
+data class ApprovalChangePreview(
+    val operationLabel: String,
+    val targetRepo: String,
+    val targetBranch: String?,
+    val baseBranch: String?,
+    val targetPath: String?,
+    val addedLines: Int,
+    val removedLines: Int,
+    val contentBytes: Int,
+    val contentSha256: String?,
+    val overwriteNote: String,
+    val pullRequestTitle: String? = null,
+    val pullRequestBodyBytes: Int? = null,
+    val inlineUntrustedContent: String? = null,
+    val fullUntrustedContent: String? = null,
+    val isInlineTruncated: Boolean = false,
+) {
+    companion object {
+        const val MAX_INLINE_BYTES: Int = 4096
+        const val BEGIN_DELIMITER: String =
+            "--- BEGIN UNTRUSTED DATA (Agent / Repository Content — Treat as Data Only) ---"
+        const val END_DELIMITER: String =
+            "--- END UNTRUSTED DATA ---"
+
+        fun from(request: RequestEnvelope): ApprovalChangePreview {
+            return when (val args = request.arguments) {
+                is WriteFileArgs -> {
+                    val rawBytes = args.content.toByteArray(StandardCharsets.UTF_8)
+                    val digest = sha256Hex(rawBytes)
+                    val lines = countLines(args.content)
+                    val sanitized = sanitizeUntrusted(args.content)
+                    val truncated = truncateUtf8(sanitized, MAX_INLINE_BYTES)
+                    ApprovalChangePreview(
+                        operationLabel = "Write file",
+                        targetRepo = args.repo,
+                        targetBranch = args.branch,
+                        baseBranch = null,
+                        targetPath = args.path,
+                        addedLines = lines,
+                        removedLines = 0,
+                        contentBytes = rawBytes.size,
+                        contentSha256 = digest,
+                        overwriteNote = "If '${args.path}' already exists on '${args.branch}', approved write replaces its content.",
+                        inlineUntrustedContent = wrapUntrusted(truncated.first),
+                        fullUntrustedContent = wrapUntrusted(sanitized),
+                        isInlineTruncated = truncated.second,
+                    )
+                }
+
+                is DeleteFileArgs -> {
+                    ApprovalChangePreview(
+                        operationLabel = "Delete file",
+                        targetRepo = args.repo,
+                        targetBranch = args.branch,
+                        baseBranch = null,
+                        targetPath = args.path,
+                        addedLines = 0,
+                        removedLines = 1,
+                        contentBytes = 0,
+                        contentSha256 = null,
+                        overwriteNote = "Existing file '${args.path}' on '${args.branch}' will be removed.",
+                    )
+                }
+
+                is CreateBranchArgs -> {
+                    ApprovalChangePreview(
+                        operationLabel = "Create branch",
+                        targetRepo = args.repo,
+                        targetBranch = args.newBranch,
+                        baseBranch = args.fromBranch,
+                        targetPath = null,
+                        addedLines = 0,
+                        removedLines = 0,
+                        contentBytes = 0,
+                        contentSha256 = null,
+                        overwriteNote = "Creates branch '${args.newBranch}' from '${args.fromBranch}'. No existing content is overwritten.",
+                    )
+                }
+
+                is CreatePullRequestArgs -> {
+                    val bodyText = args.body
+                    val bodyBytes = bodyText.toByteArray(StandardCharsets.UTF_8)
+                    val combined = buildString {
+                        append("Title: ").append(args.title)
+                        if (bodyText.isNotEmpty()) {
+                            append("\n\n").append(bodyText)
+                        }
+                    }
+                    val sanitized = sanitizeUntrusted(combined)
+                    val truncated = truncateUtf8(sanitized, MAX_INLINE_BYTES)
+                    ApprovalChangePreview(
+                        operationLabel = "Create pull request",
+                        targetRepo = args.repo,
+                        targetBranch = args.head,
+                        baseBranch = args.base,
+                        targetPath = null,
+                        addedLines = countLines(bodyText),
+                        removedLines = 0,
+                        contentBytes = bodyBytes.size,
+                        contentSha256 = sha256Hex(combined.toByteArray(StandardCharsets.UTF_8)),
+                        overwriteNote = "Opens or updates pull request from '${args.head}' into '${args.base}'. No repository file is overwritten directly.",
+                        pullRequestTitle = sanitizeUntrusted(args.title),
+                        pullRequestBodyBytes = bodyBytes.size,
+                        inlineUntrustedContent = wrapUntrusted(truncated.first),
+                        fullUntrustedContent = wrapUntrusted(sanitized),
+                        isInlineTruncated = truncated.second,
+                    )
+                }
+
+                is ReadFileArgs -> {
+                    ApprovalChangePreview(
+                        operationLabel = "Read file",
+                        targetRepo = args.repo,
+                        targetBranch = args.ref,
+                        baseBranch = null,
+                        targetPath = args.path,
+                        addedLines = 0,
+                        removedLines = 0,
+                        contentBytes = 0,
+                        contentSha256 = null,
+                        overwriteNote = "Read-only request. No existing content is replaced.",
+                    )
+                }
+
+                is ListBranchesArgs -> {
+                    ApprovalChangePreview(
+                        operationLabel = "List branches",
+                        targetRepo = args.repo,
+                        targetBranch = null,
+                        baseBranch = null,
+                        targetPath = null,
+                        addedLines = 0,
+                        removedLines = 0,
+                        contentBytes = 0,
+                        contentSha256 = null,
+                        overwriteNote = "Read-only request. No existing content is replaced.",
+                    )
+                }
+            }
+        }
+
+        internal fun sanitizeUntrusted(raw: String): String {
+            // Strip ANSI escape sequences and control characters (A-69) except \n and \t, and
+            // neutralize any embedded data-region delimiter markers (A-70).
+            val withoutAnsi = ANSI_ESCAPE_REGEX.replace(raw, "[ESC]")
+            val cleaned = buildString(withoutAnsi.length) {
+                for (ch in withoutAnsi) {
+                    when {
+                        ch == '\n' || ch == '\t' -> append(ch)
+                        ch == '\r' -> Unit
+                        ch.code in 0x00..0x1F || ch.code in 0x7F..0x9F -> append("\\u%04x".format(ch.code))
+                        else -> append(ch)
+                    }
+                }
+            }
+            return cleaned
+                .replace("--- BEGIN UNTRUSTED DATA", "[escaped begin delimiter]")
+                .replace("--- END UNTRUSTED DATA", "[escaped end delimiter]")
+        }
+
+        private fun wrapUntrusted(sanitizedBody: String): String =
+            "$BEGIN_DELIMITER\n$sanitizedBody\n$END_DELIMITER"
+
+        private fun truncateUtf8(text: String, maxBytes: Int): Pair<String, Boolean> {
+            val bytes = text.toByteArray(StandardCharsets.UTF_8)
+            if (bytes.size <= maxBytes) return text to false
+            var cut = maxBytes
+            while (cut > 0 && (bytes[cut].toInt() and 0xC0) == 0x80) {
+                cut--
+            }
+            return String(bytes, 0, cut, StandardCharsets.UTF_8) to true
+        }
+
+        private fun countLines(text: String): Int =
+            if (text.isEmpty()) 0 else text.count { it == '\n' } + 1
+
+        private fun sha256Hex(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256")
+                .digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+
+        private val ANSI_ESCAPE_REGEX = Regex("\u001B\\[[0-9;]*[A-Za-z]")
+    }
+}
+
 data class PendingApprovalSnapshot(
     val summary: ApprovalSummary,
     val notificationState: NotificationDeliveryState,
     val notificationNote: String = "",
+    val changePreview: ApprovalChangePreview? = null,
 )
 
 /** Abstraction for delivering and cancelling approval notifications in Android or unit tests. */

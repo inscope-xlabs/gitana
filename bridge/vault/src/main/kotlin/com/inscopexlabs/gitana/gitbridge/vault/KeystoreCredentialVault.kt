@@ -69,6 +69,19 @@ class KeystoreCredentialVault(
         return buffer.use(block)
     }
 
+    /**
+     * Reads a copy of the stored secret for [credentialClass], or returns `null` when
+     * missing or corrupted. Callers own the returned array and MUST wipe it immediately.
+     */
+    fun readForTransport(credentialClass: CredentialClass): CharArray? {
+        val buffer = try {
+            blobs.load(aliasOf(credentialClass))
+        } catch (_: VaultException) {
+            null
+        } ?: return null
+        return buffer.use { it.copyOf() }
+    }
+
     override fun verify(credentialClass: CredentialClass, presented: CharArray): Boolean {
         val buffer = try {
             blobs.load(aliasOf(credentialClass))

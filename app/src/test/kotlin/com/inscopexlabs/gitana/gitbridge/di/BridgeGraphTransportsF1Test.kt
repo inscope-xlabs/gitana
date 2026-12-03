@@ -51,7 +51,12 @@ class BridgeGraphTransportsF1Test {
         AndroidPolicySnapshotStore.storageFile(context).delete()
     }
 
-    private fun readRequest(requestId: String, principal: Principal, repo: String): RequestEnvelope {
+    private fun readRequest(
+        requestId: String,
+        principal: Principal,
+        repo: String,
+        ref: String = "main",
+    ): RequestEnvelope {
         val now = System.currentTimeMillis()
         return RequestEnvelope(
             contractVersion = ContractVersion.CURRENT,
@@ -60,7 +65,7 @@ class BridgeGraphTransportsF1Test {
             expiresAtMillis = now + 60_000L,
             principal = principal,
             operation = ToolOperation.READ_FILE,
-            arguments = ReadFileArgs(repo, "README.md", "main"),
+            arguments = ReadFileArgs(repo, "README.md", ref),
         )
     }
 
@@ -160,14 +165,18 @@ class BridgeGraphTransportsF1Test {
                 assertTrue(graph.savePolicyConfig(allowed) is PolicyConfigLoadResult.Ok)
 
                 val response = graph.relayBinding.bridge.submit(
-                    readRequest("req-f1-joined", Principal("relay-agent:f1", TransportKind.RELAY), "example-org/sandbox"),
+                    readRequest(
+                        "req-f1-joined",
+                        Principal("relay-agent:f1", TransportKind.RELAY),
+                        "example-org/sandbox",
+                        ref = "feature/f1",
+                    ),
                     permitGuard,
                 )
 
-                // Before F1 this failed with "GitHub adapter is not wired in BridgeGraph.". Now the call
-                // reaches the GitHub client, which asks the credential store (F3) for a token and is
-                // refused, so nothing is sent to GitHub.
-                assertEquals(ErrorCode.NOT_IMPLEMENTED, response.error?.code)
+                // Now the call reaches the GitHub client, which asks the Keystore-backed
+                // credential vault for a PAT and fails closed with AUTH_FAILED when unprovisioned.
+                assertEquals(ErrorCode.AUTH_FAILED, response.error?.code)
                 assertNotEquals(RequestState.SUCCEEDED, response.state)
             } finally {
                 graph.close()

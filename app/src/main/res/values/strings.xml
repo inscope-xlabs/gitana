@@ -1,15 +1,65 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Gitana Tool Bridge</string>
+
+    <!-- Notifications & Foreground Service -->
     <string name="approval_channel_name">Tool Approval Requests</string>
     <string name="approval_channel_description">Notifications for GitHub bridge operations waiting for operator approval.</string>
     <string name="approval_action_approve">Approve</string>
     <string name="approval_action_decline">Decline</string>
-    <string name="nav_status">Status</string>
+    <string name="service_channel_name">Bridge Foreground Service</string>
+    <string name="service_channel_description">Persistent status for the active loopback and relay bridge listeners.</string>
+    <string name="service_notification_title">Gitana Tool Bridge Active</string>
+    <string name="service_notification_summary">Local HTTP: %1$s • Relay: %2$s</string>
+    <string name="service_action_stop">Stop Bridge</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_status">Workspace</string>
     <string name="nav_approvals">Approvals</string>
+    <string name="nav_setup">Setup</string>
+    <string name="nav_audit">Audit</string>
+
+    <!-- Approvals -->
     <string name="approvals_title">Pending Approvals</string>
     <string name="approvals_empty_title">No pending approvals</string>
     <string name="approvals_empty_subtitle">Operations that require confirmation or active-session authorization will appear here.</string>
     <string name="approvals_notification_permission_missing">Notification permission is off. Pending requests remain available here.</string>
     <string name="approvals_enable_notifications">Enable Notifications</string>
+    <string name="approvals_preview_heading">Change Summary</string>
+    <string name="approvals_untrusted_heading">Untrusted Agent Content (Data Only)</string>
+    <string name="approvals_expand_content">Show Full Content</string>
+    <string name="approvals_collapse_content">Show Truncated Summary</string>
+
+    <!-- Status / Workspace -->
+    <string name="status_title">Bridge Workspace</string>
+    <string name="service_card_title">Bridge Listeners</string>
+    <string name="service_start">Start Bridge</string>
+    <string name="service_stop">Stop Bridge</string>
+    <string name="service_manual_restart_note">User-started only (START_NOT_STICKY). Force-stopping in Android Settings stops everything until started again.</string>
+
+    <!-- Setup / Credentials / Policy -->
+    <string name="setup_title">Setup &amp; Policy</string>
+    <string name="setup_tab_credentials">Credentials &amp; Relay</string>
+    <string name="setup_tab_policy">Policy &amp; Allow-List</string>
+    <string name="setup_tab_diagnostics">Self-Test</string>
+    <string name="setup_pat_save">Store PAT in Vault</string>
+    <string name="setup_pat_revoke">Revoke PAT</string>
+    <string name="setup_repo_add">Add Repository</string>
+    <string name="setup_relay_save">Save Relay Settings</string>
+    <string name="setup_relay_generate_secret">Generate Device Secret</string>
+    <string name="setup_relay_rotate_secret">Rotate Device Secret</string>
+    <string name="setup_relay_revoke_secret">Revoke Device Secret</string>
+    <string name="setup_run_selftest">Run Self-Test</string>
+
+    <!-- Audit -->
+    <string name="audit_title">Audit History</string>
+    <string name="audit_retention_notice">Retention: 30 days. Metadata only — never file contents, request bodies, or credentials.</string>
+    <string name="audit_clear_action">Clear Audit</string>
+    <string name="audit_refresh_action">Refresh</string>
+    <string name="audit_empty_title">No audit records yet</string>
+    <string name="audit_empty_subtitle">Accepted requests, policy refusals, approval decisions, and bootstrap writes are recorded here.</string>
+    <string name="audit_clear_dialog_title">Clear Audit History?</string>
+    <string name="audit_clear_dialog_body">This permanently removes all stored audit metadata events from the device database.</string>
+    <string name="audit_clear_confirm">Clear All</string>
+    <string name="audit_clear_cancel">Cancel</string>
 </resources>

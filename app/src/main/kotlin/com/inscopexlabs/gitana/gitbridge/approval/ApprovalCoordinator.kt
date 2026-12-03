@@ -44,6 +44,7 @@ class ApprovalCoordinator(
 
     private class PendingEntry(
         val summary: ApprovalSummary,
+        val changePreview: ApprovalChangePreview,
         val decision: CompletableDeferred<ApprovalResult> = CompletableDeferred(),
     ) {
         private val resolved = AtomicBoolean(false)
@@ -70,6 +71,7 @@ class ApprovalCoordinator(
             summary = summary,
             notificationState = notificationState,
             notificationNote = notificationNote,
+            changePreview = changePreview,
         )
     }
 
@@ -135,7 +137,8 @@ class ApprovalCoordinator(
             acceptedAtMillis = acceptedAtMillis,
             deadlineMillis = deadlineMillis,
         )
-        val entry = PendingEntry(summary = summary)
+        val changePreview = ApprovalChangePreview.from(request)
+        val entry = PendingEntry(summary = summary, changePreview = changePreview)
 
         // Never overwrite an already-live waiter for the same requestId.
         val existing = pending.putIfAbsent(request.requestId, entry)

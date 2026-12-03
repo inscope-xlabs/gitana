@@ -33,6 +33,7 @@ enum class PlanIssueCode {
     INVALID_PATH,
     PROTECTED_PATH,
     LIMIT_OUT_OF_RANGE,
+    FORBIDDEN_REQUIRED_OPERATION,
 }
 
 /** One refusal, located by [field]. [message] contains no task content. */
@@ -159,6 +160,18 @@ class SessionPlanBuilder(private val pathNormalizer: PathNormalizer = PathNormal
                 "baseBranch",
                 "The base branch must be a valid branch name other than the task branch.",
                 ErrorCode.VALIDATION_FAILED,
+            )
+        }
+
+        // P1: bootstrap commits TASK.md on a new task branch, so a task that forbids write_file or
+        // create_branch fails closed here before planning or bootstrap can run.
+        val forbiddenRequired = listOf(ToolOperation.WRITE_FILE.wireName, ToolOperation.CREATE_BRANCH.wireName)
+            .filter { it in core.authority.forbiddenOperations }
+        if (forbiddenRequired.isNotEmpty()) {
+            add(
+                PlanIssueCode.FORBIDDEN_REQUIRED_OPERATION,
+                "authority.forbiddenOperations",
+                "Bootstrap requires ${forbiddenRequired.joinToString(" and ")}, which the task forbids. Edit the task to allow bootstrap.",
             )
         }
 

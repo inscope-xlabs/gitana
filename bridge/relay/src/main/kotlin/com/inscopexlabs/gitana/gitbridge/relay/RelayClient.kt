@@ -58,7 +58,7 @@ import okio.ByteString
  */
 class RelayClient(
     private val httpClient: OkHttpClient,
-    private val config: RelayConfig,
+    private val configProvider: () -> RelayConfig,
     private val credentialSource: RelayCredentialSource,
     private val clock: ClockPort,
     private val random: RelayRandom,
@@ -66,25 +66,78 @@ class RelayClient(
     mapper: RelayEnvelopeMapper? = null,
     replayGuard: ReplayGuard? = null,
 ) {
+    constructor(
+        httpClient: OkHttpClient,
+        config: RelayConfig,
+        credentialSource: RelayCredentialSource,
+        clock: ClockPort,
+        random: RelayRandom,
+        limits: FrameLimits = FrameLimits,
+        mapper: RelayEnvelopeMapper? = null,
+        replayGuard: ReplayGuard? = null,
+    ) : this(
+        httpClient = httpClient,
+        configProvider = { config },
+        credentialSource = credentialSource,
+        clock = clock,
+        random = random,
+        limits = limits,
+        mapper = mapper,
+        replayGuard = replayGuard,
+    )
+
+    private val customMapper: RelayEnvelopeMapper? = mapper
+
+    @Volatile
+    private var lastMapperDeviceId: String? = null
+
+    @Volatile
+    private var cachedDynamicMapper: RelayEnvelopeMapper? = null
 
     /**
      * The frame mapper (E4). It is the only place a relay frame is read, so
      * a frame that breaks the envelope contract never reaches the adapter.
      */
-    private val envelopeMapper: RelayEnvelopeMapper =
-        mapper ?: RelayEnvelopeMapper(clock = clock, expectedDeviceId = config.deviceId)
+    private fun currentMapper(config: RelayConfig): RelayEnvelopeMapper {
+        customMapper?.let { return it }
+        val existing = cachedDynamicMapper
+        if (existing != null && lastMapperDeviceId == config.deviceId) {
+            return existing
+        }
+        return RelayEnvelopeMapper(clock = clock, expectedDeviceId = config.deviceId).also {
+            cachedDynamicMapper = it
+            lastMapperDeviceId = config.deviceId
+        }
+    }
 
     /** The replay guard (E4). It owns the accepted sequence numbers. */
     private val guard: ReplayGuard = replayGuard ?: ReplayGuard(clock = clock)
+
+    @Volatile
+    private var cachedSocketConfig: Pair<Int, Int>? = null
+
+    @Volatile
+    private var cachedWebSocketClient: OkHttpClient? = null
 
     /**
      * The injected client is derived, never mutated: the copy carries the
      * protocol heartbeat and the connect timeout this configuration asks for.
      */
-    private val webSocketClient: OkHttpClient = httpClient.newBuilder()
-        .pingInterval(config.pingIntervalSeconds.toLong(), TimeUnit.SECONDS)
-        .connectTimeout(config.connectTimeoutSeconds.toLong(), TimeUnit.SECONDS)
-        .build()
+    private fun currentWebSocketClient(config: RelayConfig): OkHttpClient {
+        val signature = config.pingIntervalSeconds to config.connectTimeoutSeconds
+        val existing = cachedWebSocketClient
+        if (existing != null && cachedSocketConfig == signature) {
+            return existing
+        }
+        return httpClient.newBuilder()
+            .pingInterval(config.pingIntervalSeconds.toLong(), TimeUnit.SECONDS)
+            .connectTimeout(config.connectTimeoutSeconds.toLong(), TimeUnit.SECONDS)
+            .build()
+            .also {
+                cachedWebSocketClient = it
+                cachedSocketConfig = signature
+            }
+    }
 
     private val events = Channel<RelayClientEvent>(EVENT_BUFFER)
 
@@ -114,6 +167,7 @@ class RelayClient(
      *   [RelayConnectResult.Failed] with a typed failure. Never throws.
      */
     suspend fun connect(): RelayConnectResult {
+        val config = configProvider()
         val validation = config.validate()
         if (validation is RelayConfigValidation.Invalid) {
             return RelayConnectResult.Failed(RelayFailure.ConfigurationInvalid(validation.reason))
@@ -186,7 +240,7 @@ class RelayClient(
         }
 
         val socket = try {
-            webSocketClient.newWebSocket(request, RelayListener(connection))
+            currentWebSocketClient(config).newWebSocket(request, RelayListener(connection))
         } catch (_: RuntimeException) {
             clearConnection(connection)
             return RelayConnectResult.Failed(RelayFailure.Transport("The relay socket could not be created"))
@@ -231,7 +285,7 @@ class RelayClient(
             // The outbound envelope is read by the same mapper as the inbound
             // one, so a frame that breaks the contract is never put on the
             // wire.
-            val parsed = envelopeMapper.parse(envelopeJson)
+            val parsed = currentMapper(configProvider()).parse(envelopeJson)
             if (parsed is RelayFrameResult.Rejected) {
                 return RelaySendResult.Failed(failureForRejection(parsed))
             }
@@ -371,7 +425,8 @@ class RelayClient(
      * hello's own MAC. Nothing is accepted before that check passes.
      */
     private fun establishSession(connection: Connection, tagText: String, envelopeText: String) {
-        val parsed = envelopeMapper.parse(envelopeText)
+        val config = configProvider()
+        val parsed = currentMapper(config).parse(envelopeText)
         if (parsed is RelayFrameResult.Rejected) {
             fail(connection, failureForRejection(parsed))
             return
@@ -452,7 +507,7 @@ class RelayClient(
      * three never reaches the adapter.
      */
     private fun deliverEnvelope(connection: Connection, envelopeText: String) {
-        val parsed = envelopeMapper.parse(envelopeText)
+        val parsed = currentMapper(configProvider()).parse(envelopeText)
         if (parsed is RelayFrameResult.Rejected) {
             fail(connection, failureForRejection(parsed))
             return

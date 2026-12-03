@@ -19,10 +19,16 @@ import java.net.URI
  * means the frame was sent; the relay does not acknowledge it. Plan tasks S4 and E2.
  */
 class RelaySessionCredentialIssuer(
-    private val config: RelayConfig,
+    private val configProvider: () -> RelayConfig,
     private val clock: ClockPort,
     private val register: (lifetimeMillis: Long) -> RelayCapabilityResult,
 ) : SessionCredentialIssuer {
+
+    constructor(
+        config: RelayConfig,
+        clock: ClockPort,
+        register: (lifetimeMillis: Long) -> RelayCapabilityResult,
+    ) : this({ config }, clock, register)
 
     override fun issue(sessionExpiresAtMillis: Long): CredentialIssue =
         try {
@@ -32,6 +38,7 @@ class RelaySessionCredentialIssuer(
         }
 
     private fun issueChecked(sessionExpiresAtMillis: Long): CredentialIssue {
+        val config = configProvider()
         if (config.validate() !is RelayConfigValidation.Valid) {
             return CredentialIssue.Failed("The relay is not configured.", retryable = false)
         }
