@@ -723,6 +723,21 @@ pause, revoke, audit view, and the foreground service that keeps both paths aliv
 > hold the reconciler, so `OutcomeReconciliationB9Test` did not compile and the unknown outcome was
 > never resolved. See the B9 note above.
 
+>
+> **F5 launch status (3 December 2026).** Every operator screen the plan lists is now reachable from the launch
+> shell, in five tabs: Workspace (service health, start and stop of the `specialUse` foreground service, which
+> nothing started before), Session (task entry, plan review and approval, bootstrap status, the handover to copy
+> through the sensitive clipboard, pairing confirmation, pause, resume, revoke), Approvals (request approval with
+> diff), Audit (history, retention notice, clear) and Setup (credentials, repository allow-list, relay, self-test).
+> `GraphSetupPort`, `GraphAuditPort` and `GraphSessionFlowPort` bind the screens to the one `BridgeGraph`. Tests:
+> `SessionFlowViewModelTest` and `BridgeNavHostLaunchTest`; written, CI result on the PR. Still open for F5 and
+> not claimed here: the task form builds one fixed contract shape (pull-request deliverable, human review), so
+> richer task entry and "edit the task (new slug)" after a collision (P2) are not built; the session screen
+> polls on demand (Refresh) rather than on a timer; pairing is confirmed by the operator comparing the code, with no
+> in-app entry of an agent-supplied code; `SessionService.expireDue` is still not called on a timer by the service;
+> the handover is the credential's `handover` string as issued, so the exact URL or bearer layout is whatever the
+> issuer produces; nothing has been run on a device, so "visible on launch" is shown by Robolectric Compose tests only.
+
 ---
 
 ## Phase G: Verification and close-out

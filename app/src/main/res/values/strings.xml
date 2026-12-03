@@ -16,6 +16,30 @@
     <!-- Bottom Navigation -->
     <string name="nav_status">Workspace</string>
     <string name="nav_approvals">Approvals</string>
+    <string name="status_service_running">Bridge service is running.</string>
+    <string name="status_service_stopped">Bridge service is stopped. Start it to accept agent connections.</string>
+    <string name="status_start">Start bridge</string>
+    <string name="status_stop">Stop bridge</string>
+    <string name="nav_session">Session</string>
+    <string name="session_title">Session</string>
+    <string name="session_task_entry_help">Describe the task. The agent will be limited to one branch and one folder in the repository you name.</string>
+    <string name="session_task_id">Task id</string>
+    <string name="session_task_repository">Repository (owner/name)</string>
+    <string name="session_task_title">Title</string>
+    <string name="session_task_objective">Objective</string>
+    <string name="session_task_submit">Review plan</string>
+    <string name="session_plan_heading">Session plan</string>
+    <string name="session_plan_approve">Approve and start</string>
+    <string name="session_plan_reject">Discard</string>
+    <string name="session_handover_help">Copy the handover and give it to the agent. It is shown only once and is not kept after you copy it.</string>
+    <string name="session_handover_copy">Copy handover</string>
+    <string name="session_pairing_help">When the agent shows this code, confirm it matches.</string>
+    <string name="session_pairing_confirm">Confirm pairing</string>
+    <string name="session_pause">Pause</string>
+    <string name="session_resume">Resume</string>
+    <string name="session_revoke">Revoke</string>
+    <string name="session_refresh">Refresh</string>
+    <string name="session_new_task">New task</string>
     <string name="nav_setup">Setup</string>
     <string name="nav_audit">Audit</string>
 

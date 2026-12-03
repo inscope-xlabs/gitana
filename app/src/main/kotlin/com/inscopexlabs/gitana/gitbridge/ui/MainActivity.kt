@@ -5,6 +5,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.inscopexlabs.gitana.gitbridge.BridgeApplication
+import com.inscopexlabs.gitana.gitbridge.di.GraphAuditPort
+import com.inscopexlabs.gitana.gitbridge.di.GraphSessionFlowPort
+import com.inscopexlabs.gitana.gitbridge.di.GraphSetupPort
+import com.inscopexlabs.gitana.gitbridge.service.AndroidServiceControl
+import com.inscopexlabs.gitana.gitbridge.ui.common.AndroidSensitiveClipboardCopier
 import com.inscopexlabs.gitana.gitbridge.ui.navigation.BridgeNavHost
 import com.inscopexlabs.gitana.gitbridge.ui.theme.BridgeTheme
 
@@ -26,11 +31,20 @@ class MainActivity : ComponentActivity() {
         // The manifest declares BridgeApplication, so the graph is present. When
         // it is not, the screen stays empty rather than showing an approvals
         // list that no coordinator would ever resolve.
-        val decider = (application as? BridgeApplication)?.bridgeGraph?.approvalCoordinator
+        val graph = (application as? BridgeApplication)?.bridgeGraph
+        val copier = AndroidSensitiveClipboardCopier(this)
         setContent {
             BridgeTheme {
-                if (decider != null) {
-                    BridgeNavHost(approvalDecider = decider)
+                if (graph != null) {
+                    BridgeNavHost(
+                        approvalDecider = graph.approvalCoordinator,
+                        auditPort = GraphAuditPort(graph),
+                        setupPort = GraphSetupPort(graph),
+                        sessionFlowPort = GraphSessionFlowPort(graph),
+                        serviceHealth = graph.bridgeServiceController.health,
+                        serviceControl = AndroidServiceControl(this),
+                        clipboardCopier = copier,
+                    )
                 }
             }
         }
