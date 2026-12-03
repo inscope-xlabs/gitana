@@ -7,6 +7,10 @@ import androidx.room.Query
 
 /**
  * Room DAO for bounded request lifecycle metadata (`RTB-07`, `RTB-D26`).
+ *
+ * Standard 1 – Stage 1: insert-if-absent, find, CAS update, terminal prune, owner+state query.
+ * Standard 1 – Stage 3: CAS is conditional on expected state; prune only deletes terminal rows;
+ *                       no raw body columns are addressable.
  */
 @Dao
 interface RequestRecordDao {

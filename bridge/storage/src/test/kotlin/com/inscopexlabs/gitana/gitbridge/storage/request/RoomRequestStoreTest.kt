@@ -352,4 +352,127 @@ class RoomRequestStoreTest {
         assertFalse(rawBytesText.contains("fileContent"))
         assertFalse(rawBytesText.contains("responseBody"))
     }
+
+    @Test
+    fun `cancelOwnedInStates cancels only matching non-terminal records and preserves others`() {
+        val dbName = "b11_cancel_owned_${System.nanoTime()}.db"
+        val db = BridgeDatabase.open(context(), dbName)
+        try {
+            val store = RoomRequestStore(db)
+            val now = 5_000L
+            val ownedActive = listOf(
+                RequestState.RECEIVED,
+                RequestState.AUTHORIZED,
+                RequestState.AWAITING_APPROVAL,
+            )
+            for ((idx, state) in ownedActive.withIndex()) {
+                assertTrue(
+                    store.insert(
+                        RequestRecord(
+                            requestId = "owned-$idx",
+                            state = state,
+                            owner = "session-A",
+                            createdAtMillis = now,
+                            updatedAtMillis = now,
+                        ),
+                    ),
+                )
+            }
+            // Different owner — must not be cancelled
+            assertTrue(
+                store.insert(
+                    RequestRecord(
+                        requestId = "other-owner",
+                        state = RequestState.RECEIVED,
+                        owner = "session-B",
+                        createdAtMillis = now,
+                        updatedAtMillis = now,
+                    ),
+                ),
+            )
+            // Already terminal — must not be cancelled
+            assertTrue(
+                store.insert(
+                    RequestRecord(
+                        requestId = "already-terminal",
+                        state = RequestState.SUCCEEDED,
+                        owner = "session-A",
+                        createdAtMillis = now,
+                        updatedAtMillis = now,
+                        completedAtMillis = now,
+                    ),
+                ),
+            )
+            // EXECUTING cannot transition to CANCELLED per lifecycle
+            assertTrue(
+                store.insert(
+                    RequestRecord(
+                        requestId = "executing",
+                        state = RequestState.EXECUTING,
+                        owner = "session-A",
+                        createdAtMillis = now,
+                        updatedAtMillis = now,
+                    ),
+                ),
+            )
+
+            val cancelled = store.cancelOwnedInStates(
+                owner = "session-A",
+                states = setOf(
+                    RequestState.RECEIVED,
+                    RequestState.AUTHORIZED,
+                    RequestState.AWAITING_APPROVAL,
+                    RequestState.EXECUTING,
+                    RequestState.SUCCEEDED,
+                ),
+                atMillis = now + 100L,
+            )
+
+            assertEquals(3, cancelled.size)
+            assertEquals(
+                setOf("owned-0", "owned-1", "owned-2"),
+                cancelled.map { it.requestId }.toSet(),
+            )
+            for (record in cancelled) {
+                assertEquals(RequestState.CANCELLED, record.state)
+                assertEquals(now + 100L, record.updatedAtMillis)
+                assertEquals(now + 100L, record.completedAtMillis)
+                assertNull(record.terminalError)
+            }
+
+            assertEquals(RequestState.CANCELLED, store.find("owned-0")!!.state)
+            assertEquals(RequestState.CANCELLED, store.find("owned-1")!!.state)
+            assertEquals(RequestState.CANCELLED, store.find("owned-2")!!.state)
+            assertEquals(RequestState.RECEIVED, store.find("other-owner")!!.state)
+            assertEquals(RequestState.SUCCEEDED, store.find("already-terminal")!!.state)
+            assertEquals(RequestState.EXECUTING, store.find("executing")!!.state)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `cancelOwnedInStates is no-op for blank owner or empty state set`() {
+        val dbName = "b11_cancel_noop_${System.nanoTime()}.db"
+        val db = BridgeDatabase.open(context(), dbName)
+        try {
+            val store = RoomRequestStore(db)
+            assertTrue(
+                store.insert(
+                    RequestRecord(
+                        requestId = "req-noop",
+                        state = RequestState.RECEIVED,
+                        owner = "session-A",
+                        createdAtMillis = 1L,
+                        updatedAtMillis = 1L,
+                    ),
+                ),
+            )
+            assertTrue(store.cancelOwnedInStates("", setOf(RequestState.RECEIVED), 2L).isEmpty())
+            assertTrue(store.cancelOwnedInStates("session-A", emptySet(), 2L).isEmpty())
+            assertEquals(RequestState.RECEIVED, store.find("req-noop")!!.state)
+        } finally {
+            db.close()
+        }
+    }
 }

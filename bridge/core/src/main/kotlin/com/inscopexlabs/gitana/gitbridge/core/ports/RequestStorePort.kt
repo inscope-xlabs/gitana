@@ -41,6 +41,12 @@ class RequestStorageException(
  *
  * Implementations live outside `bridge:core` (e.g., Room in `bridge:storage`)
  * and must fail closed on storage or record corruption errors.
+ *
+ * Standard 1 – Stage 1: insert / find / CAS / prune / cancelOwnedInStates.
+ * Standard 1 – Stage 2: single port; Room implementation bound in BridgeGraph;
+ *                       InMemory for pure-JVM tests.
+ * Standard 1 – Stage 3: fail-closed on corruption; owner-scoped cancellation;
+ *                       terminal-only prune; illegal lifecycle edges rejected.
  */
 interface RequestStorePort {
     /** Atomically inserts [record] if absent; returns `false` if [record.requestId] already exists. */
