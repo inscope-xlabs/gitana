@@ -18,9 +18,14 @@ import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
  * `request_records` table. Never stores tool inputs, file contents, response bodies,
  * credentials, or operation results, and fails closed on SQLite or corrupt-row errors.
  *
- * Standard 1 - Stage 3: every read and write is wrapped so a storage failure or a corrupt
- * row raises [RequestStorageException] instead of a raw SQLite error, and a blank request
- * identifier is refused before it reaches the database.
+ * Standard 1 – Stage 1: insert / find / CAS / prune / cancelOwnedInStates happy paths over Room.
+ * Standard 1 – Stage 2: single [RequestStorePort] implementation bound in BridgeGraph; competing
+ *                       storage-module port removed; metadata-only schema.
+ * Standard 1 – Stage 3: every read and write is wrapped so a storage failure or a corrupt
+ *                       row raises [RequestStorageException] instead of a raw SQLite error;
+ *                       blank request identifiers are refused; illegal lifecycle edges are
+ *                       rejected; owner-scoped cancellation preserves foreign and terminal
+ *                       records (`RoomRequestStoreTest`).
  */
 class RoomRequestStore(
     private val database: BridgeDatabase,

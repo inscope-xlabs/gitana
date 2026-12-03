@@ -9,6 +9,11 @@ import androidx.room.PrimaryKey
  *
  * Explicitly excludes request bodies, tool arguments, file contents, response bodies,
  * credentials, and stored operation results.
+ *
+ * Standard 1 – Stage 1/2: metadata-only columns with `(state, updatedAtMillis)` index for
+ * pruning and owner-scoped cancellation queries.
+ * Standard 1 – Stage 3: no body/credential columns exist; schema minimization is asserted
+ * by `RoomRequestStoreTest`.
  */
 @Entity(
     tableName = "request_records",
