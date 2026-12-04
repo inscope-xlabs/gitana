@@ -8,6 +8,9 @@ task; Gitana creates the task branch and task directory; only then does a sessio
 agent runs `read_file`, `write_file` and `create_pull_request` on Path A (local loopback) and Path B (trusted relay,
 session surface map URL); the operator approves each mutation; the session closes. Failure paths are covered by tests.
 
+Known issues, deviations and unfinished work across all phases are recorded in the
+[Issues Register](issues-register.md).
+
 ### End-to-end flow
 
 | # | Step | Actor | Exit condition | Tasks |
@@ -355,7 +358,7 @@ conflict with no auto-retry; unmapped to a non-retryable upstream error. Depends
 
 > **Phase D status (D1–D3: Standard 1 complete, audited 3 December 2026):** **D1, D2 and D3** meet **Standard 1**
 > (Stages 1 to 3 of [`docs/Coding Standards.md`](../Coding%20Standards.md)). Dependency approved: Ktor **3.6.1** with
-> the CIO engine (`RTB-D25`). Standard 2 for Phase D is not started.
+> the CIO engine (`RTB-D25`). Standard 2 for Phase D is not started ([IR-003](issues-register.md)).
 >
 > The audit checked the code against `local-transport.v1.json`, `tool-contract.v1.json`, `common.v1.json` and
 > `openapi/bridge.v1.yaml`. It changed nothing in D1 and closed these Stage 3 gaps:
@@ -369,8 +372,9 @@ conflict with no auto-retry; unmapped to a non-retryable upstream error. Depends
 > - **D3, storage failure:** status and cancel answered `404` when storage failed; they now answer `500 INTERNAL`.
 > - **D2, encoded query names:** a percent-encoded token parameter name is now refused like a plain one.
 >
-> Recorded deviations, still open: TCP connections are uncapped (CIO offers no limit; `RTB-D25`), and the local rate
-> limit is one global bucket although `local-transport.v1.json` describes it as per principal.
+> Recorded deviations, still open: TCP connections are uncapped (CIO offers no limit; `RTB-D25`;
+> [IR-001](issues-register.md)), and the local rate limit is one global bucket although `local-transport.v1.json`
+> describes it as per principal ([IR-002](issues-register.md)).
 
 > **Rework done (A10, S5, 1 December 2026):** D2 uses the per-session bearer, D1 to D3 routes pass the session access gate, D1 caps
 > concurrent HTTP requests at 8 (TCP connections stay uncapped, a recorded deviation), and D3 returns `202` on acceptance
