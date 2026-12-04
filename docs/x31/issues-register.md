@@ -18,6 +18,7 @@ this register records what is known to be missing, deviating or unfinished.
 | [IR-001](#ir-001-open-tcp-connections-are-not-capped) | Open TCP connections are not capped | D1 | Deviation | Accepted | 4 December 2026 |
 | [IR-002](#ir-002-the-local-rate-limit-is-one-bucket-for-all-callers) | The local rate limit is one bucket for all callers | D1, D2, B10 | Deviation | Open | 4 December 2026 |
 | [IR-003](#ir-003-standard-2-for-phase-d-is-not-started) | Standard 2 for Phase D is not started | D1 to D3 | Outstanding work | Open | 4 December 2026 |
+| [IR-004](#ir-004-s5-is-not-yet-tested-through-either-transport-end-to-end) | S5 is not yet tested through either transport end to end | S5, D3, F1 | Outstanding work | Open | 4 December 2026 |
 
 ## Entries
 
@@ -65,3 +66,16 @@ this register records what is known to be missing, deviating or unfinished.
 - **Decision needed:** how to schedule these passes against the Phase S Standard 2 priority the owner set on
   4 December 2026. The plan's implementation order lists Phase D before Phase S.
 - **Closes when:** D1, D2 and D3 are recorded in the plan as Standard 2 complete with CI green.
+
+### IR-004: S5 is not yet tested through either transport end to end
+
+- **Requirement:** plan task S5: one test per rule on both paths, with the same gate on the Phase D local routes.
+- **Current state:** the rule and lifecycle tests run the real gate and bridge service with the local and relay channels.
+  The local HTTP route tests use `FakeAgentAuthenticator`, so no test sends an HTTP request through the real gate. No
+  code consumes relay request frames yet, so there is no relay route to test.
+- **Impact:** a wiring mistake between a transport and the gate would not be caught by the S5 tests.
+- **Proposed path:** first, a `bridge:local` test that builds a real session and calls the routes with its bearer,
+  covering a permitted read, an out-of-scope request and a revoked session. It can be done now. Then, when relay
+  request handling is wired, run the same cases through it.
+- **Decision needed:** none.
+- **Closes when:** both transports have end-to-end tests against the real gate.
