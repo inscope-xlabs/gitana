@@ -127,6 +127,36 @@ class LocalServerRoutesTest {
         }
     }
 
+    @Test
+    fun malformedToolRequestsAreRefusedWith400() = runBlocking {
+        val port = freePort()
+        val server = LocalServer(
+            KtorListenerFactory(clock(), {}, FakeAgentAuthenticator(validToken), fakeBridgeService()),
+            {},
+            port,
+        )
+        try {
+            server.start()
+            val auth = listOf("Host: 127.0.0.1:$port", "Authorization: Bearer $validToken")
+
+            val wrongType = request(
+                port, "POST", "/api/v1/tools/read_file", auth,
+                """{"contract_version":1,"request_id":"req-route-bad-001","issued_at":"2026-11-28T00:00:00Z",""" +
+                    """"expires_at":"2099-11-28T00:05:00Z","principal":"x","operation":"read_file","arguments":{}}""",
+            )
+            assertTrue(wrongType, wrongType.startsWith("HTTP/1.1 400"))
+            assertTrue(wrongType, "\"code\":\"VALIDATION_FAILED\"" in wrongType)
+
+            val noContentType = request(
+                port, "POST", "/api/v1/tools/read_file", auth + "Content-Length: 0",
+            )
+            assertTrue(noContentType, noContentType.startsWith("HTTP/1.1 400"))
+            assertTrue(noContentType, "Content-Type" in noContentType)
+        } finally {
+            server.stop()
+        }
+    }
+
     private fun fakeBridgeService(): BridgeService {
         val clock = clock()
         return BridgeService(

@@ -11,6 +11,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.ReadFileArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -139,5 +140,109 @@ class LocalEnvelopeMapperTest {
             assertTrue("missing ${op.wireName}", "\"${op.wireName}\"" in caps)
         }
         assertEquals(6, ToolOperation.entries.size)
+    }
+
+    @Test
+    fun wrongJsonTypesAreValidationErrorsNotExceptions() {
+        val broken = listOf(
+            envelope().replace("\"1.0\"", "1.0"),
+            envelope().replace("\"req-strict-001\"", "12345678"),
+            envelope().replace("\"2026-11-28T00:00:00Z\"", "null"),
+            envelope().replace(PRINCIPAL, "\"local-agent\""),
+            envelope().replace("\"local-agent\"", "7"),
+            envelope().replace("\"operation\":\"write_file\"", "\"operation\":[]"),
+            envelope(arguments = "[]"),
+            envelope(arguments = WRITE_ARGS.replace("\"hello\"", "5")),
+            envelope(arguments = WRITE_ARGS.replace("\"hello\"", "null")),
+            envelope(arguments = WRITE_ARGS.replace("\"hello\"", "{}")),
+        )
+        broken.forEach { assertInvalid("write_file", it) }
+    }
+
+    @Test
+    fun integersAreNeverCoercedAndStayInRange() {
+        fun list(extra: String) = envelope("list_branches", """{"repo":"example-org/sandbox",$extra}""")
+        listOf(
+            "\"page\":\"2\"", "\"page\":1.5", "\"page\":0", "\"page\":null",
+            "\"page\":4294967297", "\"per_page\":101", "\"per_page\":true",
+        ).forEach { assertInvalid("list_branches", list(it)) }
+        assertTrue(mapper.parseRequest("list_branches", list("\"per_page\":100")) is LocalEnvelopeMapper.ParseResult.Ok)
+    }
+
+    @Test
+    fun onlyOneStrictJsonObjectIsAccepted() {
+        assertTrue(mapper.parseRequest("write_file", envelope()) is LocalEnvelopeMapper.ParseResult.Ok)
+        listOf(
+            envelope() + "{}",
+            envelope() + " trailing",
+            envelope().replace("\"hello\"", "'hello'"),
+            "/* note */" + envelope(),
+            envelope().replaceFirst("{", "{\"operation\":\"read_file\","),
+            "{\"a\":" + "[".repeat(100_000),
+            "",
+        ).forEach { assertInvalid("write_file", it) }
+    }
+
+    @Test
+    fun argumentsMustMeetTheirSchemaBounds() {
+        listOf(
+            WRITE_ARGS.replace("example-org/sandbox", "https://example.com/x"),
+            WRITE_ARGS.replace("\"feature\"", "\"bad branch\""),
+            WRITE_ARGS.replace("\"README.md\"", "\"\""),
+            WRITE_ARGS.replace("README.md", "a\\u0000b"),
+            WRITE_ARGS.replace("\"msg\"", "\"\""),
+            WRITE_ARGS.replace("msg", "m".repeat(2_049)),
+        ).forEach { assertInvalid("write_file", envelope(arguments = it)) }
+        assertInvalid(
+            "create_pull_request",
+            envelope(
+                "create_pull_request",
+                """{"repo":"example-org/sandbox","head":"feature","base":"main","title":"${"t".repeat(257)}"}""",
+            ),
+        )
+    }
+
+    @Test
+    fun bytesThatAreNotUtf8AreRefused() {
+        val bytes = envelope().toByteArray()
+        bytes[envelope().indexOf("hello")] = 0xFF.toByte()
+        val parsed = mapper.parseRequest("write_file", bytes)
+        assertEquals(ErrorCode.VALIDATION_FAILED, (parsed as LocalEnvelopeMapper.ParseResult.Fail).error.code)
+    }
+
+    @Test
+    fun contentTypeMustBeJson() {
+        assertNull(mapper.checkContentType(listOf("application/json")))
+        assertNull(mapper.checkContentType(listOf("Application/JSON; charset=UTF-8")))
+        listOf(
+            emptyList(),
+            listOf("text/plain"),
+            listOf("application/json; charset=utf-16"),
+            listOf("application/json", "application/json"),
+        ).forEach { assertEquals(ErrorCode.VALIDATION_FAILED, mapper.checkContentType(it)?.code) }
+    }
+
+    @Test
+    fun errorMessagesStayWithinTheirBound() {
+        val body = envelope().replaceFirst("{", "{\"${"k".repeat(5_000)}\":1,")
+        val parsed = mapper.parseRequest("write_file", body) as LocalEnvelopeMapper.ParseResult.Fail
+        assertTrue(parsed.error.message.length <= 1_024)
+    }
+
+    private fun assertInvalid(operation: String, body: String) {
+        val parsed = mapper.parseRequest(operation, body)
+        assertTrue(body.take(300), parsed is LocalEnvelopeMapper.ParseResult.Fail)
+        assertEquals(ErrorCode.VALIDATION_FAILED, (parsed as LocalEnvelopeMapper.ParseResult.Fail).error.code)
+    }
+
+    private fun envelope(operation: String = "write_file", arguments: String = WRITE_ARGS): String =
+        """{"contract_version":"1.0","request_id":"req-strict-001","issued_at":"2026-11-28T00:00:00Z",""" +
+            """"expires_at":"2026-11-28T00:05:00Z","principal":$PRINCIPAL,""" +
+            """"operation":"$operation","arguments":$arguments}"""
+
+    private companion object {
+        const val PRINCIPAL = """{"id":"local-agent","transport":"localhost"}"""
+        const val WRITE_ARGS =
+            """{"repo":"example-org/sandbox","path":"README.md","content":"hello","branch":"feature","message":"msg"}"""
     }
 }
