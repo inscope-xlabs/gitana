@@ -65,6 +65,7 @@ sealed class RepositoryCheck {
  *                       issues found are reported together.
  * Standard 2 – Stage 4: synchronous and free of shared mutable state, so safe on any thread.
  *                       The plan it returns copies every collection it was given.
+ * Standard 2 – Stage 5: rules and digest are tested directly (SessionPlanBuilderS2Test).
  */
 class SessionPlanBuilder(private val pathNormalizer: PathNormalizer = PathNormalizer()) {
 

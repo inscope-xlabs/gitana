@@ -25,6 +25,7 @@ import kotlinx.serialization.json.booleanOrNull
  *                       repository counts as private only when GitHub says so explicitly.
  * Standard 2 – Stage 4: one suspending call and no state; the transport owns the dispatcher,
  *                       and cancellation propagates.
+ * Standard 2 – Stage 5: tested over a fake transport (GitHubRepositoryInfoReaderS2Test).
  *
  * One attempt is made; the caller decides whether to retry. Spec 8.5, RTB-15, `RTB-D19`.
  */

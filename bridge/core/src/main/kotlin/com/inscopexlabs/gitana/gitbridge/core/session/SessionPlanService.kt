@@ -56,6 +56,7 @@ sealed class SessionPlanResult {
  *                       repository read; the task, policy and held plan are read again after
  *                       it, a cancelled call saves no draft and records no approval, and an
  *                       approval is recorded only against the digest still held.
+ * Standard 2 – Stage 5: collaborators come through the constructor (SessionPlanApprovalS2Test).
  *
  * [approve] is an operator action on the device. No transport or agent route may call it.
  */
