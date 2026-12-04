@@ -18,8 +18,10 @@ this register records what is known to be missing, deviating or unfinished.
 | [IR-001](#ir-001-open-tcp-connections-are-not-capped) | Open TCP connections are not capped | D1 | Deviation | Accepted | 4 December 2026 |
 | [IR-002](#ir-002-the-local-rate-limit-is-one-bucket-for-all-callers) | The local rate limit is one bucket for all callers | D1, D2, B10 | Deviation | Open | 4 December 2026 |
 | [IR-003](#ir-003-standard-2-for-phase-d-is-not-started) | Standard 2 for Phase D is not started | D1 to D3 | Outstanding work | Open | 4 December 2026 |
+| [IR-004](#ir-004-s5-is-not-yet-tested-through-either-transport-end-to-end) | S5 is not yet tested through either transport end to end | S5, D3, F1 | Outstanding work | Open | 4 December 2026 |
 | [IR-005](#ir-005-a-live-session-outlives-a-voided-plan-approval) | A live session outlives a voided plan approval | S2, S4, S5 | Outstanding work | Open | 4 December 2026 |
 | [IR-006](#ir-006-the-plan-review-screen-omits-fields-the-approval-covers) | The plan review screen omits fields the approval covers | S2, F5 | Outstanding work | Open | 4 December 2026 |
+| [IR-007](#ir-007-formal-acceptance-testing-for-phase-s-is-pending) | Formal acceptance testing for Phase S is pending | S1 to S6 | Outstanding work | Open | 4 December 2026 |
 
 ## Entries
 
@@ -68,6 +70,19 @@ this register records what is known to be missing, deviating or unfinished.
   4 December 2026. The plan's implementation order lists Phase D before Phase S.
 - **Closes when:** D1, D2 and D3 are recorded in the plan as Standard 2 complete with CI green.
 
+### IR-004: S5 is not yet tested through either transport end to end
+
+- **Requirement:** plan task S5: one test per rule on both paths, with the same gate on the Phase D local routes.
+- **Current state:** the rule and lifecycle tests of [pull request #58](https://github.com/inscope-xlabs/gitana/pull/58) run the real gate and bridge service with the local and relay channels.
+  The local HTTP route tests use `FakeAgentAuthenticator`, so no test sends an HTTP request through the real gate. No
+  code consumes relay request frames yet, so there is no relay route to test.
+- **Impact:** a wiring mistake between a transport and the gate would not be caught by the S5 tests.
+- **Proposed path:** first, a `bridge:local` test that builds a real session and calls the routes with its bearer,
+  covering a permitted read, an out-of-scope request and a revoked session. It can be done now. Then, when relay
+  request handling is wired, run the same cases through it.
+- **Decision needed:** none.
+- **Closes when:** both transports have end-to-end tests against the real gate.
+
 ### IR-005: A live session outlives a voided plan approval
 
 - **Requirement:** v2 §8.5 (`RTB-D19`): any plan or task revision change voids the approval. `RTB-D20`: the grant is
@@ -95,3 +110,17 @@ this register records what is known to be missing, deviating or unfinished.
 - **Proposed path:** add the four fields to `PlanView` and the review card, with a screen test.
 - **Decision needed:** none.
 - **Closes when:** every digested field is shown or derivable from what is shown, and tested.
+
+### IR-007: Formal acceptance testing for Phase S is pending
+
+- **Requirement:** the owner's acceptance of S1 to S6 (4 December 2026) does not waive subsequent acceptance testing,
+  and Standard 2 acceptance requires objective, repeatable verification evidence.
+- **Current state:** the plan records formal acceptance testing as pending. Automated tests for S5
+  ([pull request #58](https://github.com/inscope-xlabs/gitana/pull/58)) and S2
+  ([pull request #59](https://github.com/inscope-xlabs/gitana/pull/59)) are evidence towards it, not acceptance itself.
+  Neither pull request makes a Standard 2 pass on S1, S3, S4 or S6.
+- **Impact:** Phase S cannot be shown to meet its acceptance criteria, and G1 and G2 depend on it.
+- **Proposed path:** for each task, list its acceptance criteria against the tests or device checks that show them,
+  run them, and record the outcome in the plan. S5 and S2 can start once their pull requests are merged.
+- **Decision needed:** who performs and records acceptance, and which checks must be made on a device.
+- **Closes when:** an acceptance outcome is recorded for each of S1 to S6.
