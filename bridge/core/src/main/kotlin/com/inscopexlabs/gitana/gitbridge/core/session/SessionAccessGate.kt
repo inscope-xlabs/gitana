@@ -30,6 +30,8 @@ fun interface AgentAuthenticator {
  *                       their own. Each call reads the session again, so a decision never
  *                       outlives a revocation, pause or expiry, and the mutation budget is
  *                       claimed in one atomic repository update.
+ * Standard 2 – Stage 5: collaborators come through the constructor. SessionGrantRulesS5Test
+ *                       and SessionAccessLifecycleS5Test run the real gate on both channels.
  */
 class SessionAccessGate(
     private val sessions: SessionService,

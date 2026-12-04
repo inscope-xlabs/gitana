@@ -21,6 +21,8 @@ import java.util.Locale
  *                       path and an operation that does not match its arguments.
  * Standard 2 – Stage 4: a pure function. It starts nothing, holds nothing and does no I/O, so
  *                       it is safe on any thread.
+ * Standard 2 – Stage 5: every rule has its own test on both channels
+ *                       (SessionGrantRulesS5Test).
  */
 internal object GrantRules {
 
