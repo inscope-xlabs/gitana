@@ -31,6 +31,9 @@ export const LIMITS = {
   /** How long the relay waits for a `nav_reply` before giving up. */
   NAV_REPLY_TIMEOUT_SECONDS: 30,
 
+  /** Maximum allowed future clock skew on frame `issued_at` in seconds. */
+  CLOCK_SKEW_TOLERANCE_SECONDS: 60,
+
   /** Relay request expiry in seconds (`DV-RTB-RELAY-EXPIRY-S`). */
   RELAY_EXPIRY_SECONDS: 300,
 
@@ -46,9 +49,15 @@ export const LIMITS = {
   /** Coarse edge rate limit: requests per minute per client address. */
   EDGE_RATE_LIMIT_PER_MINUTE: 60,
 
+  /** Coarse edge rate-limit window duration in milliseconds. */
+  RATE_LIMIT_WINDOW_MS: 60_000,
+
   /** Minimum capability TTL accepted by the KV namespace. */
   MIN_KV_TTL_SECONDS: 60,
 } as const;
+
+/** Delivery timeout in milliseconds, sourced from `LIMITS.NAV_REPLY_TIMEOUT_SECONDS`. */
+export const NAV_REPLY_TIMEOUT_MS = LIMITS.NAV_REPLY_TIMEOUT_SECONDS * 1000;
 
 /** Routes served by the relay. The current scope is exactly these three. */
 export const ROUTES = {

@@ -12,12 +12,17 @@ import type { Env } from './types';
 
 const TEXT_ENCODER = new TextEncoder();
 
+const MAX_CAPABILITY_RECORD_BYTES = 2048;
+const DEVICE_ID_PATTERN = /^dev_[A-Za-z0-9_-]{1,128}$/;
+
 /** What the relay knows about one routable capability. */
 export interface CapabilityRecord {
   /** The device the capability belongs to. */
   deviceId: string;
   /** Epoch milliseconds after which the capability is no longer routable. */
   expiresAt: number;
+  /** Optional immediate revocation marker if persisted in KV. */
+  revoked?: boolean;
 }
 
 /**
@@ -54,26 +59,48 @@ export async function registerCapability(
 }
 
 /**
+ * Revokes a capability hash immediately from the capability registry.
+ *
+ * Propagates any KV delete error so callers never treat a failed delete as
+ * silent success.
+ */
+export async function revokeCapability(env: Env, hash: string): Promise<void> {
+  await env.CAPABILITY_REGISTRY.delete(`cap:${hash}`);
+}
+
+/**
  * Looks up a capability hash.
  *
- * Returns null when the capability is unknown or expired. An unknown
- * capability is refused without contacting a device (E2).
+ * Returns null when the capability is unknown, malformed, oversized, revoked,
+ * or expired. An unknown capability is refused without contacting a device (E2).
+ *
+ * Note: extra unexpected fields are tolerated on the parsed JSON object while
+ * `deviceId` (matching `DEVICE_ID_PATTERN`) and finite `expiresAt` (`>` now)
+ * are strictly enforced.
  */
 export async function lookupCapability(
   env: Env,
   hash: string,
 ): Promise<CapabilityRecord | null> {
   const raw = await env.CAPABILITY_REGISTRY.get(`cap:${hash}`);
-  if (raw === null) return null;
+  if (raw === null || raw.length === 0) return null;
+  if (TEXT_ENCODER.encode(raw).byteLength > MAX_CAPABILITY_RECORD_BYTES) return null;
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return null;
   }
-  if (typeof parsed !== 'object' || parsed === null) return null;
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
   const record = parsed as Partial<CapabilityRecord>;
-  if (typeof record.deviceId !== 'string' || typeof record.expiresAt !== 'number') return null;
+  if (typeof record.deviceId !== 'string' || !DEVICE_ID_PATTERN.test(record.deviceId)) {
+    return null;
+  }
+  if (typeof record.expiresAt !== 'number' || !Number.isFinite(record.expiresAt)) {
+    return null;
+  }
+  if (record.revoked === true) return null;
   if (record.expiresAt <= Date.now()) return null;
   return { deviceId: record.deviceId, expiresAt: record.expiresAt };
 }
@@ -89,17 +116,48 @@ export async function credentialVerifier(credential: string): Promise<string> {
   return base64UrlEncode(await sha256(TEXT_ENCODER.encode(credential)));
 }
 
+/** Metadata stored for a registered device verifier (no secrets). */
+export interface DeviceRegistryRecord {
+  deviceId: string;
+  expiresAt?: number;
+  revoked?: boolean;
+}
+
+/** Options when registering a device verifier. */
+export interface RegisterDeviceOptions {
+  expiresAt?: number;
+  revoked?: boolean;
+}
+
 /**
  * Resolves a device credential to a device identifier.
  *
- * Returns null when the credential is unknown. An unknown credential and a
- * wrong credential are indistinguishable to the caller (relay
- * specification 9.3).
+ * Returns null when the credential is unknown, expired, or revoked. An unknown
+ * credential and a wrong/revoked credential are indistinguishable to the
+ * caller (relay specification 9.3).
  */
-export async function lookupDevice(env: Env, verifier: string): Promise<string | null> {
-  const deviceId = await env.DEVICE_REGISTRY.get(`dev:${verifier}`);
-  if (deviceId === null || deviceId.length === 0) return null;
-  return deviceId;
+export async function lookupDevice(
+  env: Env,
+  verifier: string,
+  nowMs: number = Date.now(),
+): Promise<string | null> {
+  const raw = await env.DEVICE_REGISTRY.get(`dev:${verifier}`);
+  if (raw === null || raw.length === 0) return null;
+  if (!raw.startsWith('{')) {
+    return raw;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const record = parsed as Partial<DeviceRegistryRecord>;
+  if (typeof record.deviceId !== 'string' || record.deviceId.length === 0) return null;
+  if (record.revoked === true) return null;
+  if (typeof record.expiresAt === 'number' && record.expiresAt <= nowMs) return null;
+  return record.deviceId;
 }
 
 /** Registers a device credential verifier. Used by provisioning and by tests. */
@@ -107,6 +165,33 @@ export async function registerDevice(
   env: Env,
   verifier: string,
   deviceId: string,
+  options?: RegisterDeviceOptions,
 ): Promise<void> {
-  await env.DEVICE_REGISTRY.put(`dev:${verifier}`, deviceId);
+  if (options === undefined) {
+    await env.DEVICE_REGISTRY.put(`dev:${verifier}`, deviceId);
+    return;
+  }
+  const record: DeviceRegistryRecord = {
+    deviceId,
+    ...(options.expiresAt !== undefined ? { expiresAt: options.expiresAt } : {}),
+    ...(options.revoked !== undefined ? { revoked: options.revoked } : {}),
+  };
+  await env.DEVICE_REGISTRY.put(`dev:${verifier}`, JSON.stringify(record));
+}
+
+/** Revokes a registered device credential verifier immediately. */
+export async function revokeDevice(env: Env, verifier: string): Promise<void> {
+  await env.DEVICE_REGISTRY.delete(`dev:${verifier}`);
+}
+
+/** Rotates a device credential verifier from [oldVerifier] to [newVerifier]. */
+export async function rotateDeviceCredential(
+  env: Env,
+  oldVerifier: string,
+  newVerifier: string,
+  deviceId: string,
+  options?: RegisterDeviceOptions,
+): Promise<void> {
+  await registerDevice(env, newVerifier, deviceId, options);
+  await env.DEVICE_REGISTRY.delete(`dev:${oldVerifier}`);
 }

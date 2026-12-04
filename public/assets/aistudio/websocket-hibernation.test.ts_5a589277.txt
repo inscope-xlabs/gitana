@@ -1,0 +1,44 @@
+/**
+ * E1 — WebSocket hibernation, eviction, stale sockets, restart.
+ *
+ * Plan reference: §6 "Deficiencies" item 3; §6 "Required tests" bullet 7.
+ *
+ * The DO may be evicted and recreated. Hibernation must preserve ONLY the
+ * permitted metadata (permitted sequence/session metadata) and must reject
+ * stale-session frames. Eviction must not leave unresolved delivery state.
+ *
+ * Harness note: hibernation is best exercised by
+ *   - constructing a fresh DO instance and rehydrating via storage, or
+ *   - using Miniflare's `dispose()` on the DO namespace between assertions.
+ * Confirm which mechanism the current @cloudflare/vitest-pool-workers version
+ * exposes before writing bodies.
+ */
+import { describe, it, expect } from 'vitest';
+
+describe('E1 — WebSocket hibernation and eviction', () => {
+  describe('eviction / restart', () => {
+    it.todo('eviction preserves only permitted session/sequence metadata');
+    it.todo('eviction does NOT preserve in-flight delivery state');
+    it.todo('eviction does NOT preserve raw frame payloads');
+    it.todo('after eviction, reconnect with current session succeeds');
+    it.todo('after eviction, stale-session frame is rejected');
+  });
+
+  describe('hibernation wake-up', () => {
+    it.todo('waking DO with prior metadata permits a fresh valid delivery');
+    it.todo('waking DO rejects frames tagged with pre-hibernation stale session');
+    it.todo('waking DO rejects replayed sequence from pre-hibernation window');
+  });
+
+  describe('stale socket', () => {
+    it.todo('a socket closed by the client before hibernation is not treated as live on wake');
+    it.todo('a delivery attempted against a stale socket returns DEVICE_OFFLINE');
+    it.todo('a new socket after wake supersedes the stale one (no dual-active)');
+  });
+
+  describe('storage invariants', () => {
+    it.todo('DO storage contains only the allowed keys after eviction');
+    it.todo('DO storage contains no query string, capability, body, or reply');
+    it.todo('DO storage contains no credentials or MAC keys');
+  });
+});

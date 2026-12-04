@@ -1,0 +1,62 @@
+/**
+ * E2 — Capability replacement and revocation lifecycle.
+ *
+ * Plan reference: §7 "Deficiencies and required tests" item 5.
+ *
+ * Proves the registry lifecycle under:
+ *   - rolling capability change (old cap replaced by new cap)
+ *   - session end
+ *   - device credential revocation
+ *   - device reconnect
+ *
+ * Harness assumption: @cloudflare/vitest-pool-workers. Fake clock required
+ * for TTL-driven transitions.
+ */
+import { env, SELF } from 'cloudflare:test';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+describe('E2 — Registry lifecycle', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe('rolling capability replacement', () => {
+    it.todo('issuing a new capability for the same device invalidates the prior one');
+    it.todo('prior capability is refused immediately after replacement (no propagation window)');
+    it.todo('new capability works while old is refused');
+    it.todo('replacement does not leave an orphaned registry entry that can resurrect');
+  });
+
+  describe('session end', () => {
+    it.todo('session end invalidates every capability bound to that session');
+    it.todo('session end invalidates capabilities across all devices for that session');
+    it.todo('capability presented after session end is refused before any DO contact');
+    it.todo('reconnecting with the same credential does NOT resurrect the prior session capability');
+  });
+
+  describe('device credential revocation', () => {
+    it.todo('revoked credential invalidates capabilities bound to that device');
+    it.todo('revoked device cannot receive a capability');
+    it.todo('revocation is immediate (no TTL propagation window)');
+  });
+
+  describe('device reconnect', () => {
+    it.todo('reconnect with fresh session produces a fresh capability');
+    it.todo('reconnect does not carry forward the previous capability');
+    it.todo('reconnect with stale session ID is refused');
+  });
+
+  describe('KV TTL vs application lifetime divergence', () => {
+    it.todo('revoked capability whose KV entry has not yet expired is still refused');
+    it.todo('expired capability whose KV entry has not yet expired is still refused');
+    it.todo('capability resurrected in KV after application revocation is still refused');
+  });
+
+  describe('replacement / revocation is idempotent', () => {
+    it.todo('revoking an already-revoked capability is a no-op (does not error)');
+    it.todo('replacing with the same capability value is refused or idempotent per contract');
+  });
+});

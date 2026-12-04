@@ -1,0 +1,60 @@
+/**
+ * E2 — Rate and abuse limits before expensive lookup and forward.
+ *
+ * Plan reference: §7 "Deficiencies and required tests" item 7.
+ *
+ * Proves:
+ *   - rate limits are enforced before hash lookup and DO forward
+ *   - burst pattern hits 429
+ *   - cooldown recovers
+ *   - rate limits apply per-device (or per-IP — confirm from registry.ts)
+ *
+ * Fake clock required for cooldown tests.
+ */
+import { env, SELF } from 'cloudflare:test';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+describe('E2 — Rate limits', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe('threshold behaviour', () => {
+    it.todo('N-1 requests under threshold pass');
+    it.todo('Nth request at limit passes');
+    it.todo('N+1 request refused with 429');
+    it.todo('429 body matches canonical error schema');
+    it.todo('429 carries Cache-Control: no-store');
+    it.todo('429 carries Retry-After header if contract requires it');
+  });
+
+  describe('ordering — before lookup and forward', () => {
+    it.todo('rate-limited request does NOT reach hash lookup (spy)');
+    it.todo('rate-limited request does NOT reach DO forward (spy)');
+    it.todo('rate check occurs before capability parse (spy)');
+  });
+
+  describe('cooldown and recovery', () => {
+    it.todo('after cooldown period elapses, next request passes');
+    it.todo('cooldown is enforced per bucket, not global');
+    it.todo('half-open state during cooldown matches contract');
+  });
+
+  describe('burst pattern', () => {
+    it.todo('rapid burst of N+1 requests: exactly N pass, 1 refused');
+    it.todo('burst from one device does not affect another device');
+  });
+
+  describe('rate-limit key isolation', () => {
+    it.todo('two capabilities from same device share the bucket (per device)');
+    it.todo('two devices from same IP have separate buckets (per device, not per IP) — or confirm');
+    it.todo('unauthenticated requests are rate-limited too (per IP if that is the model)');
+  });
+
+  describe('instrumentation requirement', () => {
+    it.todo('rate-limit state is observable for assertions (not opaque to test)');
+  });
+});
