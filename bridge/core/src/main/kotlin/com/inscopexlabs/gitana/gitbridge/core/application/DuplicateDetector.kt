@@ -23,7 +23,18 @@ import java.util.Locale
  * RTB-45 duplicate detection & idempotent replay (`Q33`, `Q34`, `RTB-43`, `RTB-44`, `RTB-D26`).
  *
  * Call after B2 path normalization when available; falls back to [PathNormalizer] for path-bearing
- * operations. Default retention window is 24 hours (`86_400_000` ms per `DV-RTB-DUPLICATE-WINDOW-S`).
+ * operations. Default retention window is 24 hours (`86_400_000` ms per `DV-RTB-DUPLICATE-WINDOW-S`,
+ * owner default P7).
+ *
+ * Standard 1 – Stage 1: fingerprint + claim/complete/replay happy path for all six operations;
+ *                       content is nested-hashed, never stored (`Q33`).
+ * Standard 1 – Stage 2: [DuplicateRecordStore] injected; [ClockPort]/constructor wiring;
+ *                       BridgeService / RequestPipeline / BridgeGraph bound; process-memory only.
+ * Standard 1 – Stage 3: blank requestId refused; requestId/fingerprint conflict → REPLAY_DETECTED;
+ *                       capacity exceeded fails closed; OUTCOME_UNKNOWN never blindly replayed or
+ *                       pruned; SUCCEEDED expires after retention; clock rollback retains entries;
+ *                       confirmed FAILED releases only via [releaseConfirmedFailure] (B9).
+ *                       Covered by [DuplicateDetectionB8Test].
  */
 class DuplicateDetector(
     private val store: DuplicateRecordStore = InMemoryDuplicateRecordStore(),
@@ -187,7 +198,13 @@ interface DuplicateRecordStore {
     fun releaseConfirmedFailure(requestId: String, fingerprint: String): Boolean = false
 }
 
-/** Bounded process-local implementation holding cached replay results (`Q33`). */
+/**
+ * Bounded process-local implementation holding cached replay results (`Q33`).
+ *
+ * Standard 1 – Stage 1: claim / complete / replay / release happy paths.
+ * Standard 1 – Stage 3: capacity ceiling, fingerprint conflict, SUCCEEDED-only prune,
+ *                       OUTCOME_UNKNOWN retention, clock-rollback safety.
+ */
 class InMemoryDuplicateRecordStore(private val maxEntries: Int = DEFAULT_MAX_ENTRIES) : DuplicateRecordStore {
     private val records = LinkedHashMap<String, DuplicateRecord>()
 

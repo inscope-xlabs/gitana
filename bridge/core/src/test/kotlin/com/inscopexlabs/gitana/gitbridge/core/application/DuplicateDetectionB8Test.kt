@@ -578,6 +578,79 @@ class DuplicateDetectionB8Test {
         override fun filter(result: ToolResult): ToolResult = result
     }
 
+
+    @Test
+    fun `blank requestId is refused and capacity exceeded fails closed without claiming`() {
+        val clock = TestClock(1_000L)
+        val detector = DuplicateDetector(InMemoryDuplicateRecordStore(maxEntries = 2), WINDOW_24H_MILLIS, clock::nowMillis)
+
+        try {
+            detector.check(writeRequest(" "))
+            org.junit.Assert.fail("Expected blank requestId to be refused")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message!!.contains("request_id"))
+        }
+
+        val first = detector.check(writeRequest("cap-1"))
+        assertTrue(first is DuplicateDecision.NewRequest)
+        val second = detector.check(writeRequest("cap-2", content = "other"))
+        assertTrue(second is DuplicateDecision.NewRequest)
+
+        val third = detector.check(writeRequest("cap-3", content = "third"))
+        assertEquals(DuplicateDecision.CapacityExceeded, third)
+
+        // Existing claims remain intact and replayable after capacity rejection.
+        assertTrue(detector.recordSuccess("cap-1", (first as DuplicateDecision.NewRequest).fingerprint,
+            ToolResult.FileContent("docs/note.md", "feature/test", "sha", "aGVsbG8=")))
+        assertTrue(detector.check(writeRequest("cap-1")) is DuplicateDecision.Replay)
+    }
+
+    @Test
+    fun `list_branches fingerprint is stable under repo case and ignores unrelated operation fields`() {
+        val detector = DuplicateDetector(InMemoryDuplicateRecordStore(), WINDOW_24H_MILLIS, TestClock(1_000L)::nowMillis)
+        val a = RequestEnvelope(
+            contractVersion = ContractVersion.CURRENT,
+            requestId = "lb-1",
+            issuedAtMillis = 1_000L,
+            expiresAtMillis = 60_000L,
+            principal = Principal("local-agent", TransportKind.LOCALHOST),
+            operation = ToolOperation.LIST_BRANCHES,
+            arguments = com.inscopexlabs.gitana.gitbridge.contracts.tool.ListBranchesArgs(
+                repo = "Example-Org/Sandbox",
+                page = 1,
+                perPage = 30,
+            ),
+        )
+        val b = RequestEnvelope(
+            contractVersion = ContractVersion.CURRENT,
+            requestId = "lb-2",
+            issuedAtMillis = 1_000L,
+            expiresAtMillis = 60_000L,
+            principal = Principal("local-agent", TransportKind.LOCALHOST),
+            operation = ToolOperation.LIST_BRANCHES,
+            arguments = com.inscopexlabs.gitana.gitbridge.contracts.tool.ListBranchesArgs(
+                repo = "example-org/sandbox",
+                page = 1,
+                perPage = 30,
+            ),
+        )
+        assertEquals(detector.fingerprint(a), detector.fingerprint(b))
+        val differentPage = RequestEnvelope(
+            contractVersion = ContractVersion.CURRENT,
+            requestId = "lb-3",
+            issuedAtMillis = 1_000L,
+            expiresAtMillis = 60_000L,
+            principal = Principal("local-agent", TransportKind.LOCALHOST),
+            operation = ToolOperation.LIST_BRANCHES,
+            arguments = com.inscopexlabs.gitana.gitbridge.contracts.tool.ListBranchesArgs(
+                repo = "example-org/sandbox",
+                page = 2,
+                perPage = 30,
+            ),
+        )
+        assertNotEquals(detector.fingerprint(a), detector.fingerprint(differentPage))
+    }
+
     private fun readRequest(id: String): RequestEnvelope = RequestEnvelope(
         contractVersion = ContractVersion.CURRENT,
         requestId = id,
