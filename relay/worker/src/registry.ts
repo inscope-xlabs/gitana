@@ -89,17 +89,48 @@ export async function credentialVerifier(credential: string): Promise<string> {
   return base64UrlEncode(await sha256(TEXT_ENCODER.encode(credential)));
 }
 
+/** Metadata stored for a registered device verifier (no secrets). */
+export interface DeviceRegistryRecord {
+  deviceId: string;
+  expiresAt?: number;
+  revoked?: boolean;
+}
+
+/** Options when registering a device verifier. */
+export interface RegisterDeviceOptions {
+  expiresAt?: number;
+  revoked?: boolean;
+}
+
 /**
  * Resolves a device credential to a device identifier.
  *
- * Returns null when the credential is unknown. An unknown credential and a
- * wrong credential are indistinguishable to the caller (relay
- * specification 9.3).
+ * Returns null when the credential is unknown, expired, or revoked. An unknown
+ * credential and a wrong/revoked credential are indistinguishable to the
+ * caller (relay specification 9.3).
  */
-export async function lookupDevice(env: Env, verifier: string): Promise<string | null> {
-  const deviceId = await env.DEVICE_REGISTRY.get(`dev:${verifier}`);
-  if (deviceId === null || deviceId.length === 0) return null;
-  return deviceId;
+export async function lookupDevice(
+  env: Env,
+  verifier: string,
+  nowMs: number = Date.now(),
+): Promise<string | null> {
+  const raw = await env.DEVICE_REGISTRY.get(`dev:${verifier}`);
+  if (raw === null || raw.length === 0) return null;
+  if (!raw.startsWith('{')) {
+    return raw;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const record = parsed as Partial<DeviceRegistryRecord>;
+  if (typeof record.deviceId !== 'string' || record.deviceId.length === 0) return null;
+  if (record.revoked === true) return null;
+  if (typeof record.expiresAt === 'number' && record.expiresAt <= nowMs) return null;
+  return record.deviceId;
 }
 
 /** Registers a device credential verifier. Used by provisioning and by tests. */
@@ -107,6 +138,33 @@ export async function registerDevice(
   env: Env,
   verifier: string,
   deviceId: string,
+  options?: RegisterDeviceOptions,
 ): Promise<void> {
-  await env.DEVICE_REGISTRY.put(`dev:${verifier}`, deviceId);
+  if (options === undefined) {
+    await env.DEVICE_REGISTRY.put(`dev:${verifier}`, deviceId);
+    return;
+  }
+  const record: DeviceRegistryRecord = {
+    deviceId,
+    ...(options.expiresAt !== undefined ? { expiresAt: options.expiresAt } : {}),
+    ...(options.revoked !== undefined ? { revoked: options.revoked } : {}),
+  };
+  await env.DEVICE_REGISTRY.put(`dev:${verifier}`, JSON.stringify(record));
+}
+
+/** Revokes a registered device credential verifier immediately. */
+export async function revokeDevice(env: Env, verifier: string): Promise<void> {
+  await env.DEVICE_REGISTRY.delete(`dev:${verifier}`);
+}
+
+/** Rotates a device credential verifier from [oldVerifier] to [newVerifier]. */
+export async function rotateDeviceCredential(
+  env: Env,
+  oldVerifier: string,
+  newVerifier: string,
+  deviceId: string,
+  options?: RegisterDeviceOptions,
+): Promise<void> {
+  await registerDevice(env, newVerifier, deviceId, options);
+  await env.DEVICE_REGISTRY.delete(`dev:${oldVerifier}`);
 }

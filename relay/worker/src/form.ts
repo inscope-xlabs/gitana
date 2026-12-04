@@ -8,8 +8,16 @@
 import { LIMITS } from './limits';
 import type { NavParam } from './types';
 
+const TEXT_ENCODER = new TextEncoder();
+
 /** A capability value: `cap_` plus 22 base64url characters. */
 const CAPABILITY_PATTERN = /^cap_[A-Za-z0-9_-]{22}$/;
+
+/** Canonical non-negative integer without leading zeros (`0`, `1`, `42`). */
+const CANONICAL_SEQ_PATTERN = /^(0|[1-9]\d*)$/;
+
+/** Detects any `%` not followed by two hexadecimal digits. */
+const MALFORMED_PERCENT_PATTERN = /%(?![0-9A-Fa-f]{2})/;
 
 /** The parameter names of one command, in canonical order. */
 interface CommandSpec {
@@ -43,7 +51,7 @@ export interface NavForm {
   capability: string;
   /** The command name; absent means a read of the capability base. */
   command?: string;
-  /** The command parameters, in URL order. */
+  /** The command parameters, in URL order with percent-encoding preserved. */
   params: NavParam[];
   /** The command sequence number; present with a command, absent without it. */
   seq?: number;
@@ -58,34 +66,90 @@ function fail(code: 'VALIDATION_FAILED' | 'PAYLOAD_TOO_LARGE', message: string):
   return { ok: false, code, message };
 }
 
+interface RawQueryEntry {
+  name: string;
+  rawValue: string;
+  decodedValue: string;
+}
+
+/**
+ * Parses raw `url.search` without `URLSearchParams` mutations (`+` stays `+`)
+ * and rejects malformed percent-encoding or invalid UTF-8 sequences.
+ */
+function parseRawQuery(search: string): { ok: true; entries: RawQueryEntry[] } | { ok: false; message: string } {
+  if (search.length === 0 || search === '?') {
+    return { ok: true, entries: [] };
+  }
+  const rawQuery = search.startsWith('?') ? search.slice(1) : search;
+  const segments = rawQuery.split('&');
+  const entries: RawQueryEntry[] = [];
+  const seenNames = new Set<string>();
+
+  for (const segment of segments) {
+    if (segment.length === 0) {
+      return { ok: false, message: 'The query string contains an empty parameter segment' };
+    }
+    const eqIndex = segment.indexOf('=');
+    if (eqIndex <= 0) {
+      return { ok: false, message: 'A query parameter is missing an equals sign or key' };
+    }
+    const rawName = segment.slice(0, eqIndex);
+    const rawValue = segment.slice(eqIndex + 1);
+    if (MALFORMED_PERCENT_PATTERN.test(rawName) || MALFORMED_PERCENT_PATTERN.test(rawValue)) {
+      return { ok: false, message: 'The query string contains malformed percent-encoding' };
+    }
+    let name: string;
+    let decodedValue: string;
+    try {
+      name = decodeURIComponent(rawName);
+      decodedValue = decodeURIComponent(rawValue);
+    } catch {
+      return { ok: false, message: 'The query string contains invalid UTF-8 percent-encoding' };
+    }
+    if (seenNames.has(name)) {
+      return { ok: false, message: 'Duplicate query parameters are not allowed' };
+    }
+    seenNames.add(name);
+    entries.push({ name, rawValue, decodedValue });
+  }
+
+  return { ok: true, entries };
+}
+
 /**
  * Checks the form of a navigation request.
  *
- * The checks are, in order: the URL length, the parameter names and their
- * order, the capability format, the command name, the command parameter
- * names and their order, the sequence number and the parameter value sizes.
+ * The checks are, in order: the URL length, raw query & percent-encoding
+ * validity, duplicate keys, parameter names and their canonical order, the
+ * capability format, the command name, the sequence number and the parameter
+ * value sizes (measured in UTF-8 bytes).
  */
 export function checkNavigationRequest(url: URL): FormCheck {
   if (url.href.length > LIMITS.MAX_URL_LENGTH) {
     return fail('PAYLOAD_TOO_LARGE', 'The request URL is longer than the relay allows');
   }
 
-  const entries = [...url.searchParams.entries()];
+  const parsedQuery = parseRawQuery(url.search);
+  if (!parsedQuery.ok) {
+    return fail('VALIDATION_FAILED', parsedQuery.message);
+  }
+  const entries = parsedQuery.entries;
+
   if (entries.length > LIMITS.MAX_COMMAND_PARAMS + 2) {
     return fail('VALIDATION_FAILED', 'The request carries too many parameters');
   }
-  const names = entries.map(([name]) => name);
+  const names = entries.map((entry) => entry.name);
 
   if (names[0] !== 't') {
     return fail('VALIDATION_FAILED', 'The capability parameter must come first');
   }
-  const capability = entries[0]?.[1] ?? '';
+  const capability = entries[0]?.rawValue ?? '';
   if (!CAPABILITY_PATTERN.test(capability)) {
     return fail('VALIDATION_FAILED', 'The capability is not in the expected format');
   }
 
   const hasCommand = names.length > 1 && names[1] === 'cmd';
-  const command = hasCommand ? (entries[1]?.[1] ?? '') : undefined;
+  const command = hasCommand ? (entries[1]?.rawValue ?? '') : undefined;
   if (hasCommand && command !== undefined && !(command in COMMAND_SPECS)) {
     return fail('VALIDATION_FAILED', 'The command is not in the catalogue');
   }
@@ -116,9 +180,9 @@ export function checkNavigationRequest(url: URL): FormCheck {
 
   let seq: number | undefined;
   if (hasCommand) {
-    const seqText = entries[entries.length - 1]?.[1] ?? '';
-    if (!/^\d+$/.test(seqText)) {
-      return fail('VALIDATION_FAILED', 'The command sequence number is not an integer');
+    const seqText = entries[entries.length - 1]?.rawValue ?? '';
+    if (!CANONICAL_SEQ_PATTERN.test(seqText)) {
+      return fail('VALIDATION_FAILED', 'The command sequence number is not a valid integer');
     }
     const parsed = Number(seqText);
     if (!Number.isSafeInteger(parsed)) {
@@ -128,12 +192,14 @@ export function checkNavigationRequest(url: URL): FormCheck {
   }
 
   const params: NavParam[] = [];
-  for (const [name, value] of entries) {
-    if (name === 't' || name === 'cmd' || name === 'seq') continue;
-    if (new TextEncoder().encode(value).byteLength > LIMITS.MAX_PARAM_VALUE_BYTES) {
+  for (const entry of entries) {
+    if (entry.name === 't' || entry.name === 'cmd' || entry.name === 'seq') continue;
+    const utf8Bytes = TEXT_ENCODER.encode(entry.decodedValue).byteLength;
+    const rawBytes = TEXT_ENCODER.encode(entry.rawValue).byteLength;
+    if (utf8Bytes > LIMITS.MAX_PARAM_VALUE_BYTES || rawBytes > LIMITS.MAX_PARAM_VALUE_BYTES) {
       return fail('PAYLOAD_TOO_LARGE', 'A command parameter is larger than the relay allows');
     }
-    params.push({ name, value });
+    params.push({ name: entry.name, value: entry.rawValue });
   }
 
   const value: NavForm = { capability, params };

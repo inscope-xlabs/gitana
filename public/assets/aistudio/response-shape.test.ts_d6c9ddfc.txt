@@ -1,0 +1,56 @@
+/**
+ * E1 — Failure response shape, Cache-Control, and exception-leak prevention.
+ *
+ * Plan reference: §6 "Deficiencies" item 6; §6 "Required tests" bullet 5.
+ *
+ * Every public failure (any route, any error class) must:
+ *   - return the exact status specified by the contract,
+ *   - return the canonical error body shape from src/errors.ts,
+ *   - carry `Cache-Control: no-store`,
+ *   - NOT leak internal exception details (stack traces, internal type names,
+ *     file paths, storage key names).
+ */
+import { SELF } from 'cloudflare:test';
+import { describe, it, expect } from 'vitest';
+
+describe('E1 — Failure response shape', () => {
+  describe('Cache-Control', () => {
+    it.todo('device-auth 401 carries Cache-Control: no-store');
+    it.todo('unknown-capability 404/403 carries Cache-Control: no-store');
+    it.todo('rate-limit 429 carries Cache-Control: no-store');
+    it.todo('DO unavailable 503 carries Cache-Control: no-store');
+    it.todo('form validation 400 carries Cache-Control: no-store');
+    it.todo('successful /navigate response carries Cache-Control: no-store');
+    it.todo('GET /health response header matches contract (no-store or documented exception)');
+  });
+
+  describe('canonical error body shape', () => {
+    it.todo('401 body matches errors.ts schema (field names, types)');
+    it.todo('403 body matches errors.ts schema');
+    it.todo('404 body matches errors.ts schema');
+    it.todo('405 body matches errors.ts schema');
+    it.todo('413 body matches errors.ts schema');
+    it.todo('429 body matches errors.ts schema');
+    it.todo('503 body matches errors.ts schema');
+    it.todo('error bodies contain no fields outside the canonical schema');
+  });
+
+  describe('internal exception leak prevention', () => {
+    it.todo('forced KV error yields generic error body, not KV exception text');
+    it.todo('forced DO throw yields generic error body, not DO stack');
+    it.todo('body does not contain source file paths');
+    it.todo('body does not contain internal type names (e.g. class names)');
+    it.todo('body does not contain storage key names');
+    it.todo('body does not contain stack trace fragments (at / line / column)');
+  });
+
+  describe('bounded body size', () => {
+    it.todo('error response body under the configured maximum size');
+    it.todo('nav_reply body under the configured maximum size (cross-check with E4)');
+  });
+
+  describe('Content-Type', () => {
+    it.todo('all JSON responses have application/json');
+    it.todo('no response has a missing Content-Type');
+  });
+});

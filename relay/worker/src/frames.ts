@@ -6,15 +6,62 @@
 
 import { LIMITS } from './limits';
 import type {
+  DeviceControlFrame,
   NavCommandPayload,
   NavReplyPayload,
   RelayEnvelope,
   RelayEnvelopeType,
-  DeviceControlFrame,
 } from './types';
 
 /** The relay envelope version this service speaks. */
 export const RELAY_VERSION = '1.0';
+
+const VALID_ENVELOPE_TYPES: ReadonlySet<string> = new Set<RelayEnvelopeType>([
+  'request',
+  'response',
+  'ack',
+  'status',
+  'cancel',
+  'ping',
+  'pong',
+  'error',
+  'session_hello',
+  'nav_command',
+  'nav_reply',
+]);
+
+const ALLOWED_ENVELOPE_FIELDS: ReadonlySet<string> = new Set([
+  'relay_version',
+  'type',
+  'device_id',
+  'session_id',
+  'seq',
+  'correlation_id',
+  'issued_at',
+  'expires_at',
+  'principal_assertion',
+  'payload',
+]);
+
+const ALLOWED_NAV_REPLY_FIELDS: ReadonlySet<string> = new Set([
+  'http_status',
+  'body',
+  'error_code',
+]);
+
+const ALLOWED_CONTROL_FIELDS: ReadonlySet<string> = new Set([
+  'kind',
+  'hash',
+  'expires_at',
+]);
+
+const VERSION_PATTERN = /^[0-9]+\.[0-9]+$/;
+const DEVICE_ID_PATTERN = /^dev_[A-Za-z0-9_-]{1,128}$/;
+const CORRELATION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 /** The current ISO-8601 timestamp. */
 export function nowIso(): string {
@@ -22,9 +69,9 @@ export function nowIso(): string {
 }
 
 /**
- * Parses an envelope.
+ * Parses an envelope strictly against `relay-envelope.v1.json`.
  *
- * Returns null when the text is not an envelope, so a malformed frame is
+ * Returns null when the text is not a valid envelope, so a malformed frame is
  * never handed on (relay specification 9.3).
  */
 export function parseRelayEnvelope(text: string): RelayEnvelope | null {
@@ -34,15 +81,75 @@ export function parseRelayEnvelope(text: string): RelayEnvelope | null {
   } catch {
     return null;
   }
-  if (typeof parsed !== 'object' || parsed === null) return null;
+  if (!isPlainObject(parsed)) return null;
+
+  for (const key of Object.keys(parsed)) {
+    if (!ALLOWED_ENVELOPE_FIELDS.has(key)) return null;
+  }
+
   const candidate = parsed as Partial<RelayEnvelope>;
-  if (typeof candidate.relay_version !== 'string') return null;
-  if (typeof candidate.type !== 'string') return null;
-  if (typeof candidate.device_id !== 'string') return null;
-  if (typeof candidate.session_id !== 'string') return null;
-  if (typeof candidate.seq !== 'number' || !Number.isSafeInteger(candidate.seq)) return null;
-  if (typeof candidate.issued_at !== 'string') return null;
-  if (typeof candidate.expires_at !== 'string') return null;
+  if (typeof candidate.relay_version !== 'string' || !VERSION_PATTERN.test(candidate.relay_version)) {
+    return null;
+  }
+  if (typeof candidate.type !== 'string' || !VALID_ENVELOPE_TYPES.has(candidate.type)) {
+    return null;
+  }
+  if (typeof candidate.device_id !== 'string' || !DEVICE_ID_PATTERN.test(candidate.device_id)) {
+    return null;
+  }
+  if (
+    typeof candidate.session_id !== 'string' ||
+    candidate.session_id.length === 0 ||
+    candidate.session_id.length > 128
+  ) {
+    return null;
+  }
+  if (
+    typeof candidate.seq !== 'number' ||
+    !Number.isSafeInteger(candidate.seq) ||
+    candidate.seq < 0
+  ) {
+    return null;
+  }
+  if (typeof candidate.issued_at !== 'string' || Number.isNaN(Date.parse(candidate.issued_at))) {
+    return null;
+  }
+  if (typeof candidate.expires_at !== 'string' || Number.isNaN(Date.parse(candidate.expires_at))) {
+    return null;
+  }
+  if (candidate.correlation_id !== undefined) {
+    if (
+      typeof candidate.correlation_id !== 'string' ||
+      !CORRELATION_ID_PATTERN.test(candidate.correlation_id)
+    ) {
+      return null;
+    }
+  }
+  if ('payload' in parsed && !isPlainObject(parsed.payload)) {
+    return null;
+  }
+
+  const type = candidate.type as RelayEnvelopeType;
+  if (
+    type === 'request' ||
+    type === 'response' ||
+    type === 'nav_command' ||
+    type === 'nav_reply'
+  ) {
+    if (candidate.correlation_id === undefined || !isPlainObject(candidate.payload)) {
+      return null;
+    }
+  }
+  if (type === 'ack' || type === 'status' || type === 'cancel' || type === 'error') {
+    if (candidate.correlation_id === undefined) return null;
+  }
+  if ((type === 'nav_command' || type === 'nav_reply') && 'principal_assertion' in parsed) {
+    return null;
+  }
+  if (type === 'request' && !('principal_assertion' in parsed)) {
+    return null;
+  }
+
   return candidate as RelayEnvelope;
 }
 
@@ -58,7 +165,10 @@ export function parseDeviceControlFrame(text: string): DeviceControlFrame | null
   } catch {
     return null;
   }
-  if (typeof parsed !== 'object' || parsed === null) return null;
+  if (!isPlainObject(parsed)) return null;
+  for (const key of Object.keys(parsed)) {
+    if (!ALLOWED_CONTROL_FIELDS.has(key)) return null;
+  }
   const candidate = parsed as Partial<DeviceControlFrame>;
   if (candidate.kind !== 'capability_register') return null;
   if (typeof candidate.hash !== 'string' || candidate.hash.length === 0) return null;
@@ -68,11 +178,38 @@ export function parseDeviceControlFrame(text: string): DeviceControlFrame | null
   return { kind: 'capability_register', hash: candidate.hash, expires_at: candidate.expires_at };
 }
 
+export type TimestampStatus = 'ok' | 'invalid' | 'expired';
+
+/**
+ * Validates `issued_at` and `expires_at` against the relay contract:
+ *   - lifetime must be positive and at most `RELAY_EXPIRY_SECONDS`
+ *   - `issued_at` must not exceed `now + CLOCK_SKEW_TOLERANCE_SECONDS`
+ *   - neither `expires_at` nor `issued_at + maxLifetime` may be in the past
+ */
+export function validateFrameTimestamps(
+  envelope: RelayEnvelope,
+  nowMillis: number = Date.now(),
+): TimestampStatus {
+  const issuedAt = Date.parse(envelope.issued_at);
+  const expiresAt = Date.parse(envelope.expires_at);
+  if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt)) return 'invalid';
+
+  const maxLifetimeMs = LIMITS.RELAY_EXPIRY_SECONDS * 1000;
+  const lifetimeMs = expiresAt - issuedAt;
+  if (lifetimeMs <= 0 || lifetimeMs > maxLifetimeMs) return 'invalid';
+
+  const maxSkewMs = LIMITS.CLOCK_SKEW_TOLERANCE_SECONDS * 1000;
+  if (issuedAt > nowMillis + maxSkewMs) return 'invalid';
+
+  if (expiresAt <= nowMillis || issuedAt + maxLifetimeMs < nowMillis) {
+    return 'expired';
+  }
+  return 'ok';
+}
+
 /** True when the envelope's expiry has passed. */
 export function isExpired(envelope: RelayEnvelope, nowMillis: number = Date.now()): boolean {
-  const expiresAt = Date.parse(envelope.expires_at);
-  if (Number.isNaN(expiresAt)) return true;
-  return expiresAt <= nowMillis;
+  return validateFrameTimestamps(envelope, nowMillis) !== 'ok';
 }
 
 /** The major version of a `major.minor` string. */
@@ -125,7 +262,7 @@ export function buildNavCommand(
 
 /** Reads a `nav_command` payload, or null when it is not one. */
 export function parseNavCommandPayload(payload: unknown): NavCommandPayload | null {
-  if (typeof payload !== 'object' || payload === null) return null;
+  if (!isPlainObject(payload)) return null;
   const candidate = payload as Partial<NavCommandPayload>;
   if (typeof candidate.t !== 'string') return null;
   if (candidate.cmd !== undefined && typeof candidate.cmd !== 'string') return null;
@@ -140,9 +277,19 @@ export function parseNavCommandPayload(payload: unknown): NavCommandPayload | nu
 
 /** Reads a `nav_reply` payload, or null when it is not one. */
 export function parseNavReplyPayload(payload: unknown): NavReplyPayload | null {
-  if (typeof payload !== 'object' || payload === null) return null;
+  if (!isPlainObject(payload)) return null;
+  for (const key of Object.keys(payload)) {
+    if (!ALLOWED_NAV_REPLY_FIELDS.has(key)) return null;
+  }
   const candidate = payload as Partial<NavReplyPayload>;
-  if (typeof candidate.http_status !== 'number') return null;
+  if (
+    typeof candidate.http_status !== 'number' ||
+    !Number.isSafeInteger(candidate.http_status) ||
+    candidate.http_status < 100 ||
+    candidate.http_status > 599
+  ) {
+    return null;
+  }
   if (typeof candidate.body !== 'string') return null;
   if (candidate.error_code !== undefined && typeof candidate.error_code !== 'string') return null;
   return {

@@ -1,0 +1,86 @@
+/**
+ * E1 — Durable Object lifecycle, concurrency and frame-handling failure matrix.
+ *
+ * Plan reference: §6 "Required tests" bullet 2.
+ *
+ * Covers:
+ *   - one-in-flight enforcement per device DO
+ *   - socket close while a delivery is pending
+ *   - malformed frame from phone
+ *   - invalid MAC on a frame
+ *   - expired frame
+ *   - replayed frame
+ *   - reconnect within the same DO
+ *   - stale-session frame rejection
+ *
+ * Harness assumption: @cloudflare/vitest-pool-workers (see ../vitest.config.ts
+ * and wrangler.toml `[[durable_objects.bindings]]`). Replace SELF/env imports
+ * if the repo uses `unstable_dev`.
+ */
+import { env, SELF } from 'cloudflare:test';
+import { describe, it, expect, vi } from 'vitest';
+
+// TODO: extract into test/helpers.ts once >1 file needs it.
+// A helper is expected to:
+//   1. authenticate to the device route with a valid credential+nonce
+//   2. perform the WebSocket upgrade via SELF.fetch(..., { headers: { Upgrade: 'websocket' } })
+//   3. return { ws, deviceId } with ws already accepted
+async function connectDevice(_opts: { deviceId: string; credential: string; nonce: string }) {
+  throw new Error('TODO: connectDevice helper not yet implemented');
+}
+
+describe('E1 — Durable Object lifecycle', () => {
+  describe('one-in-flight enforcement', () => {
+    it.todo('second nav_command while first is pending returns ONE_IN_FLIGHT (contract error)');
+    it.todo('after first completes, second is delivered');
+    it.todo('after first times out, second is delivered');
+    it.todo('after first errors, second is delivered');
+  });
+
+  describe('socket close during pending delivery', () => {
+    it.todo('pending delivery resolves with DEVICE_OFFLINE-equivalent on socket close');
+    it.todo('DO pending state is cleared on socket close (no leak into next delivery)');
+    it.todo('a later reconnect + valid frame succeeds (no stuck state)');
+  });
+
+  describe('malformed frame from phone', () => {
+    it.todo('non-JSON payload refused without invoking command path');
+    it.todo('valid JSON but missing required envelope fields refused');
+    it.todo('unknown frame type refused');
+    it.todo('oversized payload refused with contract error');
+  });
+
+  describe('invalid MAC', () => {
+    it.todo('frame with invalid MAC is rejected before parse (assert: parse not called)');
+    it.todo('frame with missing MAC rejected');
+    it.todo('frame with MAC computed over wrong fields rejected');
+  });
+
+  describe('expired frame', () => {
+    it.todo('frame whose issuedAt+maxLifetime < now is refused');
+    it.todo('frame with negative lifetime refused');
+    it.todo('frame with future issuedAt beyond tolerance refused');
+  });
+
+  describe('replayed frame', () => {
+    it.todo('duplicate of last-accepted sequence dropped non-fatally (no reply)');
+    it.todo('older sequence outside window refused per ReplayGuard contract');
+    it.todo('gap outside window refused');
+  });
+
+  describe('reconnect', () => {
+    it.todo('reconnect preserves in-flight=0 and permitted session metadata');
+    it.todo('reconnect does NOT carry over a stale pending delivery');
+    it.todo('reconnect with mismatched device ID refused');
+  });
+
+  describe('stale-session frame', () => {
+    it.todo('frame tagged with a previous session ID rejected after new session established');
+    it.todo('stale-session rejection does not clear the current live session');
+  });
+
+  describe('concurrency (same device DO)', () => {
+    it.todo('two concurrent nav_commands: exactly one is forwarded, other refused');
+    it.todo('DO remains usable after concurrent-attempt refusal');
+  });
+});

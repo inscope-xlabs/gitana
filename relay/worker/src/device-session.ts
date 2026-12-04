@@ -13,27 +13,28 @@ import { DurableObject } from 'cloudflare:workers';
 
 import { relayErrorResponse } from './errors';
 import {
+  buildNavCommand,
+  buildSessionHello,
+  exceedsFrameLimit,
+  majorVersion,
+  parseDeviceControlFrame,
+  parseNavReplyPayload,
+  parseRelayEnvelope,
+  validateFrameTimestamps,
+} from './frames';
+import { HEADERS, INTERNAL_HEADERS, LIMITS, NAV_REPLY_TIMEOUT_MS } from './limits';
+import { emitLog } from './logger';
+import {
   base64UrlDecode,
   base64UrlEncode,
+  buildMacWire,
   computeMac,
   deriveRelayMacKeys,
   splitMacWire,
   verifyMacWire,
 } from './mac';
 import type { RelayMacKeys } from './mac';
-import { HEADERS, INTERNAL_HEADERS, LIMITS } from './limits';
-import {
-  buildNavCommand,
-  buildSessionHello,
-  exceedsFrameLimit,
-  isExpired,
-  majorVersion,
-  parseDeviceControlFrame,
-  parseNavReplyPayload,
-  parseRelayEnvelope,
-} from './frames';
 import { registerCapability } from './registry';
-import { buildMacWire } from './mac';
 import type {
   DeviceControlFrame,
   Env,
@@ -43,6 +44,41 @@ import type {
 } from './types';
 
 const TEXT_ENCODER = new TextEncoder();
+
+/** Metadata-only storage keys permitted in Durable Object storage. */
+export const ALLOWED_DO_STORAGE_KEYS = [
+  'device_id',
+  'session_id',
+  'last_device_seq',
+  'seq',
+] as const;
+
+/** State serialized onto the hibernatable WebSocket attachment. */
+interface SocketAttachment {
+  socketId: string;
+  deviceId: string;
+  sessionId: string;
+  phoneToRelayB64: string;
+  relayToPhoneB64: string;
+}
+
+class DeliveryTimeoutError extends Error {
+  constructor() {
+    super('The device did not answer the delivery');
+  }
+}
+
+class DeliveryDisconnectedError extends Error {
+  constructor() {
+    super('The device closed the connection');
+  }
+}
+
+class DeliverySendError extends Error {
+  constructor() {
+    super('The device socket could not be written to');
+  }
+}
 
 /** A navigation delivery waiting for the phone's reply. */
 interface PendingDelivery {
@@ -62,6 +98,7 @@ export class DeviceSession extends DurableObject<Env> {
   private keys: RelayMacKeys | null = null;
   private deviceId = '';
   private sessionId = '';
+  private activeSocketId = '';
   private lastDeviceSeq = -1;
   private pending: PendingDelivery | null = null;
 
@@ -76,10 +113,77 @@ export class DeviceSession extends DurableObject<Env> {
    * navigation command and waits for the phone's reply.
    */
   override async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    if (url.pathname === '/connect') return this.handleConnect(request);
-    if (url.pathname === '/internal/nav') return this.handleNav(request);
-    return new Response('Not found', { status: 404 });
+    try {
+      const url = new URL(request.url);
+      if (url.pathname === '/connect') return await this.handleConnect(request);
+      if (url.pathname === '/internal/nav') return await this.handleNav(request);
+      return relayErrorResponse('NOT_FOUND', 'No such device route');
+    } catch {
+      emitLog({ event: 'do_internal_error', status: 500, errorCode: 'RELAY_INTERNAL' });
+      return relayErrorResponse('RELAY_INTERNAL', 'The device session encountered an internal error');
+    }
+  }
+
+  /**
+   * Restores metadata and per-connection MAC keys after hibernation/eviction.
+   */
+  private async hydrateFromState(): Promise<void> {
+    if (this.deviceId.length === 0) {
+      const storedDeviceId = await this.ctx.storage.get<string>('device_id');
+      if (typeof storedDeviceId === 'string') {
+        this.deviceId = storedDeviceId;
+      }
+    }
+    if (this.sessionId.length === 0) {
+      const storedSessionId = await this.ctx.storage.get<string>('session_id');
+      if (typeof storedSessionId === 'string') {
+        this.sessionId = storedSessionId;
+      }
+    }
+    if (this.lastDeviceSeq < 0) {
+      this.lastDeviceSeq = await this.loadLastDeviceSeq();
+    }
+
+    if (this.keys === null || this.activeSocketId.length === 0) {
+      const socket = this.currentSocket();
+      if (socket !== null) {
+        const attachment = this.readAttachment(socket);
+        if (attachment !== null) {
+          this.activeSocketId = attachment.socketId;
+          if (this.deviceId.length === 0) this.deviceId = attachment.deviceId;
+          if (this.sessionId.length === 0) this.sessionId = attachment.sessionId;
+          const phoneToRelay = base64UrlDecode(attachment.phoneToRelayB64);
+          const relayToPhone = base64UrlDecode(attachment.relayToPhoneB64);
+          if (
+            phoneToRelay !== null &&
+            phoneToRelay.byteLength === 32 &&
+            relayToPhone !== null &&
+            relayToPhone.byteLength === 32
+          ) {
+            this.keys = { phoneToRelay, relayToPhone };
+          }
+        }
+      }
+    }
+  }
+
+  private readAttachment(ws: WebSocket): SocketAttachment | null {
+    try {
+      const raw = ws.deserializeAttachment() as Partial<SocketAttachment> | null;
+      if (raw === null || typeof raw !== 'object') return null;
+      if (
+        typeof raw.socketId !== 'string' ||
+        typeof raw.deviceId !== 'string' ||
+        typeof raw.sessionId !== 'string' ||
+        typeof raw.phoneToRelayB64 !== 'string' ||
+        typeof raw.relayToPhoneB64 !== 'string'
+      ) {
+        return null;
+      }
+      return raw as SocketAttachment;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -97,6 +201,11 @@ export class DeviceSession extends DurableObject<Env> {
       return relayErrorResponse('RELAY_AUTH_FAILED', 'The device upgrade request is incomplete');
     }
 
+    const storedDeviceId = await this.ctx.storage.get<string>('device_id');
+    if (typeof storedDeviceId === 'string' && storedDeviceId.length > 0 && storedDeviceId !== deviceId) {
+      return relayErrorResponse('RELAY_AUTH_FAILED', 'The device identifier does not match this session');
+    }
+
     const deviceNonce = base64UrlDecode(deviceNonceHeader);
     const credentialBytes = base64UrlDecode(credential);
     if (deviceNonce === null || deviceNonce.byteLength !== 32) {
@@ -106,9 +215,37 @@ export class DeviceSession extends DurableObject<Env> {
       return relayErrorResponse('RELAY_AUTH_FAILED', 'The device credential is not valid');
     }
 
+    // Reject any pending delivery from a prior socket so reconnect never carries
+    // over a stale in-flight delivery.
+    if (this.pending !== null) {
+      clearTimeout(this.pending.timer);
+      await this.ctx.storage.deleteAlarm();
+      const stalePending = this.pending;
+      this.pending = null;
+      stalePending.reject(new DeliveryDisconnectedError());
+    }
+
+    // Enforce one live socket per device: supersede and close any prior sockets.
+    for (const oldSocket of this.ctx.getWebSockets()) {
+      try {
+        oldSocket.close(4000, 'superseded');
+      } catch {
+        // Ignore close errors on already-closed sockets.
+      }
+    }
+
+    const sessionId = `sess_${crypto.randomUUID().replace(/-/g, '')}`;
+    const socketId = crypto.randomUUID();
     this.deviceId = deviceId;
-    this.sessionId = await this.loadSessionId();
-    this.lastDeviceSeq = await this.loadLastDeviceSeq();
+    this.sessionId = sessionId;
+    this.activeSocketId = socketId;
+    this.lastDeviceSeq = -1;
+
+    await this.ctx.storage.put('device_id', deviceId);
+    await this.ctx.storage.put('session_id', sessionId);
+    await this.ctx.storage.put('last_device_seq', -1);
+    await this.ctx.storage.put('seq', 0);
+
     const relayNonce = crypto.getRandomValues(new Uint8Array(32));
     this.keys = await deriveRelayMacKeys(
       credentialBytes,
@@ -121,6 +258,14 @@ export class DeviceSession extends DurableObject<Env> {
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
+    const attachment: SocketAttachment = {
+      socketId,
+      deviceId,
+      sessionId,
+      phoneToRelayB64: base64UrlEncode(this.keys.phoneToRelay),
+      relayToPhoneB64: base64UrlEncode(this.keys.relayToPhone),
+    };
+    server.serializeAttachment(attachment);
     // The hibernation API keeps the socket without holding memory for it.
     this.ctx.acceptWebSocket(server);
 
@@ -134,6 +279,7 @@ export class DeviceSession extends DurableObject<Env> {
     const tag = await computeMac(this.keys.relayToPhone, TEXT_ENCODER.encode(helloJson));
     server.send(buildMacWire(tag, helloJson));
 
+    emitLog({ event: 'device_connected', deviceId, sessionId });
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -144,12 +290,16 @@ export class DeviceSession extends DurableObject<Env> {
    * without consuming the capability (E1, XGN-20).
    */
   private async handleNav(request: Request): Promise<Response> {
+    await this.hydrateFromState();
+
     const socket = this.currentSocket();
     if (socket === null) {
       return relayErrorResponse('DEVICE_OFFLINE', 'The device is not connected');
     }
     if (this.pending !== null) {
-      return relayErrorResponse('RATE_LIMITED', 'A delivery is already in flight for this session');
+      return relayErrorResponse('RATE_LIMITED', 'A delivery is already in flight for this session', {
+        'retry-after': '1',
+      });
     }
     if (this.keys === null) {
       return relayErrorResponse('RELAY_INTERNAL', 'The device session has no MAC keys');
@@ -177,33 +327,94 @@ export class DeviceSession extends DurableObject<Env> {
     const json = JSON.stringify(envelope);
     const tag = await computeMac(this.keys.relayToPhone, TEXT_ENCODER.encode(json));
 
-    const reply = await this.sendAndAwait(socket, correlationId, buildMacWire(tag, json));
-    return new Response(JSON.stringify(reply), {
-      status: 200,
-      headers: { 'content-type': 'application/json; charset=utf-8' },
-    });
+    try {
+      const reply = await this.sendAndAwait(socket, correlationId, buildMacWire(tag, json));
+      return new Response(JSON.stringify(reply), {
+        status: 200,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+      });
+    } catch (error) {
+      if (error instanceof DeliverySendError) {
+        return relayErrorResponse('DEVICE_OFFLINE', 'The device socket could not be written to');
+      }
+      if (error instanceof DeliveryTimeoutError) {
+        emitLog({
+          event: 'nav_delivery_timeout',
+          deviceId: this.deviceId,
+          sessionId: this.sessionId,
+          correlationId,
+          status: 504,
+          errorCode: 'OUTCOME_UNKNOWN',
+        });
+        return relayErrorResponse('OUTCOME_UNKNOWN', 'The device did not answer the delivery in time');
+      }
+      if (error instanceof DeliveryDisconnectedError) {
+        emitLog({
+          event: 'nav_delivery_disconnected',
+          deviceId: this.deviceId,
+          sessionId: this.sessionId,
+          correlationId,
+          status: 504,
+          errorCode: 'OUTCOME_UNKNOWN',
+        });
+        return relayErrorResponse('OUTCOME_UNKNOWN', 'The device disconnected while a delivery was in flight');
+      }
+      return relayErrorResponse('RELAY_INTERNAL', 'The delivery failed unexpectedly');
+    }
   }
 
   /** Sends [wire] and waits for the matching `nav_reply`. */
-  private sendAndAwait(
+  private async sendAndAwait(
     socket: WebSocket,
     correlationId: string,
     wire: string,
   ): Promise<NavReplyPayload> {
-    return new Promise<NavReplyPayload>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending = null;
-        reject(new Error('The device did not answer the delivery'));
-      }, LIMITS.NAV_REPLY_TIMEOUT_SECONDS * 1000);
-      this.pending = { correlationId, resolve, reject, timer };
-      try {
-        socket.send(wire);
-      } catch {
-        clearTimeout(timer);
-        this.pending = null;
-        reject(new Error('The device socket could not be written to'));
+    const deadline = Date.now() + NAV_REPLY_TIMEOUT_MS;
+    await this.ctx.storage.setAlarm(deadline);
+    try {
+      return await new Promise<NavReplyPayload>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          void this.failPendingWithTimeout(correlationId, true);
+        }, NAV_REPLY_TIMEOUT_MS);
+        this.pending = { correlationId, resolve, reject, timer };
+        try {
+          socket.send(wire);
+        } catch {
+          clearTimeout(timer);
+          if (this.pending?.correlationId === correlationId) {
+            this.pending = null;
+          }
+          reject(new DeliverySendError());
+        }
+      });
+    } catch (error) {
+      if (error instanceof DeliverySendError) {
+        await this.ctx.storage.deleteAlarm();
       }
-    });
+      throw error;
+    }
+  }
+
+  /** Fails the matching in-flight delivery as a timeout. */
+  private async failPendingWithTimeout(
+    correlationId: string,
+    clearAlarm: boolean,
+  ): Promise<void> {
+    if (this.pending === null || this.pending.correlationId !== correlationId) return;
+    const pending = this.pending;
+    this.pending = null;
+    clearTimeout(pending.timer);
+    if (clearAlarm) {
+      await this.ctx.storage.deleteAlarm();
+    }
+    pending.reject(new DeliveryTimeoutError());
+  }
+
+  /** Handles Durable Object alarm expiry for an in-flight delivery timeout. */
+  override async alarm(): Promise<void> {
+    if (this.pending !== null) {
+      await this.failPendingWithTimeout(this.pending.correlationId, false);
+    }
   }
 
   /**
@@ -213,6 +424,8 @@ export class DeviceSession extends DurableObject<Env> {
    * sends no error detail (O6 draft).
    */
   override async webSocketMessage(ws: WebSocket, message: ArrayBuffer | string): Promise<void> {
+    await this.hydrateFromState();
+
     const text =
       typeof message === 'string' ? message : new TextDecoder().decode(message);
     if (exceedsFrameLimit(TEXT_ENCODER.encode(text).byteLength)) {
@@ -253,16 +466,51 @@ export class DeviceSession extends DurableObject<Env> {
       ws.close(4401, 'version');
       return;
     }
-    // The phone's sequence numbers are strictly increasing; a replay closes
-    // the socket (O6 draft).
-    if (envelope.seq <= this.lastDeviceSeq) {
-      ws.close(4401, 'replay');
+    if (envelope.device_id !== this.deviceId) {
+      ws.close(4401, 'device_mismatch');
       return;
     }
+    // Stale-session frames are rejected non-fatally so they never clear the
+    // current live session or corrupt its sequence state.
+    if (envelope.session_id !== this.sessionId) {
+      emitLog({
+        event: 'stale_session_frame_rejected',
+        deviceId: this.deviceId,
+        sessionId: this.sessionId,
+      });
+      return;
+    }
+
+    const timestampStatus = validateFrameTimestamps(envelope);
+    if (timestampStatus === 'invalid') {
+      ws.close(4401, 'invalid_timestamp');
+      return;
+    }
+
+    if (this.lastDeviceSeq >= 0) {
+      // Duplicate of last accepted sequence is dropped non-fatally (ReplayGuard contract).
+      if (envelope.seq === this.lastDeviceSeq) {
+        return;
+      }
+      // Older sequence is a replay and closes the socket.
+      if (envelope.seq < this.lastDeviceSeq) {
+        ws.close(4401, 'replay');
+        return;
+      }
+      // Sequence gap outside the accepted window is refused.
+      if (envelope.seq - this.lastDeviceSeq > LIMITS.RELAY_SEQ_WINDOW) {
+        ws.close(4401, 'seq_window');
+        return;
+      }
+    }
+
+    if (timestampStatus === 'expired') {
+      return;
+    }
+
     this.lastDeviceSeq = envelope.seq;
     await this.saveLastDeviceSeq(this.lastDeviceSeq);
 
-    if (isExpired(envelope)) return;
     if (envelope.type === 'nav_reply') {
       const payload = parseNavReplyPayload(envelope.payload);
       const pending = this.pending;
@@ -270,6 +518,7 @@ export class DeviceSession extends DurableObject<Env> {
       if (pending.correlationId !== envelope.correlation_id) return;
       clearTimeout(pending.timer);
       this.pending = null;
+      await this.ctx.storage.deleteAlarm();
       pending.resolve(payload);
     }
   }
@@ -286,31 +535,51 @@ export class DeviceSession extends DurableObject<Env> {
   }
 
   /** Handles the close of the device socket. */
-  override async webSocketClose(ws: WebSocket): Promise<void> {
+  override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    await this.handleSocketDisconnect(ws);
+    try {
+      const safeCode = code === 1005 || code === 1006 || code === 1015 ? 1000 : code;
+      ws.close(safeCode, reason);
+    } catch {
+      // Ignore if the socket is already closed.
+    }
+  }
+
+  /** Handles an error on the device socket. */
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    await this.handleSocketDisconnect(ws);
+  }
+
+  private async handleSocketDisconnect(ws: WebSocket): Promise<void> {
+    await this.hydrateFromState();
+    const attachment = this.readAttachment(ws);
+    if (
+      attachment !== null &&
+      this.activeSocketId.length > 0 &&
+      attachment.socketId !== this.activeSocketId
+    ) {
+      // Superseded old socket closing: must not affect the new live session.
+      return;
+    }
     if (this.pending !== null) {
       clearTimeout(this.pending.timer);
       const pending = this.pending;
       this.pending = null;
-      pending.reject(new Error('The device closed the connection'));
+      await this.ctx.storage.deleteAlarm();
+      pending.reject(new DeliveryDisconnectedError());
     }
   }
 
   /** The live socket of this device, or null when the device is offline. */
   private currentSocket(): WebSocket | null {
     const sockets = this.ctx.getWebSockets();
-    for (const socket of sockets) {
-      if (socket.readyState === WebSocket.OPEN) return socket;
+    for (let i = sockets.length - 1; i >= 0; i -= 1) {
+      const socket = sockets[i];
+      if (socket !== undefined && socket.readyState === WebSocket.OPEN) {
+        return socket;
+      }
     }
     return null;
-  }
-
-  /** The session identifier, created once and kept in metadata storage. */
-  private async loadSessionId(): Promise<string> {
-    const stored = await this.ctx.storage.get<string>('session_id');
-    if (typeof stored === 'string' && stored.length > 0) return stored;
-    const sessionId = `sess_${crypto.randomUUID().replace(/-/g, '')}`;
-    await this.ctx.storage.put('session_id', sessionId);
-    return sessionId;
   }
 
   /** The last sequence number the device used. */

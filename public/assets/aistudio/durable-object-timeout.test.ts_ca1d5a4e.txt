@@ -1,0 +1,44 @@
+/**
+ * E1 — Durable Object delivery timeout.
+ *
+ * Plan reference: §6 "Deficiencies" item 2; §6 "Required tests" bullet 2.
+ *
+ * The contract requires: on timeout,
+ *   1. pending delivery is cleared,
+ *   2. the contract-defined error is returned,
+ *   3. a later valid delivery is permitted (no sticky timeout state).
+ *
+ * Determinism: use a fake clock or injectable timer. Do NOT rely on wall-clock
+ * sleeps larger than the configured timeout; the CI must be fast and stable.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+// TODO: replace with the actual timeout constant exported by src/limits.ts
+// once confirmed. Do not hardcode a second copy in the test.
+const TIMEOUT_MS = 0; // <-- TO BE SOURCED FROM src/limits.ts
+
+describe('E1 — Durable Object timeout', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.todo('pending delivery times out after configured TIMEOUT_MS');
+  it.todo('timeout returns the contract-defined error shape (not a generic 500)');
+  it.todo('timeout clears pending delivery state (assert: no in-flight remains)');
+  it.todo('after timeout, a subsequent valid delivery succeeds');
+
+  it.todo('two timeouts in a row do not corrupt DO state');
+  it.todo('timeout does not close the WebSocket (only the pending delivery)');
+  it.todo('timeout does not increment or double-increment any sequence counter');
+
+  it.todo('timeout while phone reconnects: no cross-session leak');
+
+  it.todo('timeout error body matches canonical error schema');
+  it.todo('timeout response has Cache-Control: no-store');
+
+  // Guardrail: ensure the test and the production code agree on the timeout.
+  it.todo('test timeout constant equals the value exported by src/limits.ts');
+});
