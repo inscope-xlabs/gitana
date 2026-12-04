@@ -83,10 +83,20 @@ export interface NavReplyPayload {
  * worker-internal and carries no repository content: it registers a capability
  * hash with the relay so the relay can route by hash (E2).
  */
-export interface DeviceControlFrame {
-  kind: 'capability_register';
-  /** Base64url SHA-256 of the capability value. The value itself is never sent. */
-  hash: string;
-  /** Epoch milliseconds after which the capability is no longer routable. */
-  expires_at: number;
-}
+export type DeviceControlFrame =
+  | {
+      kind: 'capability_register';
+      /** Base64url SHA-256 of the capability value. The value itself is never sent. */
+      hash: string;
+      /** Epoch milliseconds after which the capability is no longer routable. */
+      expires_at: number;
+    }
+  | {
+      kind: 'capability_revoke';
+      /** Base64url SHA-256 of the capability value being revoked. */
+      hash: string;
+    }
+  | {
+      kind: 'session_end';
+    };
+

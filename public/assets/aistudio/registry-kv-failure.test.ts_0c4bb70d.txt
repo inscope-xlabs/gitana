@@ -1,0 +1,61 @@
+/**
+ * E2 — KV read/write failures return safe errors without exposing values.
+ *
+ * Plan reference: §7 "Deficiencies and required tests" item 8.
+ *
+ * Proves that when KV is unavailable, slow, or returns a transport error,
+ * the relay fails closed with a safe error that does not leak KV keys,
+ * values, or transport exception text.
+ *
+ * Harness assumption: @cloudflare/vitest-pool-workers. Fault injection is
+ * achieved by mocking the KV binding (env.KV / whatever the binding name is)
+ * inside the test — do NOT modify production code.
+ */
+import { env, SELF } from 'cloudflare:test';
+import { describe, it, expect, vi } from 'vitest';
+
+// TODO: helper — install a failing KV binding that throws on get/put/delete.
+// Return a restore function. Restore must run in afterEach, not in the test
+// body, so a failing assertion cannot leave the binding broken for the next
+// test.
+async function installFailingKv(_mode: 'get' | 'put' | 'all', _error: Error) {
+  throw new Error('TODO: installFailingKv helper not implemented');
+}
+
+describe('E2 — KV failure resilience', () => {
+  describe('read failures', () => {
+    it.todo('KV get throws → response is 503 (or contract status), not 500');
+    it.todo('KV get returns corrupted JSON → refused, no partial parse');
+    it.todo('KV get times out → fails closed within the Worker timeout');
+    it.todo('KV get failure does not reach the DO');
+  });
+
+  describe('write failures', () => {
+    it.todo('KV put throws → registration returns safe error, does not report success');
+    it.todo('KV put failure after MAC verification does not leave a half-registered state');
+    it.todo('KV put failure does not reach the DO');
+  });
+
+  describe('delete failures (revocation path)', () => {
+    it.todo('KV delete throws → revocation reports failure (does not silently succeed)');
+    it.todo('KV delete failure preserves the entry so it does not become orphaned');
+  });
+
+  describe('error body safety', () => {
+    it.todo('KV failure response does not contain KV key name');
+    it.todo('KV failure response does not contain KV value');
+    it.todo('KV failure response does not contain transport exception message');
+    it.todo('KV failure response does not contain stack trace fragments');
+    it.todo('KV failure response matches canonical errors.ts schema');
+    it.todo('KV failure response carries Cache-Control: no-store');
+  });
+
+  describe('logging safety', () => {
+    it.todo('KV failure logs do not contain KV key or value (cross-check with E1 privacy)');
+  });
+
+  describe('retry behaviour', () => {
+    it.todo('single transient KV failure may be retried per contract — or not; confirm from registry.ts');
+    it.todo('retry does not duplicate a write that may have partially succeeded');
+  });
+});

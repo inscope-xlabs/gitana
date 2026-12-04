@@ -16,15 +16,18 @@ import { resetEdgeRateLimit } from '../src/rate-limit';
 import {
   capabilityHash,
   credentialVerifier,
+  lookupCapability,
+  registerCapability,
   registerDevice,
   revokeDevice,
   rotateDeviceCredential,
 } from '../src/registry';
-import type { Env } from '../src/types';
 import {
   assertCanonicalErrorBody,
   connectDevice,
+  createDoSpyEnv,
   createMessageQueue,
+  makeCapability,
   makeToken32,
   relayEnv,
   TEST_CAPABILITY,
@@ -32,36 +35,6 @@ import {
 } from './helpers';
 
 const encoder = new TextEncoder();
-
-function createDoSpyEnv(): { spiedEnv: Env; getCalls: ReturnType<typeof vi.fn> } {
-  const getCalls = vi.fn();
-  const spiedNamespace = {
-    idFromName(name: string) {
-      return relayEnv.DEVICE_SESSION.idFromName(name);
-    },
-    idFromString(id: string) {
-      return relayEnv.DEVICE_SESSION.idFromString(id);
-    },
-    newUniqueId(options?: DurableObjectNamespaceNewUniqueIdOptions) {
-      return relayEnv.DEVICE_SESSION.newUniqueId(options);
-    },
-    get(id: DurableObjectId) {
-      getCalls(id);
-      return relayEnv.DEVICE_SESSION.get(id);
-    },
-    jurisdiction(jurisdiction: DurableObjectJurisdiction) {
-      return relayEnv.DEVICE_SESSION.jurisdiction(jurisdiction);
-    },
-  } as unknown as DurableObjectNamespace;
-
-  return {
-    spiedEnv: {
-      ...relayEnv,
-      DEVICE_SESSION: spiedNamespace,
-    },
-    getCalls,
-  };
-}
 
 afterEach(() => {
   resetEdgeRateLimit();
@@ -613,3 +586,382 @@ describe('a connected device', () => {
     socket!.close(1000, 'done');
   });
 });
+
+describe('E2 — Expiry boundary and KV eventual consistency', () => {
+  // Semantics confirmed in `relay/worker/src/registry.ts` line 102 (`lookupCapability`):
+  //   `if (record.expiresAt <= Date.now()) return null;`
+  // Expiry comparison operator is `<=`: records at `now === expiresAt` or `now > expiresAt`
+  // are refused; `now < expiresAt` (even by 1 ms) is accepted.
+
+  it('expiry: record valid just-before expiry accepted', async () => {
+    const dev = await connectDevice({
+      deviceId: 'dev_exp_before',
+      credential: makeToken32(201),
+      nonce: makeToken32(202),
+    });
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-04T18:00:00.000Z'));
+
+    const cap = makeCapability(90);
+    const hash = await capabilityHash(cap);
+    const expiresAt = Date.now() + 10_000;
+    await registerCapability(relayEnv, hash, dev.deviceId, expiresAt);
+
+    vi.setSystemTime(expiresAt - 1);
+    expect(await lookupCapability(relayEnv, hash)).toEqual({
+      deviceId: dev.deviceId,
+      expiresAt,
+    });
+
+    const navPromise = SELF.fetch(
+      `https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=1`,
+    );
+    const cmd = JSON.parse(splitMacWire(await dev.messages.next())!.envelopeJson) as {
+      correlation_id: string;
+    };
+    await dev.sendNavReply(cmd.correlation_id, { http_status: 200, body: 'JUST_BEFORE_OK\n' });
+    expect((await navPromise).status).toBe(200);
+    dev.ws.close(1000, 'done');
+  });
+
+  it('expiry: record exactly at expiry — behaviour matches registry.ts <= semantics', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-04T18:01:00.000Z'));
+
+    const cap = makeCapability(91);
+    const hash = await capabilityHash(cap);
+    const expiresAt = Date.now() + 5000;
+    await relayEnv.CAPABILITY_REGISTRY.put(
+      `cap:${hash}`,
+      JSON.stringify({ deviceId: 'dev_exp_exact', expiresAt }),
+    );
+
+    // At `now === expiresAt`, `record.expiresAt <= Date.now()` refuses the capability.
+    vi.setSystemTime(expiresAt);
+    expect(await lookupCapability(relayEnv, hash)).toBeNull();
+
+    const { spiedEnv, getCalls } = createDoSpyEnv();
+    const res = await worker.fetch(
+      new Request(`https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=1`),
+      spiedEnv,
+    );
+    expect(res.status).toBe(400);
+    expect(getCalls).not.toHaveBeenCalled();
+    assertCanonicalErrorBody(await res.json(), 'VALIDATION_FAILED');
+  });
+
+  it('expiry: record just-after expiry refused', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-04T18:02:00.000Z'));
+
+    const cap = makeCapability(92);
+    const hash = await capabilityHash(cap);
+    const expiresAt = Date.now() + 5000;
+    await relayEnv.CAPABILITY_REGISTRY.put(
+      `cap:${hash}`,
+      JSON.stringify({ deviceId: 'dev_exp_after', expiresAt }),
+    );
+
+    vi.setSystemTime(expiresAt + 1);
+    expect(await lookupCapability(relayEnv, hash)).toBeNull();
+
+    const { spiedEnv, getCalls } = createDoSpyEnv();
+    const res = await worker.fetch(
+      new Request(`https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=1`),
+      spiedEnv,
+    );
+    expect(res.status).toBe(400);
+    expect(getCalls).not.toHaveBeenCalled();
+  });
+
+  it('expiry: application expiry authoritative over KV TTL (KV hit with expired record refused)', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-04T18:03:00.000Z'));
+
+    const cap = makeCapability(93);
+    const hash = await capabilityHash(cap);
+    // KV TTL is >= 60s, while application expiry is 10s
+    await registerCapability(relayEnv, hash, 'dev_exp_kv_ttl', Date.now() + 10_000);
+    vi.advanceTimersByTime(15_000);
+
+    // Record is still physically present in KV, yet refused by application expiry check
+    expect(await relayEnv.CAPABILITY_REGISTRY.get(`cap:${hash}`)).not.toBeNull();
+    expect(await lookupCapability(relayEnv, hash)).toBeNull();
+
+    const { spiedEnv, getCalls } = createDoSpyEnv();
+    const res = await worker.fetch(
+      new Request(`https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=1`),
+      spiedEnv,
+    );
+    expect(res.status).toBe(400);
+    expect(getCalls).not.toHaveBeenCalled();
+  });
+
+  it('expiry: KV miss does not resurrect expired or evicted application record', async () => {
+    const cap = makeCapability(94);
+    const hash = await capabilityHash(cap);
+    await relayEnv.CAPABILITY_REGISTRY.delete(`cap:${hash}`);
+
+    const { spiedEnv, getCalls } = createDoSpyEnv();
+    const res = await worker.fetch(
+      new Request(`https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=1`),
+      spiedEnv,
+    );
+    expect(res.status).toBe(400);
+    expect(getCalls).not.toHaveBeenCalled();
+  });
+
+  it('expiry: missing expiry field refused', async () => {
+    const cap = makeCapability(95);
+    const hash = await capabilityHash(cap);
+    await relayEnv.CAPABILITY_REGISTRY.put(
+      `cap:${hash}`,
+      JSON.stringify({ deviceId: 'dev_exp_missing' }),
+    );
+    expect(await lookupCapability(relayEnv, hash)).toBeNull();
+    const { spiedEnv, getCalls } = createDoSpyEnv();
+    const res = await worker.fetch(
+      new Request(`https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=1`),
+      spiedEnv,
+    );
+    expect(res.status).toBe(400);
+    expect(getCalls).not.toHaveBeenCalled();
+  });
+
+  it('expiry: expiry in far past refused without DO contact', async () => {
+    const cap = makeCapability(96);
+    const hash = await capabilityHash(cap);
+    await relayEnv.CAPABILITY_REGISTRY.put(
+      `cap:${hash}`,
+      JSON.stringify({ deviceId: 'dev_exp_far_past', expiresAt: 1000 }),
+    );
+
+    const { spiedEnv, getCalls } = createDoSpyEnv();
+    const res = await worker.fetch(
+      new Request(`https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=1`),
+      spiedEnv,
+    );
+    expect(res.status).toBe(400);
+    expect(getCalls).not.toHaveBeenCalled();
+  });
+
+  it('expiry: expiry in far future accepted until real max enforced elsewhere', async () => {
+    const dev = await connectDevice({
+      deviceId: 'dev_exp_far_future',
+      credential: makeToken32(203),
+      nonce: makeToken32(204),
+    });
+    const cap = makeCapability(97);
+    const farFuture = Date.now() + 365 * 24 * 60 * 60 * 1000;
+    await dev.registerCapability(cap, farFuture);
+
+    const navPromise = SELF.fetch(
+      `https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=1`,
+    );
+    const cmd = JSON.parse(splitMacWire(await dev.messages.next())!.envelopeJson) as {
+      correlation_id: string;
+    };
+    await dev.sendNavReply(cmd.correlation_id, { http_status: 200, body: 'FAR_FUTURE_OK\n' });
+    expect((await navPromise).status).toBe(200);
+    dev.ws.close(1000, 'done');
+  });
+
+  it('expiry: millisecond granularity — 1 ms before accepted, at and 1 ms after refused', async () => {
+    const dev = await connectDevice({
+      deviceId: 'dev_exp_ms_gran',
+      credential: makeToken32(205),
+      nonce: makeToken32(206),
+    });
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-04T18:05:00.000Z'));
+
+    const cap = makeCapability(98);
+    const hash = await capabilityHash(cap);
+    const expiresAt = Date.now() + 20_000;
+    await registerCapability(relayEnv, hash, dev.deviceId, expiresAt);
+
+    // 1 ms before -> accepted
+    vi.setSystemTime(expiresAt - 1);
+    const okNav = SELF.fetch(
+      `https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=1`,
+    );
+    const cmd = JSON.parse(splitMacWire(await dev.messages.next())!.envelopeJson) as {
+      correlation_id: string;
+    };
+    await dev.sendNavReply(cmd.correlation_id, { http_status: 200, body: 'MS_OK\n' });
+    expect((await okNav).status).toBe(200);
+
+    // Exactly at expiry -> refused (<=)
+    vi.setSystemTime(expiresAt);
+    expect(
+      (await SELF.fetch(`https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=2`))
+        .status,
+    ).toBe(400);
+
+    // 1 ms after expiry -> refused
+    vi.setSystemTime(expiresAt + 1);
+    expect(
+      (await SELF.fetch(`https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=3`))
+        .status,
+    ).toBe(400);
+
+    dev.ws.close(1000, 'done');
+  });
+});
+
+describe('E2 — Malformed registry records fail closed', () => {
+  // Contract note: `lookupCapability` in `relay/worker/src/registry.ts` extracts
+  // `{ deviceId, expiresAt }` (plus optional `revoked`), enforces `MAX_CAPABILITY_RECORD_BYTES`
+  // (2048 bytes) and `DEVICE_ID_PATTERN` (/^dev_[A-Za-z0-9_-]{1,128}$/), and tolerates
+  // extra unexpected fields for forward compatibility.
+
+  async function putRawAndAssertRefused(rawValue: string, leakNeedle?: string): Promise<void> {
+    const cap = makeCapability();
+    const hash = await capabilityHash(cap);
+    await relayEnv.CAPABILITY_REGISTRY.put(`cap:${hash}`, rawValue);
+
+    const { spiedEnv, getCalls } = createDoSpyEnv();
+    const res = await worker.fetch(
+      new Request(`https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=1`),
+      spiedEnv,
+    );
+    expect(res.status).toBe(400);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(getCalls).not.toHaveBeenCalled();
+
+    const text = await res.text();
+    if (leakNeedle !== undefined && leakNeedle.length > 0) {
+      expect(text).not.toContain(leakNeedle);
+    }
+    assertCanonicalErrorBody(JSON.parse(text), 'VALIDATION_FAILED');
+  }
+
+  it('registry: malformed JSON refused with safe error', async () => {
+    await putRawAndAssertRefused('{not-valid-json_SECRET_LEAK', 'SECRET_LEAK');
+  });
+
+  it('registry: truncated JSON refused', async () => {
+    await putRawAndAssertRefused('{"deviceId":"dev_trunc","expiresAt":', 'dev_trunc');
+  });
+
+  it('registry: empty string value refused', async () => {
+    await putRawAndAssertRefused('');
+  });
+
+  it('registry: missing deviceId refused', async () => {
+    await putRawAndAssertRefused(JSON.stringify({ expiresAt: Date.now() + 600_000 }));
+  });
+
+  it('registry: missing expiry refused', async () => {
+    await putRawAndAssertRefused(JSON.stringify({ deviceId: 'dev_no_expiry' }), 'dev_no_expiry');
+  });
+
+  it('registry: missing hash key (stored unhashed/unprefixed) refused', async () => {
+    const cap = makeCapability(99);
+    // Stored under plaintext capability or raw hash without `cap:` hash prefix
+    await relayEnv.CAPABILITY_REGISTRY.put(
+      cap,
+      JSON.stringify({ deviceId: 'dev_unprefixed', expiresAt: Date.now() + 600_000 }),
+    );
+    const { spiedEnv, getCalls } = createDoSpyEnv();
+    const res = await worker.fetch(
+      new Request(`https://relay.example${ROUTES.NAVIGATION}?t=${cap}&cmd=status&seq=1`),
+      spiedEnv,
+    );
+    expect(res.status).toBe(400);
+    expect(getCalls).not.toHaveBeenCalled();
+  });
+
+  it('registry: deviceId as number refused', async () => {
+    await putRawAndAssertRefused(
+      JSON.stringify({ deviceId: 123456, expiresAt: Date.now() + 600_000 }),
+      '123456',
+    );
+  });
+
+  it('registry: expiry as string refused', async () => {
+    await putRawAndAssertRefused(
+      JSON.stringify({ deviceId: 'dev_str_exp', expiresAt: '9999999999999' }),
+      'dev_str_exp',
+    );
+  });
+
+  it('registry: hash/root payload as array refused', async () => {
+    await putRawAndAssertRefused(JSON.stringify(['cap_hash', 'dev_array', Date.now() + 600_000]), 'dev_array');
+  });
+
+  it('registry: expiry as boolean refused', async () => {
+    await putRawAndAssertRefused(
+      JSON.stringify({ deviceId: 'dev_bool_exp', expiresAt: true }),
+      'dev_bool_exp',
+    );
+  });
+
+  it('registry: blank deviceId (empty string) refused', async () => {
+    await putRawAndAssertRefused(
+      JSON.stringify({ deviceId: '', expiresAt: Date.now() + 600_000 }),
+    );
+  });
+
+  it('registry: whitespace-only deviceId refused', async () => {
+    await putRawAndAssertRefused(
+      JSON.stringify({ deviceId: '   \t\n  ', expiresAt: Date.now() + 600_000 }),
+    );
+  });
+
+  it('registry: null on required field refused', async () => {
+    await putRawAndAssertRefused(
+      JSON.stringify({ deviceId: null, expiresAt: Date.now() + 600_000 }),
+    );
+    await putRawAndAssertRefused(JSON.stringify({ deviceId: 'dev_null_exp', expiresAt: null }));
+    await putRawAndAssertRefused('null');
+  });
+
+  it('registry: oversized record refused', async () => {
+    await putRawAndAssertRefused(
+      JSON.stringify({
+        deviceId: 'dev_oversized_rec',
+        expiresAt: Date.now() + 600_000,
+        padding: 'x'.repeat(3000),
+      }),
+      'dev_oversized_rec',
+    );
+  });
+
+  it('registry: non-ASCII, NUL-byte, and BOM deviceId refused per DEVICE_ID_PATTERN', async () => {
+    for (const badId of ['dev_üñîçødé', 'dev_nul\0byte', '\uFEFFdev_bom']) {
+      await putRawAndAssertRefused(
+        JSON.stringify({ deviceId: badId, expiresAt: Date.now() + 600_000 }),
+        badId,
+      );
+    }
+  });
+
+  it('registry: extra unexpected field tolerated per contract while required fields enforced', async () => {
+    const cap = makeCapability(100);
+    const hash = await capabilityHash(cap);
+    const expiresAt = Date.now() + 600_000;
+    await relayEnv.CAPABILITY_REGISTRY.put(
+      `cap:${hash}`,
+      JSON.stringify({
+        deviceId: 'dev_extra_field_ok',
+        expiresAt,
+        extraFutureHint: 'tolerated',
+      }),
+    );
+
+    const record = await lookupCapability(relayEnv, hash);
+    expect(record).toEqual({ deviceId: 'dev_extra_field_ok', expiresAt });
+  });
+
+  it('registry: malformed record does not leak field values in error body', async () => {
+    const sentinel = 'MALFORMED_SENTINEL_SECRET_9876';
+    await putRawAndAssertRefused(
+      JSON.stringify({ deviceId: sentinel, expiresAt: 'invalid_expiry' }),
+      sentinel,
+    );
+  });
+});
+

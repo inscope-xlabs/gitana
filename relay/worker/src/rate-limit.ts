@@ -42,6 +42,24 @@ export function checkEdgeRateLimit(
   return { allowed: true };
 }
 
+/** Returns an observable snapshot of the current rate-limit window for [clientKey]. */
+export function getEdgeRateLimitState(
+  clientKey: string,
+  nowMs: number = Date.now(),
+  limit: number = LIMITS.EDGE_RATE_LIMIT_PER_MINUTE,
+  windowMs: number = LIMITS.RATE_LIMIT_WINDOW_MS,
+): { count: number; remaining: number; windowStartMs: number | null } {
+  const existing = clientWindows.get(clientKey);
+  if (existing === undefined || nowMs - existing.windowStartMs >= windowMs) {
+    return { count: 0, remaining: limit, windowStartMs: null };
+  }
+  return {
+    count: existing.count,
+    remaining: Math.max(0, limit - existing.count),
+    windowStartMs: existing.windowStartMs,
+  };
+}
+
 /** Clears all rate-limit buckets. Intended for test isolation. */
 export function resetEdgeRateLimit(): void {
   clientWindows.clear();

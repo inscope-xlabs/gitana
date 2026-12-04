@@ -1,0 +1,67 @@
+/**
+ * E2 — Invalid capabilities cause zero device contact.
+ *
+ * Plan reference: §7 "Deficiencies and required tests" item 6.
+ *
+ * This is the sharpest Standard 2 assertion for E2: the relay must refuse an
+ * invalid capability *before* forwarding to any Durable Object. Every refusal
+ * path is instrumented with a DO spy that asserts zero calls.
+ *
+ * Harness assumption: @cloudflare/vitest-pool-workers. The DO spy is the
+ * critical piece — do not weaken to "response is an error" (that passes even
+ * if the relay reached the DO first).
+ */
+import { env, SELF } from 'cloudflare:test';
+import { describe, it, expect, vi } from 'vitest';
+
+// TODO: helper — wrap the DO namespace binding with a spy. Every test in
+// this file asserts `spy.getCalls().length === 0` on the refusal path.
+async function spyOnDoNamespace() {
+  throw new Error('TODO: spyOnDoNamespace helper not implemented');
+}
+
+// TODO: helper — present a request with a supplied capability (valid or
+// otherwise) to the navigation route. Reused by every test in this file.
+async function present(_capability: string, _body?: unknown) {
+  throw new Error('TODO: present helper not implemented');
+}
+
+describe('E2 — Invalid capability causes zero device contact', () => {
+  describe('unknown capability', () => {
+    it.todo('unknown capability refused with zero DO invocations');
+    it.todo('syntactically-valid but unregistered capability refused with zero DO invocations');
+    it.todo('capability with valid format but no hash match refused with zero DO invocations');
+  });
+
+  describe('expired capability', () => {
+    it.todo('expired capability refused with zero DO invocations');
+    it.todo('capability at expiry boundary refused with zero DO invocations');
+  });
+
+  describe('malformed capability', () => {
+    it.todo('capability with wrong prefix refused with zero DO invocations');
+    it.todo('capability with wrong length refused with zero DO invocations');
+    it.todo('capability with non-base64url characters refused with zero DO invocations');
+    it.todo('empty capability refused with zero DO invocations');
+    it.todo('missing capability parameter refused with zero DO invocations');
+  });
+
+  describe('revoked capability', () => {
+    it.todo('revoked capability refused with zero DO invocations');
+    it.todo('capability after session end refused with zero DO invocations');
+  });
+
+  describe('malformed registry record', () => {
+    it.todo('record failing parse refused with zero DO invocations');
+    it.todo('record with missing deviceId refused with zero DO invocations');
+  });
+
+  describe('ordering assertion', () => {
+    it.todo('refusal occurs before hash lookup (assert lookup spy zero)');
+    it.todo('refusal occurs before rate-limit lookup (assert rate-limit spy zero)');
+  });
+
+  describe('valid capability reaches exactly one DO', () => {
+    it.todo('valid capability invokes DO exactly once (positive control)');
+  });
+});
