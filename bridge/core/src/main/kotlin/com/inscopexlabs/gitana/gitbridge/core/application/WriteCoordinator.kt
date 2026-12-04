@@ -3,11 +3,21 @@ package com.inscopexlabs.gitana.gitbridge.core.application
 import kotlinx.coroutines.sync.Mutex
 
 /**
- * Serializes operations that mutate the same repository-relative target.
+ * Serializes operations that mutate the same repository-relative target (RTB-48).
  *
  * The key is the exact repository and path supplied by the already-validated
  * request pipeline. This class deliberately does not make repository-name or
- * path-canonicalization decisions; those belong to the A6 and B2 contracts.
+ * path-canonicalization decisions; those belong to the A6 and B2 contracts
+ * and are applied by [RequestPipeline] before calling [serialize].
+ *
+ * Standard 1 – Stage 1: same-key calls run one at a time in acquisition order;
+ *                       different keys may run concurrently.
+ * Standard 1 – Stage 2: injected into RequestPipeline / BridgeGraph; one instance
+ *                       per process so all transports share the same lock set.
+ * Standard 1 – Stage 3: blank repo/path refused; lock released on throw and on
+ *                       cancellation; queued waiters are not poisoned by a cancelled
+ *                       peer; lock map does not grow without bound.
+ *                       Covered by [WriteCoordinatorTest] and [WriteSerializationB7Test].
  */
 interface WriteCoordinator {
     /**
@@ -31,6 +41,9 @@ interface WriteCoordinator {
  * Lock entries are reference-counted and removed when the last holder/waiter
  * leaves. This avoids an unbounded lock-map growth as new paths are written.
  * Use one instance per BridgeGraph so all transports share the same lock set.
+ *
+ * Standard 1 – Stage 1: FIFO per-key serialization via [Mutex].
+ * Standard 1 – Stage 3: reference-counted cleanup; unlock in `finally`; blank key rejection.
  */
 class InMemoryWriteCoordinator : WriteCoordinator {
 
