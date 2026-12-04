@@ -42,7 +42,12 @@ interface SessionPlanRepository {
     fun discard(taskId: String)
 }
 
-/** Process-local [SessionPlanRepository]. A restart drops every plan and approval. */
+/**
+ * Process-local [SessionPlanRepository]. A restart drops every plan and approval.
+ *
+ * Standard 2 – Stage 4: every function is synchronized and non-suspending, so each is atomic
+ *                       and cannot be cancelled half way.
+ */
 class InMemorySessionPlanRepository : SessionPlanRepository {
 
     private val records = HashMap<String, PlanRecord>()

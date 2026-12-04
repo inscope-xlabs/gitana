@@ -63,6 +63,8 @@ sealed class RepositoryCheck {
  *                       holds no state and performs no I/O.
  * Standard 1 – Stage 3: every rule of v2 §8.5 fails closed with a typed [PlanIssue], and all
  *                       issues found are reported together.
+ * Standard 2 – Stage 4: synchronous and free of shared mutable state, so safe on any thread.
+ *                       The plan it returns copies every collection it was given.
  */
 class SessionPlanBuilder(private val pathNormalizer: PathNormalizer = PathNormalizer()) {
 

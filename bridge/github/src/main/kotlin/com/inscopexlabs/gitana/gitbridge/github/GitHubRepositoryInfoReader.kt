@@ -23,6 +23,8 @@ import kotlinx.serialization.json.booleanOrNull
  * Standard 1 – Stage 3: malformed names, error statuses, redirects, transport and credential
  *                       failures and unreadable bodies all return a sanitized failure. A
  *                       repository counts as private only when GitHub says so explicitly.
+ * Standard 2 – Stage 4: one suspending call and no state; the transport owns the dispatcher,
+ *                       and cancellation propagates.
  *
  * One attempt is made; the caller decides whether to retry. Spec 8.5, RTB-15, `RTB-D19`.
  */
