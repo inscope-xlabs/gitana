@@ -18,6 +18,8 @@ this register records what is known to be missing, deviating or unfinished.
 | [IR-001](#ir-001-open-tcp-connections-are-not-capped) | Open TCP connections are not capped | D1 | Deviation | Accepted | 4 December 2026 |
 | [IR-002](#ir-002-the-local-rate-limit-is-one-bucket-for-all-callers) | The local rate limit is one bucket for all callers | D1, D2, B10 | Deviation | Open | 4 December 2026 |
 | [IR-003](#ir-003-standard-2-for-phase-d-is-not-started) | Standard 2 for Phase D is not started | D1 to D3 | Outstanding work | Open | 4 December 2026 |
+| [IR-005](#ir-005-a-live-session-outlives-a-voided-plan-approval) | A live session outlives a voided plan approval | S2, S4, S5 | Outstanding work | Open | 4 December 2026 |
+| [IR-006](#ir-006-the-plan-review-screen-omits-fields-the-approval-covers) | The plan review screen omits fields the approval covers | S2, F5 | Outstanding work | Open | 4 December 2026 |
 
 ## Entries
 
@@ -65,3 +67,31 @@ this register records what is known to be missing, deviating or unfinished.
 - **Decision needed:** how to schedule these passes against the Phase S Standard 2 priority the owner set on
   4 December 2026. The plan's implementation order lists Phase D before Phase S.
 - **Closes when:** D1, D2 and D3 are recorded in the plan as Standard 2 complete with CI green.
+
+### IR-005: A live session outlives a voided plan approval
+
+- **Requirement:** v2 §8.5 (`RTB-D19`): any plan or task revision change voids the approval. `RTB-D20`: the grant is
+  immutable.
+- **Current state:** the plan service refuses a voided approval, and bootstrap, session creation, pairing and resume
+  check it. The access gate does not: an `ACTIVE` session keeps working under its grant after its task is revised or
+  its plan is discarded. The current screens offer neither action during a session. Separately, one standing approval
+  can lead to another session after the first ends, if the operator starts it and the task branch still holds only
+  `TASK.md`.
+- **Impact:** a future path that revises a task or discards a plan during a session would not stop the agent.
+- **Proposed path:** end the session through S6 when its plan is discarded or its task revision is superseded, and
+  discard the approval when a session ends, so that a new session needs a new approval.
+- **Decision needed:** both behaviours. The specification does not say that voiding an approval ends a session, or
+  that an approval is used up.
+- **Closes when:** the owner has decided, and the decided behaviour is implemented and tested.
+
+### IR-006: The plan review screen omits fields the approval covers
+
+- **Requirement:** v2 §8.5 (`RTB-D19`): the operator approves the plan on the device; approval is bound to a digest of
+  the whole plan.
+- **Current state:** the review screen shows repository, branches, task directory, operations, readable paths and
+  lifetime. It does not show the task revision, channel, steps or limits, which the digest also covers.
+- **Impact:** the operator approves values they were not shown. The app currently drafts with default options, so they
+  are the defaults.
+- **Proposed path:** add the four fields to `PlanView` and the review card, with a screen test.
+- **Decision needed:** none.
+- **Closes when:** every digested field is shown or derivable from what is shown, and tested.
