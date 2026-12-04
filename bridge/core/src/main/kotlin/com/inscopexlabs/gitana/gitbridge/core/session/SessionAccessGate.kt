@@ -26,6 +26,10 @@ fun interface AgentAuthenticator {
  * Standard 1 – Stage 2: sessions, policy and time are injected, and outcomes are sealed types.
  * Standard 1 – Stage 3: unknown, locked, expired and wrong-path credentials are refused, and
  *                       any failure refuses the request.
+ * Standard 2 – Stage 4: the gate and its guards start no coroutine and keep no session state of
+ *                       their own. Each call reads the session again, so a decision never
+ *                       outlives a revocation, pause or expiry, and the mutation budget is
+ *                       claimed in one atomic repository update.
  */
 class SessionAccessGate(
     private val sessions: SessionService,

@@ -19,6 +19,8 @@ import java.util.Locale
  * Standard 1 – Stage 2: a pure function of the grant, the request and the protected paths.
  * Standard 1 – Stage 3: anything not expressly granted is a violation, including a missing
  *                       path and an operation that does not match its arguments.
+ * Standard 2 – Stage 4: a pure function. It starts nothing, holds nothing and does no I/O, so
+ *                       it is safe on any thread.
  */
 internal object GrantRules {
 
