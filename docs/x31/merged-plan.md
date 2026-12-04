@@ -128,7 +128,7 @@ The plans were written without sight of the current repository. Reconciled here:
 
 ## Phase A: Close the open decisions (blocking)
 
-> **Status: COMPLETED & CLOSED (26 November 2026).** All Phase A decisions (`A1`–`A8`) are recorded in `remote_repository_tool_bridge_v2_specification.md` (`RTB-D10`–`RTB-D17`), `cloudflare_relay_specification.md`, `bridge/contracts/SCHEMAS.md`, `bridge/contracts/src/main/resources/schemas/*.json` (including `path-normalization-test-vectors.v1.json`), `bridge/contracts/src/main/resources/openapi/bridge.v1.yaml`, and synced Kotlin contract twins (`RequestState.kt`, `ErrorCode.kt`, `ToolResult.kt`). Phases B–D are unblocked. **A9–A12 were decided on 28 and 29 November 2026** (`RTB-D19` to `RTB-D24`); open items O5 to O7 remain. A11 amends A4 and A7.
+> **Status: COMPLETED & CLOSED (26 November 2026).** All Phase A decisions (`A1`–`A8`) are recorded in `remote_repository_tool_bridge_v2_specification.md` (`RTB-D10`–`RTB-D17`), `cloudflare_relay_specification.md`, `bridge/contracts/SCHEMAS.md`, `bridge/contracts/src/main/resources/schemas/*.json` (including `path-normalization-test-vectors.v1.json`), `bridge/contracts/src/main/resources/openapi/bridge.v1.yaml`, and synced Kotlin contract twins (`RequestState.kt`, `ErrorCode.kt`, `ToolResult.kt`). Phases B–D are unblocked. **A9–A12 were decided on 28 and 29 November 2026** (`RTB-D19` to `RTB-D24`); open item O7 remains (O5 and O6 were approved on 29 November 2026 per [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)). A11 amends A4 and A7.
 
 No code dependencies. A1 to A7 may run in parallel. Each ends with the spec, schema, OpenAPI, `SCHEMAS.md` and
 exit-tasks checkboxes updated together.
@@ -211,7 +211,7 @@ rules (recorded under A8): under this plan the sample task requires a Session Pl
 paths. Session,
 draft and capability state stays in memory (RTB-07); a restart ends the session.
 
-**A11. Navigation surface over the relay.** *(Recorded: `RTB-D21` to `RTB-D23`; O5 and O6 open.)* Record the Phase E rules: pairing, capability format, commands, relay frame
+**A11. Navigation surface over the relay.** *(Recorded: `RTB-D21` to `RTB-D23`; O5 and O6 approved on 29 November 2026 per [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md).)* Record the Phase E rules: pairing, capability format, commands, relay frame
 types, routes under `/gitana/`, capability routing, limits and the added error codes. Update both relay documents,
 `relay-envelope.v1.json`, `error.v1.json`, `ErrorCode.kt` and `SCHEMAS.md`.
 
@@ -461,22 +461,24 @@ Audit against Coding Standards Stages 1–3 (functional correctness). Unit/integ
 > routes and form-only checks. Capability routing (E2) covers both sides: the phone issues the capability and
 > registers only its hash, the device and the expiry, and the relay routes by the hash and refuses an unknown
 > capability without contacting a device. The phone-side client (E3) is `bridge/relay`. **The O5 payload fields and
-> the O6 per-message MAC are drafts the owner has not approved**; both sides implement them as drafted, so a change
-> to either draft changes this work. The acceptance checks for E1 to E3 are Standard 2, Stage 5 work and are not
+> the O6 per-message MAC were approved on 29 November 2026 ([owner decision](owner-decisions-2026-11-29.md)) and are
+> closed;** both sides implement the approved contracts in [`proposals-o5-o6.md`](proposals-o5-o6.md). The acceptance
+> checks for E1 to E3 are Standard 2, Stage 5 work and are not
 > delivered by this pass. E2 must reach Standard 2 before G1 or G2.
 >
 > **E4 update (30 November 2026): Standard 1 implemented; acceptance still pending.** `RelayEnvelopeMapper.kt` and
 > `ReplayGuard.kt` are implemented to **Standard 1**, Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md):
 > the mapper is the only place a relay envelope is read, and it enforces `relay-envelope.v1.json` field by field —
 > required fields, forbidden fields, the device, the session, the sequence number, the timestamps and the correlation
-> identifier — plus the O5 navigation payload rules. The guard owns the `seq` window (64) and the 300 second expiry:
+> identifier — plus the approved O5 navigation payload rules (29 November 2026, [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)). The guard owns the `seq` window (64) and the 300 second expiry:
 > a duplicate (`seq` equal to the last accepted number) and an expired frame are **dropped**, a frame that replays an
 > older number, a frame outside the window and a frame claiming more than the maximum lifetime are **refused**. Both
 > are wired into `RelayClient.kt`, which no longer reads envelopes itself: the per-message MAC is verified first, then
 > the envelope is parsed, then the replay rules apply, so a malformed frame never reaches the adapter. A dropped
 > duplicate is reported as the new non-fatal `RelayFailure.DuplicateFrame`. Requested directly by the owner for E4
-> only; AUTH-2 otherwise stands, as for C1. **O5 and O6 remain drafts the owner has not approved**; this pass
-> implements them as drafted, so a change to either draft changes this work. The acceptance checks for E4 are
+> only; AUTH-2 otherwise stands, as for C1. **O5 and O6 were approved on 29 November 2026
+> ([owner decision](owner-decisions-2026-11-29.md));** this pass implements the approved contracts in
+> [`proposals-o5-o6.md`](proposals-o5-o6.md). The acceptance checks for E4 are
 > Standard 2, Stage 5 work and are **not** delivered by this pass.
 >
 > **E5 update (1 December 2026): Standard 1 implemented; acceptance still pending.** `RelayPrincipalMapper.kt` is
@@ -507,12 +509,12 @@ its hash, device and expiry with the relay. The relay uses the hash to route; th
 unknown capability is refused without contacting a device.
 
 **E3. Client and connection** *(STANDARD_1_IMPLEMENTED — 29 November 2026; acceptance pending)* (6a#8, 6b#22) `RelayClient.kt`, `RelayConnectionManager.kt`, `RelayConfig.kt`,
-`FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`); pinned at **5.4.0**, because 5.5 needs compileSdk 37 ([owner decision, 30 November](owner-decisions-2026-11-30.md)). Add the per-message MAC (O6, awaiting approval). Outbound WSS only, no inbound listener,
+`FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`); pinned at **5.4.0**, because 5.5 needs compileSdk 37 ([owner decision, 30 November](owner-decisions-2026-11-30.md)). Add the per-message MAC (approved O6, 29 November 2026, [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)). Outbound WSS only, no inbound listener,
 reconnect with backoff, relay-device credential only. Relay failure does not affect local operation (RTB-29, RTB-53).
 
 **E4. Frames and replay guard** *(STANDARD_1_IMPLEMENTED — 30 November 2026; acceptance pending)* (6b#23, 6b#25) `RelayEnvelopeMapper.kt`, `ReplayGuard.kt`. Add `nav_command` and `nav_reply`
-frames that carry no principal assertion (payload fields: O5). Keep the device frame `seq` window (64) and 300 second expiry;
-duplicates and expired frames are dropped. Verify the per-message MAC (O6) and review it before production. Malformed frames never reach the adapter. Depends on A11.
+frames that carry no principal assertion (payload fields: approved O5, 29 November 2026, [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)). Keep the device frame `seq` window (64) and 300 second expiry;
+duplicates and expired frames are dropped. Verify the per-message MAC (approved O6, 29 November 2026, [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)) and review it before production. Malformed frames never reach the adapter. Depends on A11.
 
 **E5. Principal** *(STANDARD_1_IMPLEMENTED — 1 December 2026; acceptance pending)* (6b#24) `RelayPrincipalMapper.kt` (XGN-02 §4.2). On the navigation path the phone derives principal,
 session, `request_id` and timestamps from its own session record. The agent and relay supply none of them.
@@ -786,6 +788,6 @@ can start immediately.
 
 ## Open decisions that need the owner (not code)
 
-The earlier list is closed: `RTB-D10` to `RTB-D13` and `RTB-D19` to `RTB-D26`. Remaining items are O5 to O8 in
-[Open items](#open-items). Differences found inside the XGN documents are listed in
+The earlier list is closed: `RTB-D10` to `RTB-D13` and `RTB-D19` to `RTB-D26`. Remaining open items are O7 and O8 in
+[Open items](#open-items) (O5 and O6 were approved on 29 November 2026 per [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)). Differences found inside the XGN documents are listed in
 [`xgn-followups.md`](xgn-followups.md) for a separate pass.

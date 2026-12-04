@@ -97,11 +97,21 @@ class ReplayGuard(
      *   [ReplayDecision.Reject]. Never throws.
      */
     fun evaluate(frame: RelayFrame): ReplayDecision {
+        if (frame.seq < 0L) {
+            return ReplayDecision.Reject("The frame has a negative sequence number")
+        }
         val lifetime = frame.expiresAtMillis - frame.issuedAtMillis
+        if (lifetime <= 0L) {
+            return ReplayDecision.Reject("The frame has a non-positive lifetime")
+        }
         if (lifetime > maxLifetimeMillis) {
             return ReplayDecision.Reject(
                 "The frame claims a lifetime beyond the maximum the relay allows",
             )
+        }
+        val nowMillis = clock.nowMillis()
+        if (frame.issuedAtMillis > nowMillis) {
+            return ReplayDecision.Reject("The frame claims an issue time in the future")
         }
 
         val highest = highestAcceptedSeq.get()
@@ -123,7 +133,7 @@ class ReplayGuard(
             }
         }
 
-        if (frame.expiresAtMillis <= clock.nowMillis()) {
+        if (frame.expiresAtMillis <= nowMillis) {
             // An expired frame is dropped. The relay must not deliver an
             // expired request, so this is expected rather than a violation.
             return ReplayDecision.Drop(

@@ -469,7 +469,7 @@ class RelayClient(
             fail(connection, RelayFailure.MalformedMac("The frame MAC did not verify"))
             return
         }
-        deliverEnvelope(connection, envelopeText)
+        deliverEnvelope(connection, current, envelopeText)
     }
 
     /**
@@ -526,7 +526,7 @@ class RelayClient(
         // The frame is authentic now, so the replay rules apply to it as well.
         when (val decision = guard.evaluate(frame)) {
             is ReplayDecision.Accept -> {
-                session.set(RelaySession(keys.toRelay, keys.toPhone))
+                session.set(RelaySession(sessionId, keys.toRelay, keys.toPhone))
                 connection.ready.complete(RelayConnectResult.Connected(sessionId, connection.termination))
                 publish(RelayClientEvent.SessionEstablished(sessionId))
             }
@@ -558,13 +558,17 @@ class RelayClient(
      * frame is dropped rather than acted on. A frame that breaks any of the
      * three never reaches the adapter.
      */
-    private fun deliverEnvelope(connection: Connection, envelopeText: String) {
+    private fun deliverEnvelope(connection: Connection, activeSession: RelaySession, envelopeText: String) {
         val parsed = currentMapper(configProvider()).parse(envelopeText)
         if (parsed is RelayFrameResult.Rejected) {
             fail(connection, failureForRejection(parsed))
             return
         }
         val frame = (parsed as RelayFrameResult.Parsed).frame
+        if (frame.sessionId != activeSession.sessionId) {
+            fail(connection, RelayFailure.AuthenticationFailed)
+            return
+        }
         when (val decision = guard.evaluate(frame)) {
             is ReplayDecision.Accept -> publishFrame(frame)
 
@@ -774,6 +778,7 @@ class RelayClient(
     )
 
     private class RelaySession(
+        val sessionId: String,
         val sendKey: ByteArray,
         val receiveKey: ByteArray,
     )

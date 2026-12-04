@@ -223,7 +223,7 @@ sealed class RelayFrameResult {
  * `schemas/relay-envelope.v1.json`, `schemas/common.v1.json`, and the O5
  * payload draft.
  */
-class RelayEnvelopeMapper(
+open class RelayEnvelopeMapper(
     private val clock: ClockPort,
     private val json: Json = DEFAULT_JSON,
     private val expectedDeviceId: String = "",
@@ -242,7 +242,7 @@ class RelayEnvelopeMapper(
      * @return [RelayFrameResult.Parsed] or [RelayFrameResult.Rejected] with a
      *   sanitized reason. Never throws.
      */
-    fun parse(text: String): RelayFrameResult {
+    open fun parse(text: String): RelayFrameResult {
         val root = runCatching { json.parseToJsonElement(text) }.getOrNull()
             ?: return reject("The frame is not JSON", RelayFrameRejection.MALFORMED_JSON)
         val envelope = root as? JsonObject
