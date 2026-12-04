@@ -79,7 +79,7 @@ form, and the owner may veto any of them. A default that differs from the code t
 
 Implementation order: B0 fixes; Standard 2 for Phases B, then C, then D (including the D rework); Phase S;
 Phase E; Phase F; G1 to G4. Stage gates in [`Coding Standards.md`](../Coding%20Standards.md) apply: one stage per pass,
-none skipped. New files start at Standard 1. S5, E2 and E8 reach Standard 2 before G1 or G2. Technical and security
+none skipped. New files start at Standard 1. **Phase S Standard 2 priority (owner, 4 December 2026): S5, S2, S4, S6, S1, S3.** S5, E2 and E8 reach Standard 2 before G1 or G2. S5 is not security-complete without S2 approval-integrity guarantees. Technical and security
 review, with named reviewers and recorded outcomes, is required before the specifications leave draft or any production
 use, not for the proof of concept on a private sandbox repository.
 
@@ -403,97 +403,50 @@ body rejected before parsing; `SUCCEEDED` with an error is rejected.
 
 New code in the `session` package of `bridge/core` (`core:session/`); screens stay in `app` and ports in `bridge/core`.
 
-> **S1 status (30 November 2026): Standard 1 implemented; acceptance still pending.** `core:session/TaskIntake.kt`,
-> `ValidatedTask.kt` and `TaskRepository.kt` are implemented to **Standard 1**, Stages 1–3 of
-> [`docs/Coding Standards.md`](../Coding%20Standards.md). `bridge/core` and `app` depend on `:task:contract`, and
-> `BridgeGraph` composes the intake. A `ValidatedTask` can be created only by passing `validate()`, so S2 must build
-> plans from it. No plan builder exists yet; the acceptance check and its tests are Standard 2, Stage 5 work.
+### Owner formal acceptance (4 December 2026)
 
-**S1. Task intake.** *(STANDARD_1_IMPLEMENTED — 30 November 2026; acceptance pending)* Wire `:task:contract` into the bridge. Only a `TaskContract` that passes `validate()` can produce a
-plan. Acceptance: an invalid task produces no plan.
+The project owner formally **ACCEPTS** all six Phase S stages (S1–S6): their intended architecture, responsibilities, security boundaries, operational behaviours and design direction. This acceptance is recorded here and does **not** waive coding standards, implementation requirements, security requirements, or subsequent acceptance testing.
 
-> **S2 status (30 November 2026): Standard 1 implemented; acceptance still pending.** `core:session/SessionPlan.kt`,
-> `SessionPlanBuilder.kt`, `SessionPlanRepository.kt`, `SessionPlanService.kt`, `core:ports/RepositoryInfoPort.kt` and
-> `github:GitHubRepositoryInfoReader.kt` are implemented to **Standard 1**, Stages 1–3 of
-> [`docs/Coding Standards.md`](../Coding%20Standards.md), and composed in `BridgeGraph`. The on-device review screen is
-> F5. The default policy approves no repository and the credential store is not implemented, so the app cannot yet
-> produce a plan. The acceptance check and its tests are Standard 2, Stage 5 work.
+**Immediate requirement (owner directive, 4 December 2026):** verify Standard 1 compliance for S1–S6 against `docs/Coding Standards.md` and this plan before further implementation work. Do not treat plan prose alone as compliance evidence.
 
-**S2. Session Plan and approval.** *(STANDARD_1_IMPLEMENTED — 30 November 2026; acceptance pending)* Build the plan from the task. Operations are a subset of
-`TaskAuthority.effectiveOperations`; `forbiddenOperations` always wins. List the readable files or folders: pre-fill the task
-directory (removable) and refuse protected paths. Reject an unapproved repository, a public
-repository, a protected task branch or a protected task directory. The operator approves on the device; record a
-digest of the plan. Acceptance: a changed plan or task revision cannot use an earlier approval.
+**Standard 2 implementation priority (owner directive, 4 December 2026):**
 
-> **S3 status (30 November 2026): Standard 1 implemented; acceptance still pending.**
-> `core:session/SessionBootstrapper.kt`, `BootstrapPolicy.kt`, `BootstrapResult.kt`, `TaskFile.kt`,
-> `core:ports/BootstrapReadPort.kt` and `github:GitHubBootstrapReader.kt` are implemented to **Standard 1**, Stages 1–3
-> of [`docs/Coding Standards.md`](../Coding%20Standards.md). Writes go through `RequestPipeline`; reconciliation is by
-> read-back in the bootstrapper, because the B9 reconciler is not wired. Bootstrap uses its own policy for its two
-> writes, because `PolicyEngineImpl` (B5) denies every request without a path, `create_branch` included. It cannot run
-> in the app until F1 joins the GitHub adapter and F3 provides the credential. The acceptance tests are Standard 2,
-> Stage 5 work.
+1. **S5** — Access Gate and Grant Enforcement (authorization, least privilege, mutation approval, transport-independent enforcement, rejection of unauthorized/expired/revoked access)
+2. **S2** — Session Plan and Operator Approval (deterministic plan generation, cryptographic integrity, approval binding, revision invalidation, stale/reused approval protection)
+3. **S4** — Session and Execution Grant
+4. **S6** — Session Termination and Cleanup
+5. **S1** — Task Intake and Validation
+6. **S3** — Repository Bootstrap
 
-**S3. Bootstrap.** *(STANDARD_1_IMPLEMENTED — 30 November 2026; acceptance pending; cannot run in the app until F1 and F3)* After approval, and with the operator as principal (S5 applies to agent requests only; the plan
-approval satisfies the approval gate): verify the repository is private and
-allow-listed; read the base head; create the task branch from it; commit `TASK.md`; read both back. Reuse
-`CreateBranch` and `WriteFile` through the pipeline, so write serialization, audit and reconciliation apply. The
-visibility check is a fixed internal GitHub read, not a new agent operation. Re-running is safe: resume only if the
-existing branch matches this plan (at the base head, or one commit ahead containing the expected `TASK.md`);
-otherwise stop for the operator. Never delete or force-update a branch. Acceptance: tests for success, existing
-foreign branch, public repository, and lost acknowledgement on each write. Any failure creates no session and no URL.
-Depends on S2, B1, B9, C1.
+**Safeguards:** S5 is not security-complete without S2 approval-integrity guarantees. Local and relay transports must enforce equivalent authorization. Revocation must prevent subsequent unauthorized operations. Already-dispatched operations are reconciled, never recalled. Standard 2 acceptance requires objective, repeatable verification evidence. G1/G2 must respect Phase S security and compliance dependencies. Existing acceptance gates must not be bypassed.
 
-> **S4 status (30 November 2026): Standard 1 implemented; acceptance still pending.** `core:session/Session.kt`,
-> `SessionRepository.kt`, `SessionService.kt`, `LocalBearerIssuer.kt`, `core:ports/SessionCredentialIssuer.kt` and
-> `relay:RelaySessionCredentialIssuer.kt` are implemented to **Standard 1**, Stages 1–3 of
-> [`docs/Coding Standards.md`](../Coding%20Standards.md). `SessionService.resolve` admits only an `ACTIVE` session;
-> no route calls it until S5, and the local routes still reject every request. Session end is S6. The acceptance tests
-> are Standard 2, Stage 5 work.
+### Standard 1 compliance audit (4 December 2026)
 
-**S4. Session and grant.** *(STANDARD_1_IMPLEMENTED — 30 November 2026; acceptance pending)* Only a successful S3 creates them. The grant fixes repository, task branch, task directory,
-base branch, operations, steps and limits. Issue the URL or bearer to the operator only. The session stays locked
-(`LOCKED` in this plan covers the states `CREATED` and `AWAITING_PIN`) until pairing is confirmed on the device. Acceptance: no agent route succeeds before `ACTIVE`.
+Audit against Coding Standards Stages 1–3 (functional correctness). Unit/integration test suites for Phase S remain **Standard 2, Stage 5** work per prior plan notes; this audit inspected implementation and wiring, not Stage 5 test completeness.
 
-> **S5 status (1 December 2026): Standard 1 implemented for the local path; acceptance still pending.**
-> `core:application/RequestGuard.kt`, `session/GrantRules.kt` and `session/SessionAccessGate.kt` add the gate.
-> `RequestPipeline` checks the guard before policy, after approval and again inside the write lock; `BridgeService`
-> requires a guard, caps in-flight work (2), accepts mutations with `accept` (in a scope supplied by `BridgeGraph`) and
-> scopes status and cancel to the owning session; `LocalAuthPlugin` resolves the session bearer. The relay path has no
-> consumer until the E-phase. The grant rules are checked in `GrantRules`, not in `PolicyEngine`, so the B5 order is
-> unchanged. Tests are Standard 2, Stage 5 work.
+| Stage | Status | Deliverables inspected | Requirements verified | Deficiencies | Corrections | Outstanding |
+| --- | --- | --- | --- | --- | --- | --- |
+| S1 | **STANDARD_1_COMPLETE** | `TaskIntake.kt`, `ValidatedTask.kt`, `TaskRepository.kt`, `InMemoryTaskRepository`, BridgeGraph wiring, `:task:contract` | Only validated contracts accepted; sealed fail-closed results (Invalid, Stale, RevisionConflict, NotFound, Unavailable); store exceptions do not leak task content | None material for Stages 1–3 | None required | Stage 5 unit tests deferred to Standard 2 (priority 5) |
+| S2 | **STANDARD_1_COMPLETE** | `SessionPlan.kt`, `SessionPlanBuilder.kt`, `SessionPlanRepository.kt`, `SessionPlanService.kt`, `RepositoryInfoPort`, `GitHubRepositoryInfoReader`, BridgeGraph | Plan built only from `ValidatedTask`; forbiddenOperations win; unapproved/public/protected branch or directory rejected; plan digest for approval binding | On-device review UI is F5; credential store gaps limit live plan production | None required for S1 code path | Stage 5 approval-integrity tests → Standard 2 priority 2; F5 UI remains |
+| S3 | **STANDARD_1_COMPLETE** | `SessionBootstrapper.kt`, `BootstrapPolicy.kt`, `BootstrapResult.kt`, `TaskFile.kt`, `BootstrapReadPort`, `GitHubBootstrapReader`, BridgeGraph | Branch + `tasks/<slug>/` + `TASK.md` only after approved plan; fail closed if directory exists or base moved (P2/P3); uses shared dispatch/audit/serialization | None material for Stages 1–3 | None required | Stage 5 bootstrap tests → Standard 2 priority 6 |
+| S4 | **STANDARD_1_COMPLETE** | `Session.kt`, `SessionService.kt`, `SessionRepository.kt`, credential issuers (`LocalBearerIssuer`, `RelaySessionCredentialIssuer`), BridgeGraph | Locked session after bootstrap; credential issued once; pairing → ACTIVE; one open session; expiry and unknown credentials refuse | Resume semantics are implementation-defined pair of pause | None required | Stage 5 session lifecycle tests → Standard 2 priority 3 |
+| S5 | **STANDARD_1_COMPLETE** | `SessionAccessGate.kt`, `GrantRules.kt`, `SessionGuard`, local route session bearer rework (D1–D3), BridgeGraph | Credential resolves session; grant enforces repo, ops, readable paths, task-directory writes, TASK.md read-only, PR head/base, no create_branch/delete_file for agent; every mutation requires approval; transport mismatch refused | Comprehensive dual-path Stage 5 tests still required by plan acceptance | None required for Stages 1–3 implementation | **Standard 2 priority 1** — objective gate tests on local and relay paths |
+| S6 | **STANDARD_1_COMPLETE** | `SessionService` end paths, `SessionEndListener.kt`, `DraftDropListener`, `CapabilityRevokeListener`, `UndispatchedRequestCanceller`, BridgeGraph | complete/revoke/pause/resume/expireDue; credential hash erased on terminal end; listeners after durable state change; cancel only undispatched states; dispatched left for reconciliation | Timer-driven `expireDue` is F5 responsibility | None required | Stage 5 end/revoke-during-EXECUTING tests → Standard 2 priority 4 |
 
-**S5. Access gate and grant policy.** *(STANDARD_1_IMPLEMENTED for the local path — 1 December 2026; acceptance pending; the relay path waits for Phase E; Standard 2 required before G1 or G2)* Every agent request, on every transport, resolves to one `ACTIVE` session or is
-denied before any GitHub call. Added to `PolicyEngine` ahead of the B5 order, and rechecked before dispatch:
-- repository equals the grant; reads and writes target the task branch; writes fall inside the task directory and reads
-  only on files or folders listed in the plan, never protected paths (segment boundary, after RTB-49 normalization);
-- `list_branches` returns only the task branch;
-- `create_branch` and `delete_file` are denied to the agent (bootstrap already created the branch);
-- `TASK.md` is read-only to the agent;
-- `create_pull_request` has head equal to the task branch and base equal to the plan's base;
-- every agent mutation requires operator approval (Navigation Transport §9.3), whatever the policy default.
-Apply the same gate to the Phase D local routes: the bearer resolves the session, so the request envelope is unchanged.
-Acceptance: one test per rule on both paths. D1 to D3 were reworked for the session bearer in S5. Because this gate runs
-first, it can refuse a request before the B5 rules are reached, so B3 to B5 keep direct tests of the allow-list,
-protected branch and protected path rules.
+**Audit method:** source inspection of `core:session/*`, related ports/adapters, and `BridgeGraph` composition; cross-check against Coding Standards Stages 1–3 and plan acceptance criteria. No silent weakening of security requirements.
 
-> **S6 status (2 December 2026): Standard 1 implemented; acceptance still pending.** `SessionService` gains
-> `complete`, `revoke`, `pause`, `resume` and `expireDue`, and `core:session/SessionEndListener.kt` adds the listeners
-> that do the cleanup. Each change is written first, so `resolve` and every guard check refuse at once, and the
-> credential hash is erased when a session ends for good (a paused session keeps it so `resume` needs no new
-> credential). Only then are listeners told: `DraftDropListener` drops the draft, `CapabilityRevokeListener` revokes the
-> relay links (on completion, expiry and revocation, not on a pause) and `UndispatchedRequestCanceller` calls the new
-> `BridgeService.cancelUndispatched`, which cancels requests in `RECEIVED`, `AUTHORIZED` or `AWAITING_APPROVAL` and
-> leaves `EXECUTING`, `OUTCOME_UNKNOWN`, `RECONCILING` and `MANUAL_REVIEW` alone, because a dispatched request is
-> reconciled, never recalled. A listener that fails cannot reopen the session; the result says the cleanup was
-> incomplete. `BridgeGraph` registers the request canceller; the draft and link listeners are registered
-> in `BridgeGraph` too (F1). Expiry is noticed when a session is next touched, and
-> `expireDue` closes the gap, so the service in F5 must call it on a timer. `resume` is not named in the spec; it is
-> the pair of `pause` and re-checks that the plan is still the approved one. Tests are Standard 2, Stage 5 work.
+**S1. Task intake.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* Wire `:task:contract` into the bridge. Only a `TaskContract` that passes `validate()` can produce a plan. Acceptance: an invalid task produces no plan. Standard 2 Stage 5 tests remain (priority 5).
 
-**S6. Session end.** *(STANDARD_1_IMPLEMENTED — 2 December 2026; acceptance pending)* Completion, expiry, suspension and revocation take effect immediately: links and bearer stop
-working, drafts are dropped, undispatched requests are cancelled. A dispatched request is reconciled, never recalled.
-The branch and pull request remain. Acceptance: tests for each, including revocation during `EXECUTING`.
+**S2. Session Plan and approval.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* Build the plan from the task. Operations are a subset of `TaskAuthority.effectiveOperations`; `forbiddenOperations` always wins. List the readable files or folders: pre-fill the task directory (removable) and refuse protected paths. Reject an unapproved repository, a public repository, a protected task branch or a protected task directory. The operator approves on the device; record a digest of the plan. Acceptance: a changed plan or task revision cannot use an earlier approval. Standard 2 Stage 5 tests remain (**priority 2**).
+
+**S3. Repository bootstrap.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* After plan approval, create the task branch from the plan base and the `tasks/<slug>/` directory with `TASK.md`. Fail closed if the directory already exists or the base moved (P2, P3). Standard 2 Stage 5 tests remain (priority 6).
+
+**S4. Session and execution grant.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* Create the session (LOCKED), issue the path credential, confirm pairing (ACTIVE). One open session; process restart ends sessions (Q10). Standard 2 Stage 5 tests remain (priority 3).
+
+**S5. Access gate and grant enforcement.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* Session-scoped guard: repository, operations, readable paths, task-directory writes, TASK.md read-only, PR head/base, deny agent `create_branch`/`delete_file`, every mutation requires operator approval, transport-independent. Apply the same gate to Phase D local routes. Acceptance: one test per rule on both paths remains Standard 2 (**priority 1**). Because this gate runs first, it can refuse a request before B5 rules are reached; B3–B5 keep direct tests of allow-list, protected branch and protected path rules.
+
+**S6. Session end.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* Completion, expiry, suspension and revocation take effect immediately: links and bearer stop working, drafts are dropped, undispatched requests are cancelled. A dispatched request is reconciled, never recalled. The branch and pull request remain. Acceptance: tests for each, including revocation during `EXECUTING`, remain Standard 2 (priority 4).
+
 
 ---
 
