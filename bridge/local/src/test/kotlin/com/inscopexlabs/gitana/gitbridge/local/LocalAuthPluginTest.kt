@@ -9,6 +9,21 @@ class LocalAuthPluginTest {
     private val auth = LocalAuthPlugin(agents)
 
     @Test
+    fun percentEncodedTokenParameterNameIsStillRefused() {
+        listOf("%74oken=x", "a=1&access%5Ftoken=x", "%zz=1&token=x").forEach { query ->
+            assertEquals(
+                query,
+                AuthDecision.TokenInQuery,
+                auth.authenticate("/api/v1/capabilities", listOf("Bearer $validToken"), query),
+            )
+        }
+        assertEquals(
+            AuthDecision.Ok(agents.guard),
+            auth.authenticate("/api/v1/capabilities", listOf("Bearer $validToken"), "page=%zz"),
+        )
+    }
+
+    @Test
     fun happyPathAcceptsValidBearer() {
         assertEquals(
             AuthDecision.Ok(agents.guard),

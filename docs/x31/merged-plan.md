@@ -353,19 +353,28 @@ conflict with no auto-retry; unmapped to a non-retryable upstream error. Depends
 
 ## Phase D: Local transport (`bridge/local`, `app`)
 
-> **Phase D status (D1–D3 — Standard 1 compliant):** **D1, D2, and D3** are implemented to **Standard 1** (Stages 1 to 3 of
-> [`docs/Coding Standards.md`](../Coding%20Standards.md)). D2 adds `LocalAuthPlugin` (wired into `KtorListenerFactory`
-> after `HostHeaderGuard`, with `LocalAuthPluginTest` and `LoopbackBindingTest`), and D3 adds `HealthRoute`,
-> `CapabilitiesRoute`, `ToolRoute`, `RequestStatusRoute`, `LocalEnvelopeMapper`, `BridgeService.cancel`, `LocalRoutes`
-> dispatch in `LocalServer.kt`, local `BridgeGraph.kt` wiring, and `LocalEnvelopeMapperTest`/`LocalServerRoutesTest`/
-> `BridgeServiceCancelTest`. Dependency approved: Ktor **3.6.1** with the CIO engine (`RTB-D25`).
-> Open for Standard 2/3 & Phase F: Appendix D defines no connection limit and CIO offers no maximum connection count
-> (RTB-20), rate limiting remains a single global bucket until per-principal keying is wired, and full app/vault/GitHub/relay
-> wiring remains in Phase F.
+> **Phase D status (D1–D3: Standard 1 complete, audited 3 December 2026):** **D1, D2 and D3** meet **Standard 1**
+> (Stages 1 to 3 of [`docs/Coding Standards.md`](../Coding%20Standards.md)). Dependency approved: Ktor **3.6.1** with
+> the CIO engine (`RTB-D25`). Standard 2 for Phase D is not started.
+>
+> The audit checked the code against `local-transport.v1.json`, `tool-contract.v1.json`, `common.v1.json` and
+> `openapi/bridge.v1.yaml`. It changed nothing in D1 and closed these Stage 3 gaps:
+> - **D3, wrong JSON types:** a wrongly typed envelope field was an unhandled `JSONException` (500). Every field is now
+>   type-checked without coercion and answers `400 VALIDATION_FAILED`.
+> - **D3, lenient parsing:** the body must be valid UTF-8 and exactly one strict JSON object, with no repeated keys and
+>   bounded nesting (`mapping/StrictJson.kt`).
+> - **D3, schema bounds:** repository, branch, head, ref and path formats, string lengths and page ranges are enforced at
+>   the boundary (`mapping/ArgumentRules.kt`). Path normalization and policy still decide what is allowed.
+> - **D3, `Content-Type`:** tool requests must declare `application/json` (`400` otherwise).
+> - **D3, storage failure:** status and cancel answered `404` when storage failed; they now answer `500 INTERNAL`.
+> - **D2, encoded query names:** a percent-encoded token parameter name is now refused like a plain one.
+>
+> Recorded deviations, still open: TCP connections are uncapped (CIO offers no limit; `RTB-D25`), and the local rate
+> limit is one global bucket although `local-transport.v1.json` describes it as per principal.
 
 > **Rework done (A10, S5, 1 December 2026):** D2 uses the per-session bearer, D1 to D3 routes pass the session access gate, D1 caps
 > concurrent HTTP requests at 8 (TCP connections stay uncapped, a recorded deviation), and D3 returns `202` on acceptance
-> with processing continuing in the service scope. Standard 2 for Phase D is not started.
+> with processing continuing in the service scope.
 
 **D1. Server, binding, guards and limits** *(STANDARD_1_COMPLETE — Stages 1–3 of `docs/Coding Standards.md`; reworked by S5 on 1 December 2026)* (6a#7, 6b#18) `LocalServer.kt`, `LoopbackBinding.kt`,
 `HostHeaderGuard.kt`, `limits/LocalLimits.kt`; add the HTTP server dependency in `bridge/local/build.gradle.kts` (a version
@@ -373,16 +382,18 @@ decision is needed; none exists yet). Bind `127.0.0.1:18765` (mandatory) and `::
 logged and non-fatal; IPv4 failure prevents start; refuse non-loopback. Appendix D limits. Extend
 `LoopbackBindingTest.kt`. Depends on A2.
 
-**D2. Authentication** (6b#19) `LocalAuthPlugin.kt` *(Standard 1 compliant — Stages 1–3 of `docs/Coding Standards.md`;
-wired into `KtorListenerFactory` in `LocalServer.kt`, with `LocalAuthPluginTest.kt` and `LoopbackBindingTest.kt` passing)*.
+**D2. Authentication** *(STANDARD_1_COMPLETE — Stages 1–3 of `docs/Coding Standards.md`; audited 3 December 2026)*
+(6b#19) `LocalAuthPlugin.kt`, wired into `KtorListenerFactory` in `LocalServer.kt`; tests `LocalAuthPluginTest.kt` and
+`LoopbackBindingTest.kt`.
 Local-client bearer (43 characters) from the `Authorization` header only, on every route except health. Missing or
 malformed gives 401; a token in the query string gives 400; never logged (RTB-22, RTB-23, RTB-04).
 
 **D3. Routes and envelope mapping** (6a#7, 6b#20, 6b#21) `routes/ToolRoute.kt`, `HealthRoute.kt`,
-`CapabilitiesRoute.kt`, `RequestStatusRoute.kt` (and cancel if A3 keeps it), `mapping/LocalEnvelopeMapper.kt`
-*(Standard 1 compliant — Stages 1–3 of `docs/Coding Standards.md`; wired via `LocalRoutes` in `LocalServer.kt`,
-`BridgeService.cancel` in `bridge/core`, and `BridgeGraph.kt`, with `LocalEnvelopeMapperTest.kt`,
-`LocalServerRoutesTest.kt`, and `BridgeServiceCancelTest.kt` passing)*. Path operation must equal the envelope's
+`CapabilitiesRoute.kt`, `RequestStatusRoute.kt` (and cancel if A3 keeps it), `mapping/LocalEnvelopeMapper.kt`,
+`mapping/StrictJson.kt`, `mapping/ArgumentRules.kt` *(STANDARD_1_COMPLETE — Stages 1–3 of `docs/Coding Standards.md`;
+audited 3 December 2026)*; wired via `LocalRoutes` in `LocalServer.kt`, `BridgeService` in `bridge/core` and
+`BridgeGraph.kt`; tests `LocalEnvelopeMapperTest.kt`, `LocalServerRoutesTest.kt`, `BridgeServiceCancelTest.kt` and
+`BridgeServiceStatusStorageD3Test.kt`. Path operation must equal the envelope's
 `operation`; only the six operations are routable; unknown fields rejected; RFC 3339 converted to epoch millis; oversize
 body rejected before parsing; `SUCCEEDED` with an error is rejected.
 

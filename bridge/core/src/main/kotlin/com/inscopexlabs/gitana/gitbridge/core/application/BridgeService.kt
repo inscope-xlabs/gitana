@@ -1106,7 +1106,15 @@ class BridgeService(
      * Cancels [requestId] when in a cancellable state (pre-dispatch or [RequestState.MANUAL_REVIEW]).
      * Already-cancelled requests succeed idempotently.
      */
-    suspend fun cancel(requestId: String): CancelResult {
+    suspend fun cancel(requestId: String): CancelResult = try {
+        cancelOrThrow(requestId)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        CancelResult.NotFound
+    }
+
+    private suspend fun cancelOrThrow(requestId: String): CancelResult {
         val result = markCancelled(requestId)
         // Only a request that has not been dispatched can be marked, so this stops no write.
         if (result is CancelResult.Ok) jobs[requestId]?.cancel()
@@ -1136,32 +1144,27 @@ class BridgeService(
         return cancelled.size
     }
 
-    /** [cancel] for an agent: another owner's request is reported as unknown. */
+    /**
+     * [cancel] for an agent: another owner's request is reported as unknown. A storage failure
+     * is thrown, so that it is never mistaken for an unknown request.
+     */
     suspend fun cancel(requestId: String, owner: String): CancelResult =
-        if (isOwnedBy(requestId, owner)) cancel(requestId) else CancelResult.NotFound
+        if (isOwnedBy(requestId, owner)) cancelOrThrow(requestId) else CancelResult.NotFound
 
-    /** The state and error of [requestId], or null if unknown or not [owner]'s. */
-    suspend fun status(requestId: String, owner: String): StatusView? = try {
-        mutex.withLock {
-            requestStore.find(requestId)
-                ?.takeIf { it.owner == owner }
-                ?.let { StatusView(it.state, it.terminalError) }
-        }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
+    /**
+     * The state and error of [requestId], or null if unknown or not [owner]'s. A storage failure
+     * is thrown, so that it is never mistaken for an unknown request.
+     */
+    suspend fun status(requestId: String, owner: String): StatusView? = mutex.withLock {
+        requestStore.find(requestId)
+            ?.takeIf { it.owner == owner }
+            ?.let { StatusView(it.state, it.terminalError) }
     }
 
-    private suspend fun isOwnedBy(requestId: String, owner: String): Boolean = try {
+    private suspend fun isOwnedBy(requestId: String, owner: String): Boolean =
         mutex.withLock { requestStore.find(requestId)?.owner == owner }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        false
-    }
 
-    private suspend fun markCancelled(requestId: String): CancelResult = try {
+    private suspend fun markCancelled(requestId: String): CancelResult =
         mutex.withLock {
             if (requestId.isBlank()) return@withLock CancelResult.NotFound
             val current = requestStore.find(requestId) ?: return@withLock CancelResult.NotFound
@@ -1186,11 +1189,6 @@ class BridgeService(
             val latest = requestStore.find(requestId)?.state ?: current.state
             CancelResult.Conflict(latest)
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        CancelResult.NotFound
-    }
 
     /**
      * Returns the current [RequestState] for [requestId], or null if unknown.

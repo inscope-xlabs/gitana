@@ -5,6 +5,7 @@ import com.inscopexlabs.gitana.gitbridge.core.application.RequestGuard
 import com.inscopexlabs.gitana.gitbridge.core.session.AgentAccess
 import com.inscopexlabs.gitana.gitbridge.core.session.AgentAuthenticator
 import com.inscopexlabs.gitana.gitbridge.core.session.PlanChannel
+import java.net.URLDecoder
 
 /**
  * Authenticates the per-session local bearer on every request, even on loopback (RTB-22,
@@ -56,8 +57,19 @@ class LocalAuthPlugin(
 
     private fun queryContainsToken(query: String?): Boolean {
         if (query.isNullOrEmpty()) return false
-        // Any query parameter that looks like a bearer or raw token is rejected (RTB-23).
-        return QUERY_TOKEN_HINT.containsMatchIn(query)
+        // Any query parameter that looks like a bearer or raw token is rejected (RTB-23),
+        // whether or not its name is percent-encoded.
+        return QUERY_TOKEN_HINT.containsMatchIn(query) ||
+            query.split('&').any { parameter ->
+                '=' in parameter &&
+                    QUERY_TOKEN_HINT.containsMatchIn(decodeName(parameter.substringBefore('=')) + "=")
+            }
+    }
+
+    private fun decodeName(name: String): String = try {
+        URLDecoder.decode(name, "UTF-8")
+    } catch (_: IllegalArgumentException) {
+        name // A malformed escape names no parameter; the raw text was already checked.
     }
 
     private fun parseBearerToken(header: String): String? {
