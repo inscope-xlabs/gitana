@@ -39,6 +39,9 @@ class FakeGitHubPort : BBranchGitHubPort {
     /** When this is greater than zero, every call waits that long. */
     var delayMillis: Long = 0L
 
+    /** When this is true, the deletion of the branch fails. */
+    var deleteFails: Boolean = false
+
     /** The names of the calls, in the order they happened. */
     val calls = mutableListOf<String>()
 
@@ -116,6 +119,9 @@ class FakeGitHubPort : BBranchGitHubPort {
     override suspend fun deleteBranch(repository: RepositoryRef, branch: String): Boolean {
         calls += "deleteBranch"
         failure?.let { throw it }
+        if (deleteFails) {
+            throw IllegalStateException("The branch could not be deleted.")
+        }
         branches.remove(branch)
         return true
     }
