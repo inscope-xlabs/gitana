@@ -600,9 +600,9 @@ before enabling agent-written content for it.
 > built from `localBinding`.
 >
 > Not done, and why:
-> - **F3 and F4 are not started**, although the dependency table lists them before F1. The credential store stays
->   fail-closed (every GitHub call is refused with `NOT_IMPLEMENTED` before it reaches GitHub) and the audit sink stays a
->   no-op until F2. Nothing can reach GitHub from the app until F3.
+> - **F3 and F4 were listed as not started here; both are now Standard 1.** F3 binds the Keystore-backed vault as
+>   `CredentialStorePort` (GitHub calls use `withGitHubToken`). F4 binds the Room audit sink. Remaining F3/F4 work is
+>   Standard 2 Stage 5 acceptance, not functional scaffolding.
 > - **No code consumes a relay frame.** `RelayClient`, the mapper, `DraftCommandService` and `NavigationPanelBuilder`
 >   exist, but nothing carries a `nav_command` to them and the reply back (the "navigation adapter" in Phase E's
 >   diagram). `relayBinding` therefore names the objects that adapter must use; it is not yet consumed. This is the
@@ -655,8 +655,30 @@ before enabling agent-written content for it.
 `audit-event.v1.json`; a test attempting to attach content, a token or a body must fail; `WriteFileArgs.toString()`
 masks content in pipeline logs (RTB-09, RTB-54). Include audit retention and clear (RTB-56). Tests: `AuditEventValidatorF2Test` (content, token and body are refused), `AuditEmitterF2Test`, `BridgeServiceAuditF2Test`, `RequestPipelineAuditF2Test`, `BridgeGraphAuditF2Test`, `RoomAuditSinkF2Test`; written, not yet run.
 
-**F3. Credential vault** *(NOT_STARTED)* (`bridge/vault`, all files are scaffolds). Keystore-backed GitHub token, relay-device
+**F3. Credential vault** *(STANDARD_1_IMPLEMENTED — 4 December 2026; acceptance pending)* (`bridge/vault`). Keystore-backed GitHub token, relay-device
 credential and session secrets. Acceptance: no secret in logs or plain storage.
+
+> **F3 status (4 December 2026): Standard 1 implemented; acceptance still pending.** The entry below said every file in
+> `bridge/vault` was a scaffold. That was stale: the module already implements Keystore-backed AES-256-GCM storage
+> (RTB-30, RTB-31), per-class credentials (RTB-04), and sanitized fail-closed errors. This pass audited the module
+> against [`docs/Coding Standards.md`](../Coding%20Standards.md) and closed the remaining Stage 1–3 gaps rather than
+> rebuilding it.
+>
+> - **Stage 1 (happy path).** `KeystoreCredentialVault` stores / generates / verifies / revokes per `CredentialClass`;
+>   the GitHub PAT is decrypted only inside `withGitHubToken`'s block. `LocalClientCredentialManager` issues an
+>   in-memory per-session bearer (RTB-07, RTB-23). `RelayDeviceCredentialManager` provisions and rotates the
+>   relay-device credential. `SecretBuffer` wipes on `use` / close.
+> - **Stage 2 (wired).** Ciphertext is delegated to `CipherBlobStore` in `noBackupFilesDir` with a
+>   `VaultKeyProvider` (`KeystoreKeyProvider` on device; injectable for tests). `BridgeGraph` binds the real vault
+>   as `CredentialStorePort` and hands it to `GitHubHttpClient` and the relay credential source.
+> - **Stage 3 (fail closed).** Missing, tampered or unusable credentials raise a sanitized `BridgeException`
+>   (`AUTH_FAILED`); verification is class-scoped and constant-time; revoked classes verify false; `toString` never
+>   exposes a secret (RTB-54). `isProvisioned` checks ciphertext presence only and never decrypts. Tampered blobs
+>   are deleted and reported as `VaultBlobCorruptedException`.
+>
+> Acceptance checks for F3 are Standard 2, Stage 5 work and are **not** fully closed by this pass beyond the unit
+> tests already present (`KeystoreCredentialVaultTest`, `CipherBlobStoreTest`, `SecretBufferTest`,
+> `LocalClientCredentialManagerTest`, `RelayDeviceCredentialManagerTest`).
 
 > **F4 status (2 December 2026): Standard 1 implemented; acceptance still pending.** The entry below said every file in
 > `bridge/storage` was a scaffold. That was stale: the B11 pass (29 November 2026) and the S6 pass (2 December 2026)

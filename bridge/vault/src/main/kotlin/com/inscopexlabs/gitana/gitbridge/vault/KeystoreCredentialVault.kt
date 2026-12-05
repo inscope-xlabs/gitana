@@ -56,8 +56,12 @@ class KeystoreCredentialVault(
         return SecretBuffer(chars).also { chars.fill('\u0000') }
     }
 
-    /** Whether a credential is provisioned for [credentialClass]. */
-    fun isProvisioned(credentialClass: CredentialClass): Boolean = blobs.load(aliasOf(credentialClass)) != null
+    /**
+     * Whether a credential is provisioned for [credentialClass].
+     * Checks ciphertext presence only; never decrypts (RTB-31 plaintext lifetime).
+     */
+    fun isProvisioned(credentialClass: CredentialClass): Boolean =
+        blobs.exists(aliasOf(credentialClass))
 
     override fun <T> withGitHubToken(block: (CharArray) -> T): T {
         val buffer = try {

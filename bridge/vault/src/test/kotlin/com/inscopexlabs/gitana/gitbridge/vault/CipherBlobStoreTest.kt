@@ -138,6 +138,28 @@ class CipherBlobStoreTest {
     }
 }
 
+    @Test
+    fun `exists reports presence without decrypting`() {
+        val store = newStore()
+        assertFalse(store.exists("GITHUB_PAT"))
+        store.store("GITHUB_PAT", "pat_value".toCharArray())
+        assertTrue(store.exists("GITHUB_PAT"))
+        store.delete("GITHUB_PAT")
+        assertFalse(store.exists("GITHUB_PAT"))
+    }
+
+    @Test
+    fun `exists rejects unsupported aliases`() {
+        val store = newStore()
+        for (alias in listOf("", "../escape", "with space")) {
+            try {
+                store.exists(alias)
+                throw AssertionError("expected alias '$alias' to be rejected")
+            } catch (expected: IllegalArgumentException) {
+            }
+        }
+    }
+
 /**
  * Deterministic AES key so JVM tests can exercise real AES-GCM without Android Keystore.
  *

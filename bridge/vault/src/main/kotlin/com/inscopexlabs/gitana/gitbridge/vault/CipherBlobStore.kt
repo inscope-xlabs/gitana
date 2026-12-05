@@ -119,6 +119,15 @@ class CipherBlobStore(
         return fileFor(alias).delete()
     }
 
+    /**
+     * Whether a ciphertext blob exists for [alias], without decrypting.
+     * Used by provisioned checks so a presence query never materialises plaintext.
+     */
+    fun exists(alias: String): Boolean {
+        validateAlias(alias)
+        return fileFor(alias).isFile
+    }
+
     /** Aliases currently stored, in their canonical form. */
     fun aliases(): Set<String> =
         directory.listFiles { f -> f.isFile && f.name.endsWith(BLOB_SUFFIX) }
