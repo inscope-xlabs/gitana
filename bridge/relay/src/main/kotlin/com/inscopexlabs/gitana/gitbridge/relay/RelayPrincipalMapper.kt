@@ -2,6 +2,9 @@ package com.inscopexlabs.gitana.gitbridge.relay
 
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.Principal
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
+import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import java.time.Instant
+import java.time.format.DateTimeParseException
 
 /**
  * Why a principal could not be produced from a relay assertion or session.
@@ -16,8 +19,11 @@ enum class PrincipalMappingRejection {
     /** [asserted_by] is not the relay. */
     UNTRUSTED_ASSERTER,
 
-    /** The assertion timestamp is missing or unusable. */
+    /** The assertion timestamp is missing, malformed, stale, or too far in the future. */
     MALFORMED_ASSERTED_AT,
+
+    /** The scopes array violates schema element type, length, or uniqueness bounds. */
+    MALFORMED_SCOPES,
 
     /** A navigation frame carried an assertion (forbidden by the contract). */
     ASSERTION_FORBIDDEN,
@@ -84,20 +90,27 @@ sealed class PrincipalMappingResult {
  *
  * Standard 1 – Stage 1: A well-formed assertion maps to a relay principal;
  *                       a session id maps to a session principal.
- * Standard 1 – Stage 2: The id prefix and the agent-id pattern are explicit
- *                       constructor parameters, so the mapping holds no
- *                       hidden configuration and can be exercised alone.
+ * Standard 1 – Stage 2: The id prefix, agent-id pattern, clock, and freshness
+ *                       bounds are explicit constructor parameters, so the
+ *                       mapping holds no hidden configuration and can be
+ *                       exercised alone.
  * Standard 1 – Stage 3: A missing assertion, a malformed agent id, an
- *                       untrusted asserter, a forbidden assertion on a
- *                       navigation frame, and a missing session principal
- *                       are all refused before a principal is produced.
+ *                       untrusted asserter, a malformed or stale timestamp,
+ *                       invalid scopes, a forbidden assertion on a navigation
+ *                       frame, and a missing session principal are all refused
+ *                       before a principal is produced.
  *
  * Relay spec 6.2, 6.3, v2 spec 5.2 / 6.2 / 6.3, RTB-32, RTB-D22, XGN-02 §4.2,
  * and `schemas/relay-envelope.v1.json`.
  */
-class RelayPrincipalMapper(
+open class RelayPrincipalMapper(
     private val principalIdPrefix: String = DEFAULT_PRINCIPAL_ID_PREFIX,
     private val agentIdPattern: Regex = DEFAULT_AGENT_ID_PATTERN,
+    private val clock: ClockPort = object : ClockPort {
+        override fun nowMillis(): Long = System.currentTimeMillis()
+    },
+    private val maxAssertionAgeMillis: Long = DEFAULT_MAX_ASSERTION_AGE_MILLIS,
+    private val maxFutureSkewMillis: Long = DEFAULT_MAX_FUTURE_SKEW_MILLIS,
 ) {
 
     /**
@@ -105,13 +118,13 @@ class RelayPrincipalMapper(
      * [Principal].
      *
      * The assertion must name a well-formed agent, must be asserted by the
-     * relay, and must carry a non-blank asserted-at timestamp. Scopes are
-     * accepted as advisory metadata and are never used to authorize.
+     * relay, and must carry a fresh RFC 3339 UTC (`Z`) asserted-at timestamp.
+     * Scopes are accepted as advisory metadata and are never used to authorize.
      *
      * @return [PrincipalMappingResult.Mapped] or [PrincipalMappingResult.Rejected].
      *   Never throws.
      */
-    fun mapFromAssertion(assertion: RelayPrincipalAssertion?): PrincipalMappingResult {
+    open fun mapFromAssertion(assertion: RelayPrincipalAssertion?): PrincipalMappingResult {
         if (assertion == null) {
             return reject(
                 "The request has no principal assertion",
@@ -119,7 +132,7 @@ class RelayPrincipalMapper(
             )
         }
 
-        val agentId = assertion.agentId.trim()
+        val agentId = assertion.agentId
         if (agentId.isEmpty() || !agentIdPattern.matches(agentId)) {
             return reject(
                 "The principal assertion has a malformed agent identifier",
@@ -127,7 +140,7 @@ class RelayPrincipalMapper(
             )
         }
 
-        val assertedBy = assertion.assertedBy.trim()
+        val assertedBy = assertion.assertedBy
         if (assertedBy != REQUIRED_ASSERTED_BY) {
             return reject(
                 "The principal assertion is not asserted by the relay",
@@ -135,19 +148,42 @@ class RelayPrincipalMapper(
             )
         }
 
-        if (assertion.assertedAt.isBlank()) {
-            return reject(
-                "The principal assertion has no asserted-at timestamp",
+        val assertedAtMillis = parseUtcTimestampMillis(assertion.assertedAt)
+            ?: return reject(
+                "The principal assertion has an invalid asserted-at timestamp",
                 PrincipalMappingRejection.MALFORMED_ASSERTED_AT,
+            )
+
+        val nowMillis = clock.nowMillis()
+        if (nowMillis - assertedAtMillis > maxAssertionAgeMillis) {
+            return reject(
+                "The principal assertion timestamp has expired",
+                PrincipalMappingRejection.MALFORMED_ASSERTED_AT,
+            )
+        }
+        if (assertedAtMillis - nowMillis > maxFutureSkewMillis) {
+            return reject(
+                "The principal assertion timestamp is too far in the future",
+                PrincipalMappingRejection.MALFORMED_ASSERTED_AT,
+            )
+        }
+
+        if (assertion.scopes.any { it.length > MAX_SCOPE_LENGTH }) {
+            return reject(
+                "The principal assertion carries an oversized scope",
+                PrincipalMappingRejection.MALFORMED_SCOPES,
+            )
+        }
+        if (assertion.scopes.toSet().size != assertion.scopes.size) {
+            return reject(
+                "The principal assertion carries duplicate scopes",
+                PrincipalMappingRejection.MALFORMED_SCOPES,
             )
         }
 
         // Scopes are advisory only. They are returned so a caller can record
         // them, but they never authorize an operation.
-        val scopes = assertion.scopes
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
+        val scopes = assertion.scopes.toList()
 
         return PrincipalMappingResult.Mapped(
             principal = Principal(
@@ -174,7 +210,7 @@ class RelayPrincipalMapper(
      * @return [PrincipalMappingResult.Mapped] or [PrincipalMappingResult.Rejected].
      *   Never throws.
      */
-    fun mapFromSession(
+    open fun mapFromSession(
         sessionPrincipalId: String?,
         assertionIfPresent: RelayPrincipalAssertion? = null,
     ): PrincipalMappingResult {
@@ -201,6 +237,17 @@ class RelayPrincipalMapper(
         )
     }
 
+    private fun parseUtcTimestampMillis(raw: String): Long? {
+        if (raw.isBlank() || !TIMESTAMP_PATTERN.matches(raw)) return null
+        return try {
+            Instant.parse(raw).toEpochMilli()
+        } catch (_: DateTimeParseException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
     private fun reject(
         reason: String,
         kind: PrincipalMappingRejection,
@@ -217,6 +264,16 @@ class RelayPrincipalMapper(
         /** Maximum length of a principal identifier produced or accepted. */
         const val MAX_PRINCIPAL_ID_LENGTH: Int = 160
 
+        /** Maximum length of an individual scope string (`relay-envelope.v1.json`). */
+        const val MAX_SCOPE_LENGTH: Int = 64
+
+        /** Maximum age of an assertion (`DV-RTB-RELAY-EXPIRY-S`). */
+        const val DEFAULT_MAX_ASSERTION_AGE_MILLIS: Long =
+            FrameLimits.RELAY_REQUEST_EXPIRY_SECONDS * 1_000L
+
+        /** Clock skew allowance for assertions slightly ahead of local time (`limits.ts`). */
+        const val DEFAULT_MAX_FUTURE_SKEW_MILLIS: Long = 60_000L
+
         /** The only permitted value of `asserted_by` on a relay assertion. */
         const val REQUIRED_ASSERTED_BY: String = "relay"
 
@@ -226,5 +283,11 @@ class RelayPrincipalMapper(
          */
         val DEFAULT_AGENT_ID_PATTERN: Regex =
             Regex("^agent_[A-Za-z0-9_-]{1,128}$")
+
+        /**
+         * RFC 3339 UTC timestamp pattern (`common.v1.json#/$defs/Timestamp`).
+         */
+        val TIMESTAMP_PATTERN: Regex =
+            Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$")
     }
 }
