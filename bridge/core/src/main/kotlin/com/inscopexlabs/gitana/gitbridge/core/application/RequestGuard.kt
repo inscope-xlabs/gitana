@@ -27,6 +27,10 @@ sealed class GuardDecision {
  * Standard 1 – Stage 3: every answer is a typed decision. A guard that throws stops the
  *                       request.
  *
+ * Standard 2 – Stage 4: every function is synchronous and may be called from any thread, so an
+ *                       implementation must be thread-safe and must not block.
+ * Standard 2 – Stage 5: the pipeline and service are tested against fake guards.
+ *
  * A guard only narrows: policy and approval still apply after it. [BridgeService] requires
  * one for every agent request.
  */
@@ -35,7 +39,10 @@ interface RequestGuard {
     /** Identifies who may read or cancel the request. */
     val owner: String
 
-    /** Judged before policy, again after approval, and once more immediately before dispatch. */
+    /**
+     * Judged before policy, again after approval, once more immediately before dispatch and, for
+     * a read, again before its result is released.
+     */
     fun check(request: RequestEnvelope, canonicalPath: String?): GuardDecision
 
     /** Claims the request's place in the owner's budget. Called once, when it is accepted. */
