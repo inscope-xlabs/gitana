@@ -915,29 +915,17 @@ class BridgeService(
         if (existing.fingerprint.isNotEmpty() && existing.fingerprint != fingerprint) {
             return AdmissionOutcome.Immediate(replayDetectedEnvelope(existing.requestId))
         }
+        // A request ID stays its owner's: no other owner learns its state or its error (S5).
+        if (existing.owner != null && existing.owner != guard.owner) {
+            return AdmissionOutcome.Immediate(otherOwnerEnvelope(existing.requestId))
+        }
         return when (existing.state) {
             RequestState.OUTCOME_UNKNOWN,
             RequestState.RECONCILING,
             RequestState.MANUAL_REVIEW,
             -> AdmissionOutcome.Immediate(outcomeUnknownEnvelope(existing.requestId, existing.terminalError))
 
-            RequestState.SUCCEEDED -> {
-                if (existing.owner != null && existing.owner != guard.owner) {
-                    AdmissionOutcome.Immediate(
-                        ResponseEnvelope(
-                            requestId = existing.requestId,
-                            state = RequestState.REJECTED,
-                            error = toBridgeError(
-                                code = ErrorCode.FORBIDDEN,
-                                message = "Request '${existing.requestId}' belongs to another owner",
-                                executionState = ExecutionState.NOT_STARTED,
-                            ),
-                        ),
-                    )
-                } else {
-                    AdmissionOutcome.Replay(cachedResult = null)
-                }
-            }
+            RequestState.SUCCEEDED -> AdmissionOutcome.Replay(cachedResult = null)
 
             RequestState.RECEIVED,
             RequestState.AUTHORIZED,
@@ -959,6 +947,16 @@ class BridgeService(
             )
         }
     }
+
+    private fun otherOwnerEnvelope(requestId: String) = ResponseEnvelope(
+        requestId = requestId,
+        state = RequestState.REJECTED,
+        error = toBridgeError(
+            code = ErrorCode.FORBIDDEN,
+            message = "Request '$requestId' belongs to another owner",
+            executionState = ExecutionState.NOT_STARTED,
+        ),
+    )
 
     private suspend fun handleReplay(
         request: RequestEnvelope,

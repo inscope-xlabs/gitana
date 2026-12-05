@@ -58,6 +58,7 @@ data class PlanOptions(
  *                       task by ID and revision.
  * Standard 1 – Stage 3: collections are copied and unmodifiable, so a plan cannot change
  *                       after its [digest] is computed.
+ * Standard 2 – Stage 4: immutable once constructed, so it may be shared between coroutines.
  *
  * Only [SessionPlanBuilder] creates plans, after every rule has passed. A plan grants nothing
  * until it is approved.
