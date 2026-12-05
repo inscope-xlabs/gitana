@@ -1,0 +1,4 @@
+# The build output of this module. The repository ignores the build folder of the root
+# project only, so the module carries its own rule.
+/build
+/.gradle
