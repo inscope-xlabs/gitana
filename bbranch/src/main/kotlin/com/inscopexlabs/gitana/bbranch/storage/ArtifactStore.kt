@@ -33,3 +33,54 @@ interface ArtifactStore {
      */
     suspend fun clear(taskId: String): Boolean
 }
+
+/**
+ * The artifact store that keeps the collected files in memory.
+ *
+ * It is the store of the Stage 1 happy path: the lifecycle of the POC can be demonstrated
+ * without touching the file system. The file backed store replaces it as soon as the
+ * collected deliverables have to survive a restart of the app.
+ */
+class InMemoryArtifactStore(
+    private val clock: () -> Long = { System.currentTimeMillis() },
+) : ArtifactStore {
+
+    private val artifacts = linkedMapOf<String, StoredArtifact>()
+    private val contents = linkedMapOf<String, ByteArray>()
+
+    override suspend fun save(taskId: String, fileName: String, bytes: ByteArray): StoredArtifact {
+        val artifact = StoredArtifact(
+            taskId = taskId,
+            fileName = fileName,
+            localPath = "memory://bbranch/" + taskId + "/" + fileName,
+            sizeBytes = bytes.size.toLong(),
+            sha256 = sha256(bytes),
+            collectedAtMillis = clock(),
+        )
+        artifacts[key(taskId, fileName)] = artifact
+        contents[key(taskId, fileName)] = bytes.copyOf()
+        return artifact
+    }
+
+    override suspend fun read(taskId: String, fileName: String): ByteArray? =
+        contents[key(taskId, fileName)]?.copyOf()
+
+    override suspend fun list(taskId: String): List<StoredArtifact> =
+        artifacts.values.filter { it.taskId == taskId }
+
+    override suspend fun clear(taskId: String): Boolean {
+        val names = artifacts.values.filter { it.taskId == taskId }.map { it.fileName }
+        names.forEach {
+            artifacts.remove(key(taskId, it))
+            contents.remove(key(taskId, it))
+        }
+        return true
+    }
+
+    private fun key(taskId: String, fileName: String): String = taskId + "/" + fileName
+
+    private fun sha256(bytes: ByteArray): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { byte -> "%02x".format(byte) }
+    }
+}

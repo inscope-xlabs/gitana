@@ -19,18 +19,137 @@ class AgentPromptBuilder {
      * commit and push, and the instruction not to merge, delete the branch, alter the base
      * branch or write outside the output directory.
      */
-    fun build(task: BuildBranchTask): String =
-        TODO("Standard 1, Stage 1: render the sanitized agent handoff prompt.")
+    fun build(task: BuildBranchTask): String {
+        val builder = StringBuilder()
+        builder.appendLine("# Build Branch task")
+        builder.appendLine()
+        builder.appendLine("You are executing one task of a Build Branch workspace.")
+        builder.appendLine()
+        builder.appendLine("## Where the task lives")
+        builder.appendLine("- Repository: " + task.repository.fullName)
+        builder.appendLine("- Branch: " + task.branch)
+        builder.appendLine("- Task contract: " + task.contractPath)
+        builder.appendLine("- Task instructions: " + task.instructionPath)
+        builder.appendLine()
+        builder.appendLine("## What to do")
+        builder.appendLine(task.objective)
+        builder.appendLine()
+        builder.appendLine("## What to produce")
+        builder.appendLine("- Write exactly one file: " + task.outputPath)
+        builder.appendLine("- Write nothing else, and write nowhere else.")
+        builder.appendLine()
+        builder.appendLine("## Rules")
+        builder.appendLine("- Commit and push the output file to the branch " + task.branch + ".")
+        builder.appendLine("- Do not merge, do not delete the branch, do not change the base branch.")
+        builder.appendLine("- Do not modify " + task.contractPath + " or " + task.instructionPath + ".")
+        builder.appendLine("- Do not merge, rebase or force push any other branch.")
+        builder.appendLine("- Use your own GitHub credentials. Never ask for the credentials of the app.")
+        builder.appendLine()
+        builder.appendLine("## When you are done")
+        builder.appendLine("- Leave the output file committed on the branch. The app collects it from there.")
+        return builder.toString()
+    }
 
     /**
      * Returns the machine readable task contract that is written to the task file.
+     *
+     * The contract carries the identifiers, the repository reference, the immutable policy
+     * and the delivery mode of the task (spec v3, section 4).
      */
-    fun buildTaskContract(task: BuildBranchTask): String =
-        TODO("Standard 1, Stage 1: render the task.json content of the task.")
+    fun buildTaskContract(task: BuildBranchTask): String {
+        val builder = StringBuilder()
+        builder.appendLine("{")
+        builder.appendLine("  " + quote("contract") + ": {")
+        builder.appendLine("    " + quote("name") + ": " + quote("build-task") + ",")
+        builder.appendLine("    " + quote("version") + ": " + quote("1.0"))
+        builder.appendLine("  },")
+        builder.appendLine("  " + quote("task") + ": {")
+        builder.appendLine("    " + quote("task_id") + ": " + quote(task.taskId) + ",")
+        builder.appendLine("    " + quote("execution_id") + ": " + quote(task.executionId) + ",")
+        builder.appendLine("    " + quote("title") + ": " + quote(task.title) + ",")
+        builder.appendLine("    " + quote("objective") + ": " + quote(task.objective) + ",")
+        builder.appendLine("    " + quote("success_criteria") + ": [")
+        builder.appendLine("      " + quote("The expected output file exists under the task output directory."))
+        builder.appendLine("    ]")
+        builder.appendLine("  },")
+        builder.appendLine("  " + quote("repository") + ": {")
+        builder.appendLine("    " + quote("provider") + ": " + quote("github") + ",")
+        builder.appendLine("    " + quote("repository") + ": " + quote(task.repository.fullName) + ",")
+        builder.appendLine("    " + quote("branch") + ": " + quote(task.branch) + ",")
+        builder.appendLine("    " + quote("base_revision") + ": " + quote(task.baseCommitSha))
+        builder.appendLine("  },")
+        builder.appendLine("  " + quote("policy") + ": {")
+        builder.appendLine("    " + quote("approved_write_paths") + ": [" + quote(task.outputDirectory + "/") + "],")
+        builder.appendLine("    " + quote("denied_paths") + ": [" +
+            quote(task.contractPath) + ", " + quote(task.instructionPath) + "],")
+        builder.appendLine("    " + quote("protected_actions") + ": [" +
+            quote("merge") + ", " + quote("delete_branch") + ", " + quote("bypass_checks") + "]")
+        builder.appendLine("  },")
+        builder.appendLine("  " + quote("execution") + ": {")
+        builder.appendLine("    " + quote("max_duration_seconds") + ": 7200,")
+        builder.appendLine("    " + quote("max_attempts") + ": 1")
+        builder.appendLine("  },")
+        builder.appendLine("  " + quote("delivery") + ": {")
+        builder.appendLine("    " + quote("mode") + ": " + quote("outputs_only") + ",")
+        builder.appendLine("    " + quote("required_artifacts") + ": [" + quote(task.outputPath) + "],")
+        builder.appendLine("    " + quote("archive_before_cleanup") + ": true")
+        builder.appendLine("  }")
+        builder.appendLine("}")
+        return builder.toString()
+    }
 
     /**
      * Returns the human readable instruction file that is written to the task branch.
      */
-    fun buildTaskInstructions(task: BuildBranchTask): String =
-        TODO("Standard 1, Stage 1: render the TASK.md content of the task.")
+    fun buildTaskInstructions(task: BuildBranchTask): String {
+        val builder = StringBuilder()
+        builder.appendLine("# " + task.title)
+        builder.appendLine()
+        builder.appendLine(task.objective)
+        builder.appendLine()
+        builder.appendLine("- Task id: " + task.taskId)
+        builder.appendLine("- Branch: " + task.branch)
+        builder.appendLine("- Output file: " + task.outputPath)
+        builder.appendLine()
+        builder.appendLine("The app collects the output file from the branch. It does not merge, and it")
+        builder.appendLine("deletes the branch only after the output was collected and verified.")
+        return builder.toString()
+    }
+
+    /**
+     * Returns the digest of the approved task contract.
+     *
+     * The digest is the integrity reference of the contract (spec v3, section 4.4). It is not
+     * an access control mechanism.
+     */
+    fun digestOf(contract: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(contract.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { byte -> "%02x".format(byte) }
+    }
+
+    private fun quote(value: String): String {
+        val builder = StringBuilder()
+        builder.append('"')
+        for (character in value) {
+            when {
+                character == '"' -> builder.append(BACKSLASH).append('"')
+                character == BACKSLASH -> builder.append(BACKSLASH).append(BACKSLASH)
+                character == '\n' -> builder.append(BACKSLASH).append('n')
+                character == '\r' -> builder.append(BACKSLASH).append('r')
+                character == '\t' -> builder.append(BACKSLASH).append('t')
+                character < ' ' -> {
+                    builder.append(BACKSLASH).append('u')
+                    builder.append(character.code.toString(16).padStart(4, '0'))
+                }
+                else -> builder.append(character)
+            }
+        }
+        builder.append('"')
+        return builder.toString()
+    }
+
+    private companion object {
+        /** The backslash character, used to build the JSON escape sequences. */
+        const val BACKSLASH: Char = 92.toChar()
+    }
 }

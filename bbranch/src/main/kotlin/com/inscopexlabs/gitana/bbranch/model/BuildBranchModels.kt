@@ -135,14 +135,23 @@ data class BuildBranchTask(
     val contractDigest: String,
     val createdAtMillis: Long,
 ) {
-    /** The directory the agent may write to, relative to the repository root. */
-    val outputDirectory: String get() = ".bbranch/tasks/$taskId/outputs"
-
     /** The directory that holds the task files, relative to the repository root. */
     val taskDirectory: String get() = ".bbranch/tasks/$taskId"
 
+    /** The path of the machine readable task contract on the task branch. */
+    val contractPath: String get() = "$taskDirectory/task.json"
+
+    /** The path of the human readable instruction file on the task branch. */
+    val instructionPath: String get() = "$taskDirectory/TASK.md"
+
+    /** The directory the agent may write to, relative to the repository root. */
+    val outputDirectory: String get() = "$taskDirectory/outputs"
+
     /** The exact path the agent must commit. */
     val outputPath: String get() = "$outputDirectory/$outputFileName"
+
+    /** The web address of the task branch on the provider. */
+    val branchUrl: String get() = "https://github.com/" + repository.fullName + "/tree/" + branch
 }
 
 /**
@@ -156,6 +165,17 @@ data class DiscoveredOutput(
     val path: String,
     val sizeBytes: Long,
     val sha: String,
+)
+
+/**
+ * A file that was found under the task output directory but must not be collected.
+ *
+ * @property path the repository relative path that was rejected.
+ * @property reason why the file was rejected.
+ */
+data class RejectedOutput(
+    val path: String,
+    val reason: String,
 )
 
 /**
