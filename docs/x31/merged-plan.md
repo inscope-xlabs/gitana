@@ -685,7 +685,7 @@ before enabling agent-written content for it.
 `audit-event.v1.json`; a test attempting to attach content, a token or a body must fail; `WriteFileArgs.toString()`
 masks content in pipeline logs (RTB-09, RTB-54). Include audit retention and clear (RTB-56). Tests: `AuditEventValidatorF2Test` (content, token and body are refused), `AuditEmitterF2Test`, `BridgeServiceAuditF2Test`, `RequestPipelineAuditF2Test`, `BridgeGraphAuditF2Test`, `RoomAuditSinkF2Test`; written, not yet run.
 
-**F3. Credential vault** *(STANDARD_1_IMPLEMENTED — 4 December 2026; acceptance pending)* (`bridge/vault`). Keystore-backed GitHub token, relay-device
+**F3. Credential vault** *(STANDARD_1_IMPLEMENTED — 5 December 2026; device check and acceptance pending)* (`bridge/vault`). Keystore-backed GitHub token, relay-device
 credential and session secrets. Acceptance: no secret in logs or plain storage.
 
 > **F3 status (4 December 2026): Standard 1 implemented; acceptance still pending.** The entry below said every file in
@@ -705,6 +705,11 @@ credential and session secrets. Acceptance: no secret in logs or plain storage.
 >   (`AUTH_FAILED`); verification is class-scoped and constant-time; revoked classes verify false; `toString` never
 >   exposes a secret (RTB-54). `isProvisioned` checks ciphertext presence only and never decrypts. Tampered blobs
 >   are deleted and reported as `VaultBlobCorruptedException`.
+>
+> - **Correction (5 December 2026).** Storing a credential would have failed on a device: the Keystore key requires
+>   randomized encryption, so Android refuses an IV supplied by the caller, and `CipherBlobStore` supplied one. The
+>   cipher now generates the IV. `CipherBlobStoreTest` reproduces the refusal with a substitute JCA provider. **Not
+>   yet confirmed on a device or emulator**; that check stays open (G5).
 >
 > Acceptance checks for F3 are Standard 2, Stage 5 work and are **not** fully closed by this pass beyond the unit
 > tests already present (`KeystoreCredentialVaultTest`, `CipherBlobStoreTest`, `SecretBufferTest`,

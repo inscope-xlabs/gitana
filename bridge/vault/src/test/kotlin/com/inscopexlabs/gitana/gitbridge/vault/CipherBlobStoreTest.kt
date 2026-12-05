@@ -1,5 +1,17 @@
 package com.inscopexlabs.gitana.gitbridge.vault
 
+import java.io.File
+import java.security.AlgorithmParameters
+import java.security.InvalidAlgorithmParameterException
+import java.security.Key
+import java.security.Provider
+import java.security.SecureRandom
+import java.security.Security
+import java.security.spec.AlgorithmParameterSpec
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
+import javax.crypto.CipherSpi
+import javax.crypto.KeyGenerator
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,8 +21,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
-import javax.crypto.KeyGenerator
 
 class CipherBlobStoreTest {
 
@@ -136,7 +146,6 @@ class CipherBlobStoreTest {
         assertEquals(emptySet<String>(), store.aliases())
         assertFalse(File(temporaryFolder.root, "vault").listFiles()?.isNotEmpty() == true)
     }
-}
 
     @Test
     fun `exists reports presence without decrypting`() {
@@ -160,6 +169,21 @@ class CipherBlobStoreTest {
         }
     }
 
+    @Test
+    fun `encryption supplies no IV of its own, as a randomized Keystore key requires`() {
+        val provider = RejectsCallerIvProvider()
+        Security.insertProviderAt(provider, 1)
+        try {
+            val store = newStore()
+            store.store("GITHUB_PAT", "github_pat_value".toCharArray())
+            store.load("GITHUB_PAT")!!.use { assertArrayEquals("github_pat_value".toCharArray(), it) }
+            assertTrue("the substitute cipher was not used", RejectsCallerIvCipher.encryptions.get() > 0)
+        } finally {
+            Security.removeProvider(provider.name)
+        }
+    }
+}
+
 /**
  * Deterministic AES key so JVM tests can exercise real AES-GCM without Android Keystore.
  *
@@ -180,5 +204,65 @@ internal class FakeKeyProvider(
         /** A key that is not [STABLE_KEY], for the foreign-key read-back test. */
         fun foreignKey(): javax.crypto.SecretKey =
             KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    }
+}
+
+/**
+ * Stands in for the Android Keystore rule behind `setRandomizedEncryptionRequired(true)`: an
+ * encryption that brings its own parameters is refused. Everything else goes to the JDK cipher.
+ */
+class RejectsCallerIvProvider : Provider("RejectsCallerIv", "1.0", "Refuses caller-provided IVs") {
+    init {
+        put("Cipher.AES/GCM/NoPadding", RejectsCallerIvCipher::class.java.name)
+    }
+}
+
+class RejectsCallerIvCipher : CipherSpi() {
+    private val delegate = Cipher.getInstance("AES/GCM/NoPadding", "SunJCE")
+
+    private fun refuseWhenEncrypting(mode: Int) {
+        if (mode == Cipher.ENCRYPT_MODE) {
+            throw InvalidAlgorithmParameterException("Caller-provided IV not permitted")
+        }
+    }
+
+    override fun engineInit(opmode: Int, key: Key, random: SecureRandom?) {
+        delegate.init(opmode, key)
+        if (opmode == Cipher.ENCRYPT_MODE) encryptions.incrementAndGet()
+    }
+
+    override fun engineInit(opmode: Int, key: Key, params: AlgorithmParameterSpec?, random: SecureRandom?) {
+        if (params == null) return engineInit(opmode, key, random)
+        refuseWhenEncrypting(opmode)
+        delegate.init(opmode, key, params)
+    }
+
+    override fun engineInit(opmode: Int, key: Key, params: AlgorithmParameters?, random: SecureRandom?) {
+        if (params == null) return engineInit(opmode, key, random)
+        refuseWhenEncrypting(opmode)
+        delegate.init(opmode, key, params)
+    }
+
+    override fun engineSetMode(mode: String) = Unit
+    override fun engineSetPadding(padding: String) = Unit
+    override fun engineGetBlockSize(): Int = delegate.blockSize
+    override fun engineGetOutputSize(inputLen: Int): Int = delegate.getOutputSize(inputLen)
+    override fun engineGetIV(): ByteArray? = delegate.iv
+    override fun engineGetParameters(): AlgorithmParameters? = delegate.parameters
+
+    override fun engineUpdate(input: ByteArray, inputOffset: Int, inputLen: Int): ByteArray? =
+        delegate.update(input, inputOffset, inputLen)
+
+    override fun engineUpdate(input: ByteArray, inputOffset: Int, inputLen: Int, output: ByteArray, outputOffset: Int): Int =
+        delegate.update(input, inputOffset, inputLen, output, outputOffset)
+
+    override fun engineDoFinal(input: ByteArray?, inputOffset: Int, inputLen: Int): ByteArray =
+        if (input == null) delegate.doFinal() else delegate.doFinal(input, inputOffset, inputLen)
+
+    override fun engineDoFinal(input: ByteArray?, inputOffset: Int, inputLen: Int, output: ByteArray, outputOffset: Int): Int =
+        if (input == null) delegate.doFinal(output, outputOffset) else delegate.doFinal(input, inputOffset, inputLen, output, outputOffset)
+
+    companion object {
+        val encryptions = AtomicInteger()
     }
 }
