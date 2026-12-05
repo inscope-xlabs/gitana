@@ -63,6 +63,9 @@ sealed class RepositoryCheck {
  *                       holds no state and performs no I/O.
  * Standard 1 – Stage 3: every rule of v2 §8.5 fails closed with a typed [PlanIssue], and all
  *                       issues found are reported together.
+ * Standard 2 – Stage 4: synchronous and free of shared mutable state, so safe on any thread.
+ *                       The plan it returns copies every collection it was given.
+ * Standard 2 – Stage 5: rules and digest are tested directly (SessionPlanBuilderS2Test).
  */
 class SessionPlanBuilder(private val pathNormalizer: PathNormalizer = PathNormalizer()) {
 
@@ -207,8 +210,7 @@ class SessionPlanBuilder(private val pathNormalizer: PathNormalizer = PathNormal
                 is PathNormalizationResult.Normalized -> result.path
                 is PathNormalizationResult.Rejected -> null
             }
-            // An unpaired surrogate has no UTF-8 form, so it could not be digested faithfully.
-            if (path == null || !Charsets.UTF_8.newEncoder().canEncode(path)) {
+            if (path == null || !isEncodable(path)) {
                 add(
                     PlanIssueCode.INVALID_PATH,
                     "readablePaths[$index]",
@@ -272,7 +274,14 @@ class SessionPlanBuilder(private val pathNormalizer: PathNormalizer = PathNormal
 
     /** With no rules and an allowing default, only a malformed name is blocked. */
     private fun isBranchName(branch: String): Boolean =
-        !branch.startsWith("refs/") && isUnprotectedBranch(BranchRules(emptyList()), branch)
+        !branch.startsWith("refs/") && isEncodable(branch) &&
+            isUnprotectedBranch(BranchRules(emptyList()), branch)
+
+    /**
+     * An unpaired surrogate has no UTF-8 form: it would be digested as a replacement
+     * character, so that two different plans could share one digest and one approval.
+     */
+    private fun isEncodable(value: String): Boolean = Charsets.UTF_8.newEncoder().canEncode(value)
 
     /** True when [path] is protected itself or protects what is directly beneath it. */
     private fun isProtected(policy: PolicyConfig, path: String): Boolean =

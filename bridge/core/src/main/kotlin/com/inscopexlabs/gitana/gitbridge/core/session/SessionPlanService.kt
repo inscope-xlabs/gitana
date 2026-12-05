@@ -7,6 +7,8 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.RepositoryInfo
 import com.inscopexlabs.gitana.gitbridge.core.ports.RepositoryInfoPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.RepositoryInfoResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** Result of a [SessionPlanService] call. Only [Approved] authorizes anything. */
 sealed class SessionPlanResult {
@@ -50,6 +52,11 @@ sealed class SessionPlanResult {
  *                       outcome is a sealed [SessionPlanResult].
  * Standard 1 – Stage 3: refusals, changed plans or tasks, unreadable repositories and failing
  *                       stores all fail closed. Cancellation propagates.
+ * Standard 2 – Stage 4: it starts no coroutine and holds no state. The only suspension is the
+ *                       repository read; the task, policy and held plan are read again after
+ *                       it, a cancelled call saves no draft and records no approval, and an
+ *                       approval is recorded only against the digest still held.
+ * Standard 2 – Stage 5: collaborators come through the constructor (SessionPlanApprovalS2Test).
  *
  * [approve] is an operator action on the device. No transport or agent route may call it.
  */
@@ -69,10 +76,13 @@ class SessionPlanService(
     suspend fun draft(taskId: String, options: PlanOptions = PlanOptions()): SessionPlanResult = guarded {
         when (val built = buildCurrent(taskId, options)) {
             is Attempt.Stopped -> built.result
-            is Attempt.Built -> when (val saved = plans.saveDraft(built.plan)) {
-                is DraftSaveResult.Saved -> SessionPlanResult.Drafted(saved.record.plan)
-                is DraftSaveResult.Collision -> SessionPlanResult.Collision(saved.otherTaskId)
-                is DraftSaveResult.Stale -> SessionPlanResult.Changed(taskId)
+            is Attempt.Built -> {
+                currentCoroutineContext().ensureActive()
+                when (val saved = plans.saveDraft(built.plan)) {
+                    is DraftSaveResult.Saved -> SessionPlanResult.Drafted(saved.record.plan)
+                    is DraftSaveResult.Collision -> SessionPlanResult.Collision(saved.otherTaskId)
+                    is DraftSaveResult.Stale -> SessionPlanResult.Changed(taskId)
+                }
             }
         }
     }
@@ -85,6 +95,7 @@ class SessionPlanService(
         val record = plans.find(taskId) ?: return@guarded SessionPlanResult.NotFound(taskId)
         if (record.plan.digest != planDigest) return@guarded SessionPlanResult.Changed(taskId)
         verify(record.plan) ?: run {
+            currentCoroutineContext().ensureActive()
             val approval = record.approval ?: PlanApproval(planDigest, clock.nowMillis())
             // The plan may have been replaced while the repository was being read.
             val approved = plans.recordApproval(taskId, approval)
