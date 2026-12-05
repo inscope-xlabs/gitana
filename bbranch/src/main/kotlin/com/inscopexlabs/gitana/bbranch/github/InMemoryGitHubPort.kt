@@ -1,0 +1,130 @@
+package com.inscopexlabs.gitana.bbranch.github
+
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+
+/**
+ * An in-memory stand-in for [BBranchGitHubPort].
+ *
+ * It exists so that the operator interface can be exercised end to end without a network and
+ * without a real repository, which is what Standard 1, Stage 1 asks for ("core behavior
+ * implemented with hard-coded or dummy data").
+ *
+ * The port keeps the branches and the files of one repository in memory. When
+ * [simulateAgentOutput] is on, the port also plays the part of the external agent: as soon as
+ * the task files are written, it commits a stand-in output file into the task output
+ * directory, so that the whole lifecycle of the POC can be demonstrated on a device.
+ *
+ * It is replaced by [BBranchGitHubClient] as soon as the real client is in place. The POC
+ * never ships both at the same time: the composition root picks exactly one of them.
+ */
+class InMemoryGitHubPort(
+    private val defaultBranch: String = "main",
+    private val headSha: String = "0000000000000000000000000000000000000000",
+    private val simulateAgentOutput: Boolean = true,
+    private val simulatedOutputFileName: String = "result.md",
+    private val simulatedOutputContent: String =
+        "# Simulated agent output\n\nThis file was written by the in-memory provider stand-in, " +
+            "not by a real agent.\n",
+) : BBranchGitHubPort {
+
+    private val branches = linkedMapOf<String, String>()
+    private val files = linkedMapOf<String, ByteArray>()
+
+    override suspend fun readRepository(repository: RepositoryRef): GitHubRepositoryInfo {
+        branches.putIfAbsent(defaultBranch, headSha)
+        return GitHubRepositoryInfo(
+            owner = repository.owner,
+            name = repository.name,
+            defaultBranch = defaultBranch,
+            headSha = branches.getValue(defaultBranch),
+        )
+    }
+
+    override suspend fun createBranch(
+        repository: RepositoryRef,
+        branch: String,
+        baseSha: String,
+    ): GitHubBranch {
+        if (branches.containsKey(branch)) {
+            throw IllegalStateException("The branch already exists: " + branch)
+        }
+        branches[branch] = baseSha
+        return GitHubBranch(name = branch, sha = baseSha)
+    }
+
+    override suspend fun writeFile(
+        repository: RepositoryRef,
+        branch: String,
+        path: String,
+        content: String,
+    ): GitHubFileEntry {
+        requireBranch(branch)
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        files[key(branch, path)] = bytes
+        if (simulateAgentOutput && path.endsWith("/outputs/.gitkeep")) {
+            val directory = path.removeSuffix(".gitkeep")
+            val outputPath = directory + simulatedOutputFileName
+            files[key(branch, outputPath)] = simulatedOutputContent.toByteArray(Charsets.UTF_8)
+        }
+        return GitHubFileEntry(
+            path = path,
+            sizeBytes = bytes.size.toLong(),
+            sha = shaOf(bytes),
+            isDirectory = false,
+        )
+    }
+
+    override suspend fun listFiles(
+        repository: RepositoryRef,
+        branch: String,
+        directory: String,
+    ): List<GitHubFileEntry> {
+        requireBranch(branch)
+        val prefix = if (directory.endsWith("/")) directory else directory + "/"
+        return files.entries
+            .filter { it.key.startsWith(prefix) }
+            .map { entry ->
+                val path = entry.key.substring(prefix.length)
+                GitHubFileEntry(
+                    path = path,
+                    sizeBytes = entry.value.size.toLong(),
+                    sha = shaOf(entry.value),
+                    isDirectory = false,
+                )
+            }
+            .sortedBy { it.path }
+    }
+
+    override suspend fun downloadFile(
+        repository: RepositoryRef,
+        branch: String,
+        path: String,
+    ): ByteArray {
+        requireBranch(branch)
+        return files[key(branch, path)]
+            ?: throw NoSuchElementException("The file does not exist: " + path)
+    }
+
+    override suspend fun deleteBranch(repository: RepositoryRef, branch: String): Boolean {
+        requireBranch(branch)
+        branches.remove(branch)
+        files.keys.filter { it.startsWith(branch + "|") }.forEach { files.remove(it) }
+        return true
+    }
+
+    override suspend fun branchExists(repository: RepositoryRef, branch: String): Boolean =
+        branches.containsKey(branch)
+
+    private fun requireBranch(branch: String) {
+        if (!branches.containsKey(branch)) {
+            throw NoSuchElementException("The branch does not exist: " + branch)
+        }
+    }
+
+    private fun key(branch: String, path: String): String = branch + "|" + path
+
+    private fun shaOf(bytes: ByteArray): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { byte -> "%02x".format(byte) }
+    }
+}
