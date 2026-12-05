@@ -79,7 +79,10 @@ class NavigationPanelCommandTemplateConformanceTest {
         ).session
 
         // Execute realistic sequence through DraftCommandService using every distinct command template.
-        val service = DraftCommandService(clock = harness.clock)
+        val service = DraftCommandService(
+            clock = harness.clock,
+            agentContentEnabled = { true },
+        )
 
         assertTrue(dispatchTemplate(service, active, mapOf("cmd" to "status")) is CommandResult.Accepted)
         assertTrue(
@@ -201,7 +204,10 @@ class NavigationPanelCommandTemplateConformanceTest {
             challenge = null,
             operations = setOf(ToolOperation.WRITE_FILE),
         ).session
-        val service = DraftCommandService(clock = harness.clock)
+        val service = DraftCommandService(
+            clock = harness.clock,
+            agentContentEnabled = { true },
+        )
 
         assertTrue(
             dispatchTemplate(

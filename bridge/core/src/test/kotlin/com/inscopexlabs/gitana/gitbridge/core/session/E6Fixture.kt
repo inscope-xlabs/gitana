@@ -116,7 +116,10 @@ internal class E6SessionHarness(
         logger = logger.sink,
     )
 
-    val draftCommands = DraftCommandService(clock = clock)
+    val draftCommands = DraftCommandService(
+        clock = clock,
+        agentContentEnabled = { true },
+    )
 
     suspend fun createAwaitingSession(
         taskId: String = "task-e6-${clock.nowMillis()}",
