@@ -4,7 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
-import java.security.SecureRandom
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -14,7 +14,9 @@ import javax.crypto.spec.SecretKeySpec
  * directory (spec 6.1, RTB-30). On Android the caller passes `noBackupFilesDir`, which
  * is excluded from backup and device transfer.
  *
- * Standard 1 – Stage 1: AES-256-GCM encrypt/decrypt with a fresh random IV per write.
+ * Standard 1 – Stage 1: AES-256-GCM encrypt/decrypt with a fresh random IV per write. The
+ *                       cipher generates the IV: the Keystore key requires randomized
+ *                       encryption, so Android refuses an IV supplied by the caller.
  * Standard 1 – Stage 3: tampered, truncated or unreadable blobs are deleted and
  *                       reported as [VaultBlobCorruptedException] (fail closed, never
  *                       returned as plaintext); aliases are validated; writes are
@@ -23,7 +25,6 @@ import javax.crypto.spec.SecretKeySpec
 class CipherBlobStore(
     private val keyProvider: VaultKeyProvider,
     directory: File,
-    private val secureRandom: SecureRandom = SecureRandom(),
 ) {
 
     private val directory: File
@@ -48,12 +49,19 @@ class CipherBlobStore(
         } catch (e: GeneralSecurityException) {
             throw VaultCryptoException("Cipher is unavailable on this runtime.", e)
         }
-        val iv = ByteArray(IV_LENGTH_BYTES).also { secureRandom.nextBytes(it) }
         val plainBytes = encodeUtf8(plaintext)
+        val iv: ByteArray
         val ciphertext = try {
-            cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_LENGTH_BITS, iv))
+            // No parameters: the key's provider chooses the IV (see the class comment).
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            iv = cipher.iv ?: throw VaultCryptoException("Cipher returned no IV.", null)
+            if (iv.size != IV_LENGTH_BYTES) {
+                throw VaultCryptoException("Cipher returned an IV of an unsupported length.", null)
+            }
             cipher.doFinal(plainBytes)
         } catch (e: GeneralSecurityException) {
+            throw VaultCryptoException("Encryption failed.", e)
+        } catch (e: ProviderException) {
             throw VaultCryptoException("Encryption failed.", e)
         } finally {
             plainBytes.fill(0)
@@ -119,6 +127,15 @@ class CipherBlobStore(
         return fileFor(alias).delete()
     }
 
+    /**
+     * Whether a ciphertext blob exists for [alias], without decrypting.
+     * Used by provisioned checks so a presence query never materialises plaintext.
+     */
+    fun exists(alias: String): Boolean {
+        validateAlias(alias)
+        return fileFor(alias).isFile
+    }
+
     /** Aliases currently stored, in their canonical form. */
     fun aliases(): Set<String> =
         directory.listFiles { f -> f.isFile && f.name.endsWith(BLOB_SUFFIX) }
@@ -171,5 +188,5 @@ class VaultBlobCorruptedException(message: String, cause: Throwable?) :
     com.inscopexlabs.gitana.gitbridge.vault.VaultException(message, cause)
 
 /** Encryption or decryption failed for a reason other than blob tampering. */
-class VaultCryptoException(message: String, cause: Throwable) :
+class VaultCryptoException(message: String, cause: Throwable?) :
     com.inscopexlabs.gitana.gitbridge.vault.VaultException(message, cause)

@@ -33,6 +33,19 @@ sealed class SessionResult {
     data class PlanNotUsable(val result: SessionPlanResult) : SessionResult()
 }
 
+/** Reason a pairing challenge was invalidated before successful confirmation. */
+enum class PairingInvalidationReason {
+    EXPIRED,
+    MAX_ATTEMPTS_EXCEEDED,
+}
+
+/** Operator alert emitted when a pairing challenge is invalidated (E6). */
+data class PairingAlert(
+    val sessionId: String,
+    val reason: PairingInvalidationReason,
+    val atMillis: Long,
+)
+
 /** Whether a presented credential may act. Only [Active] permits anything. */
 sealed class SessionAccess {
     data class Active(val session: Session) : SessionAccess()
@@ -51,8 +64,9 @@ sealed class SessionAccess {
  *                       failures, expiry and unknown credentials all fail closed.
  *                       Cancellation propagates.
  *
- * E6 (pairing): a six-digit challenge is generated at issue time, stored only on the device,
- * and cleared on confirmation. It is never returned on the agent plane.
+ * E6 (pairing): a six-digit challenge is generated at issue time via [SecureRandom], stored
+ * only on the device with a bounded TTL and wrong-guess limit, and cleared on confirmation,
+ * expiry, or invalidation. It is never returned on the agent plane or logged.
  *
  * S6 (end): [complete], [pause], [resume] and [revoke] are operator actions, and a session also
  * ends when its time passes. Each change takes effect at once: the state is written first, so
@@ -61,9 +75,9 @@ sealed class SessionAccess {
  * links revoked and undispatched requests cancelled. A request already dispatched is left to be
  * reconciled, never recalled. A listener that fails cannot reopen the session.
  *
- * [create], [confirmPairing], [extend], [complete], [pause], [resume] and [revoke] are
- * operator actions on the device. No transport or agent route may call them. Routes reach
- * [resolve] through [SessionAccessGate].
+ * [create], [confirmPairing], [reissuePairingChallenge], [extend], [complete], [pause], [resume]
+ * and [revoke] are operator actions on the device. No transport or agent route may call them.
+ * Routes reach [resolve] through [SessionAccessGate].
  */
 class SessionService(
     private val plans: SessionPlanService,
@@ -72,13 +86,23 @@ class SessionService(
     private val issuers: Map<PlanChannel, SessionCredentialIssuer>,
     private val clock: ClockPort,
     private val sessionIds: () -> String = { "ses_" + UUID.randomUUID().toString().replace("-", "") },
+    private val challengeRandom: SecureRandom = SecureRandom(),
+    private val challengeTtlMillis: Long = DEFAULT_PAIRING_CHALLENGE_TTL_MILLIS,
+    private val maxPairingAttempts: Int = DEFAULT_MAX_PAIRING_ATTEMPTS,
+    private val logger: (String) -> Unit = {},
 ) {
 
     private val endListeners = CopyOnWriteArrayList<SessionEndListener>()
+    private val pairingAlertListeners = CopyOnWriteArrayList<(PairingAlert) -> Unit>()
 
     /** Registers [listener] to be told when a session stops accepting agent requests (S6). */
     fun addEndListener(listener: SessionEndListener) {
         endListeners.add(listener)
+    }
+
+    /** Registers [listener] to receive pairing challenge invalidation alerts (E6). */
+    fun addPairingAlertListener(listener: (PairingAlert) -> Unit) {
+        pairingAlertListeners.add(listener)
     }
 
     /** Receipts that already produced a session. */
@@ -112,6 +136,9 @@ class SessionService(
     suspend fun confirmPairing(sessionId: String): SessionResult = guarded {
         val held = live(sessionId) ?: return@guarded unknown()
         if (held.session.state != SessionState.AWAITING_PIN) return@guarded notAllowed(held.session)
+        if (held.challengeInvalidated || held.pairingChallenge == null) {
+            return@guarded refused(ErrorCode.CONFLICT, "No active pairing challenge.")
+        }
         val approved = plans.approved(held.session.grant.taskId)
         if (approved !is SessionPlanResult.Approved ||
             approved.plan.digest != held.session.grant.planDigest
@@ -121,17 +148,156 @@ class SessionService(
         // The session may have expired or changed while the plan was being checked.
         var activated = false
         val updated = sessions.update(sessionId) {
-            if (it.session.state == SessionState.AWAITING_PIN && !isExpired(it.session)) {
+            if (it.session.state == SessionState.AWAITING_PIN &&
+                !isExpired(it.session) &&
+                !isChallengeExpired(it) &&
+                !it.challengeInvalidated
+            ) {
                 activated = true
                 it.with(
                     session = it.session.copy(state = SessionState.ACTIVE),
                     pairingChallenge = null,
+                    challengeAttemptsUsed = 0,
+                    challengeInvalidated = false,
                 )
             } else {
                 it
             }
         } ?: return@guarded unknown()
         if (activated) {
+            SessionResult.Updated(updated.session)
+        } else {
+            notAllowed(live(sessionId)?.session ?: updated.session)
+        }
+    }
+
+    /**
+     * Confirms pairing after verifying [candidateChallenge] against the device's challenge.
+     * Enforces challenge TTL and the per-challenge wrong-guess retry limit; wrong guesses never
+     * extend the TTL and invalidate the challenge on the Nth failure (E6).
+     */
+    suspend fun confirmPairing(sessionId: String, candidateChallenge: String): SessionResult = guarded {
+        val held = live(sessionId) ?: return@guarded unknown()
+        if (held.session.state != SessionState.AWAITING_PIN) return@guarded notAllowed(held.session)
+        if (held.challengeInvalidated || held.pairingChallenge == null) {
+            return@guarded refused(ErrorCode.CONFLICT, "No active pairing challenge.")
+        }
+        val approved = plans.approved(held.session.grant.taskId)
+        if (approved !is SessionPlanResult.Approved ||
+            approved.plan.digest != held.session.grant.planDigest
+        ) {
+            return@guarded SessionResult.PlanNotUsable(approved)
+        }
+
+        var outcome: SessionResult? = null
+        var invalidatedNow = false
+        var expiredNow = false
+        val now = clock.nowMillis()
+        val updated = sessions.update(sessionId) {
+            when {
+                it.session.state != SessionState.AWAITING_PIN -> {
+                    outcome = notAllowed(it.session)
+                    it
+                }
+                isExpired(it.session) || isChallengeExpired(it) -> {
+                    expiredNow = true
+                    it.with(
+                        session = it.session.copy(state = SessionState.EXPIRED),
+                        credentialExpiresAtMillis = 0,
+                        pairingChallenge = null,
+                        challengeInvalidated = true,
+                    )
+                }
+                it.challengeInvalidated || it.pairingChallenge == null -> {
+                    outcome = refused(ErrorCode.CONFLICT, "No active pairing challenge.")
+                    it
+                }
+                constantTimeEquals(it.pairingChallenge!!, candidateChallenge) -> {
+                    val next = it.with(
+                        session = it.session.copy(state = SessionState.ACTIVE),
+                        pairingChallenge = null,
+                        challengeAttemptsUsed = 0,
+                        challengeInvalidated = false,
+                    )
+                    outcome = SessionResult.Updated(next.session)
+                    next
+                }
+                else -> {
+                    val attempts = it.challengeAttemptsUsed + 1
+                    if (attempts >= maxPairingAttempts) {
+                        invalidatedNow = true
+                        outcome = refused(
+                            ErrorCode.SESSION_SUSPENDED,
+                            "Pairing challenge invalidated after too many invalid attempts.",
+                        )
+                        it.with(
+                            session = it.session.copy(state = SessionState.SUSPENDED),
+                            pairingChallenge = null,
+                            challengeAttemptsUsed = attempts,
+                            challengeInvalidated = true,
+                        )
+                    } else {
+                        outcome = refused(ErrorCode.VALIDATION_FAILED, "Invalid pairing challenge.")
+                        it.with(challengeAttemptsUsed = attempts)
+                    }
+                }
+            }
+        } ?: return@guarded unknown()
+
+        if (expiredNow) {
+            notifyEnded(updated.session)
+            notifyPairingAlert(PairingAlert(sessionId, PairingInvalidationReason.EXPIRED, now))
+            logger("pairing_challenge_expired session=$sessionId")
+            return@guarded refused(ErrorCode.EXPIRED, "The pairing challenge has expired.")
+        }
+        if (invalidatedNow) {
+            notifyEnded(updated.session)
+            notifyPairingAlert(PairingAlert(sessionId, PairingInvalidationReason.MAX_ATTEMPTS_EXCEEDED, now))
+            logger("pairing_challenge_invalidated session=$sessionId reason=max_attempts")
+        } else if (outcome is SessionResult.Refused) {
+            logger("pairing_challenge_rejected session=$sessionId reason=invalid_attempt")
+        } else if (outcome is SessionResult.Updated) {
+            logger("pairing_confirmed session=$sessionId")
+        }
+        outcome ?: notAllowed(updated.session)
+    }
+
+    /**
+     * Issues a fresh pairing challenge with a reset attempt counter for a session in
+     * [SessionState.AWAITING_PIN] or [SessionState.SUSPENDED] (recovery after challenge invalidation).
+     */
+    suspend fun reissuePairingChallenge(sessionId: String): SessionResult = guarded {
+        val held = live(sessionId) ?: return@guarded unknown()
+        if (held.session.state != SessionState.AWAITING_PIN && held.session.state != SessionState.SUSPENDED) {
+            return@guarded notAllowed(held.session)
+        }
+        val approved = plans.approved(held.session.grant.taskId)
+        if (approved !is SessionPlanResult.Approved ||
+            approved.plan.digest != held.session.grant.planDigest
+        ) {
+            return@guarded SessionResult.PlanNotUsable(approved)
+        }
+        val challenge = newPairingChallenge()
+        val now = clock.nowMillis()
+        var reissued = false
+        val updated = sessions.update(sessionId) {
+            val s = it.session
+            if ((s.state == SessionState.AWAITING_PIN || s.state == SessionState.SUSPENDED) && !isExpired(s)) {
+                reissued = true
+                it.with(
+                    session = s.copy(state = SessionState.AWAITING_PIN),
+                    pairingChallenge = challenge,
+                    challengeIssuedAtMillis = now,
+                    challengeExpiresAtMillis = minOf(now + challengeTtlMillis, s.expiresAtMillis),
+                    challengeAttemptsUsed = 0,
+                    challengeInvalidated = false,
+                )
+            } else {
+                it
+            }
+        } ?: return@guarded unknown()
+        if (reissued) {
+            logger("pairing_challenge_reissued session=$sessionId")
             SessionResult.Updated(updated.session)
         } else {
             notAllowed(live(sessionId)?.session ?: updated.session)
@@ -382,9 +548,14 @@ class SessionService(
                     credentialHash = sha256(issued.secret),
                     credentialExpiresAtMillis = credentialExpiry,
                     pairingChallenge = challenge,
+                    challengeIssuedAtMillis = now,
+                    challengeExpiresAtMillis = minOf(now + challengeTtlMillis, expires),
+                    challengeAttemptsUsed = 0,
+                    challengeInvalidated = false,
                 )
             } ?: return refused(ErrorCode.INTERNAL, "The session could not be stored.", true)
             completed = true
+            logger("session_created session=${stored.session.id} state=AWAITING_PIN")
             return SessionResult.Created(stored.session, issued)
         } finally {
             // A session without a delivered credential does not exist.
@@ -392,22 +563,34 @@ class SessionService(
         }
     }
 
-    /** The record of [sessionId], moved to `EXPIRED` first if its time has passed. */
+    /** The record of [sessionId], moved to `EXPIRED` first if its time or challenge TTL has passed. */
     private fun live(sessionId: String): SessionRecord? {
         var expired = false
+        var challengeExpired = false
         val record = sessions.update(sessionId) {
-            if (!it.session.state.terminal && isExpired(it.session)) {
+            val sessionExpired = !it.session.state.terminal && isExpired(it.session)
+            val awaitingChallengeExpired = it.session.state == SessionState.AWAITING_PIN && isChallengeExpired(it)
+            if (sessionExpired || awaitingChallengeExpired) {
                 expired = true
+                challengeExpired = awaitingChallengeExpired && !sessionExpired
                 it.with(
                     session = it.session.copy(state = SessionState.EXPIRED),
                     credentialExpiresAtMillis = 0,
                     pairingChallenge = null,
+                    challengeInvalidated = it.challengeInvalidated || awaitingChallengeExpired,
                 )
             } else {
                 it
             }
         }
-        if (expired && record != null) notifyEnded(record.session)
+        if (expired && record != null) {
+            notifyEnded(record.session)
+            if (challengeExpired) {
+                notifyPairingAlert(
+                    PairingAlert(sessionId, PairingInvalidationReason.EXPIRED, clock.nowMillis()),
+                )
+            }
+        }
         return record
     }
 
@@ -460,6 +643,30 @@ class SessionService(
         return now >= session.expiresAtMillis || now < session.createdAtMillis
     }
 
+    private fun isChallengeExpired(record: SessionRecord): Boolean {
+        if (record.challengeExpiresAtMillis <= 0L) return false
+        val now = clock.nowMillis()
+        return now >= record.challengeExpiresAtMillis || now < record.session.createdAtMillis
+    }
+
+    private fun notifyPairingAlert(alert: PairingAlert) {
+        pairingAlertListeners.forEach {
+            try {
+                it(alert)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep operator alert isolation consistent with SessionEndListener handling.
+            }
+        }
+    }
+
+    private fun constantTimeEquals(expected: String, candidate: String): Boolean =
+        MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            candidate.toByteArray(Charsets.UTF_8),
+        )
+
     private suspend fun stale(plan: SessionPlan): SessionResult? {
         val approved = plans.approved(plan.taskId)
         return if (approved is SessionPlanResult.Approved && approved.plan == plan) {
@@ -484,18 +691,48 @@ class SessionService(
 
     /**
      * Returns the six-digit pairing challenge for the operator UI, or null when
-     * the session is not awaiting pairing. The challenge is never placed on an
-     * agent-facing surface (E6).
+     * the session is not awaiting pairing or the challenge is expired/invalidated.
+     * The challenge is never placed on an agent-facing surface (E6).
      */
     fun pairingChallengeForOperator(sessionId: String): String? {
         val held = live(sessionId) ?: return null
-        if (held.session.state != SessionState.AWAITING_PIN || isExpired(held.session)) return null
+        if (held.session.state != SessionState.AWAITING_PIN ||
+            isExpired(held.session) ||
+            isChallengeExpired(held) ||
+            held.challengeInvalidated
+        ) {
+            return null
+        }
         return held.pairingChallenge
+    }
+
+    /** Builds a navigation panel for [sessionId] after enforcing live session expiry. */
+    fun buildNavigationPanel(
+        sessionId: String,
+        node: SurfaceNode? = null,
+        lastOutcome: String? = null,
+        draftSummary: String? = null,
+        nextSeq: Int = 1,
+        builder: NavigationPanelBuilder = NavigationPanelBuilder(clock = clock),
+    ): PanelBuildResult {
+        val held = live(sessionId) ?: return PanelBuildResult.Rejected(
+            "Session not found.",
+            PanelBuildRejection.INVALID_STATE,
+        )
+        return builder.build(
+            session = held.session,
+            node = node,
+            lastOutcome = lastOutcome,
+            draftSummary = draftSummary,
+            nextSeq = nextSeq,
+            pairingChallenge = held.pairingChallenge,
+            nowMillis = clock.nowMillis(),
+        )
     }
 
     /** Cryptographically random six-digit challenge (000000–999999). */
     private fun newPairingChallenge(): String {
-        val n = SecureRandom().nextInt(1_000_000)
+        val n = challengeRandom.nextInt(1_000_000)
         return n.toString().padStart(6, '0')
     }
 
@@ -508,11 +745,17 @@ class SessionService(
             refused(ErrorCode.INTERNAL, "The session action failed: ${e.javaClass.simpleName}.", true)
         }
 
-    private companion object {
+    companion object {
         /** `DV-RTB-SESSION-EXTENSION-S`. */
         const val MAX_EXTENSION_SECONDS = 7_200L
 
         /** `DV-RTB-SESSION-MAX-S`. */
         const val MAX_SESSION_SECONDS = 28_800L
+
+        /** Default pairing challenge TTL: 5 minutes (bounded by session lifetime). */
+        const val DEFAULT_PAIRING_CHALLENGE_TTL_MILLIS = 300_000L
+
+        /** Default wrong-guess retry limit per challenge (E6 brute-force protection). */
+        const val DEFAULT_MAX_PAIRING_ATTEMPTS = 5
     }
 }
