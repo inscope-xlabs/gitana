@@ -1,18 +1,22 @@
 package com.inscopexlabs.gitana.bbranch.di
 
 import android.content.Context
+import androidx.lifecycle.SavedStateHandle
+import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubClient
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
-import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.storage.ArtifactStore
-import com.inscopexlabs.gitana.bbranch.storage.InMemoryArtifactStore
+import com.inscopexlabs.gitana.bbranch.storage.FileArtifactStore
 import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
 import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import java.io.File
 
 /**
  * The composition root of the Build Branch module.
@@ -20,30 +24,50 @@ import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
  * The graph builds the workflow, the provider adapter, the stores and the ViewModel, and it
  * does so with constructor injection only. Nothing in the module reaches for a global, so a
  * test can build the same objects with fakes (coding standards, Standard 2, Stage 5).
+ *
+ * The provider adapter is the real GitHub client, and the artifacts are written into the
+ * private storage of the app, so that a collected file survives a restart of the app.
  */
 class BuildBranchGraph(
     context: Context,
     private val clipboard: BuildBranchClipboard,
-    private val gitHubPort: BBranchGitHubPort = InMemoryGitHubPort(),
-    private val artifactStore: ArtifactStore = InMemoryArtifactStore(),
-    private val identity: TaskIdentityGenerator = DefaultTaskIdentityGenerator(),
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+
+    private val appContext: Context = context.applicationContext
 
     /** The token holder that the provider adapter and the ViewModel share. */
     val tokenSource: GitHubTokenSource = InMemoryGitHubTokenSource()
 
+    private val gitHub: BBranchGitHubPort = BBranchGitHubClient(
+        tokenSource = tokenSource,
+        dispatcher = dispatcher,
+    )
+
+    private val artifacts: ArtifactStore = FileArtifactStore(
+        rootDirectory = File(appContext.filesDir, "bbranch"),
+        dispatcher = dispatcher,
+    )
+
+    private val identity: TaskIdentityGenerator = DefaultTaskIdentityGenerator()
+
     /** The coordinator that owns the workflow of the POC. */
     val coordinator: BuildBranchCoordinator = BuildBranchCoordinator(
-        gitHub = gitHubPort,
-        artifacts = artifactStore,
+        gitHub = gitHub,
+        artifacts = artifacts,
         identity = identity,
         promptBuilder = AgentPromptBuilder(),
+        dispatcher = dispatcher,
     )
 
     /**
      * Builds the ViewModel the screen uses.
+     *
+     * @param savedStateHandle the saved state of the screen, so that the operator input
+     * survives the process death of the app.
      */
-    fun buildViewModel(): BuildBranchViewModel = BuildBranchViewModel(
+    fun buildViewModel(savedStateHandle: SavedStateHandle): BuildBranchViewModel = BuildBranchViewModel(
+        savedStateHandle = savedStateHandle,
         coordinator = coordinator,
         tokenSource = tokenSource,
         clipboard = clipboard,

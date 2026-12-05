@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.workflow
 
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.GitHubProviderException
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchFailure
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchLifecycle
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchTask
@@ -13,6 +14,9 @@ import com.inscopexlabs.gitana.bbranch.model.StoredArtifact
 import com.inscopexlabs.gitana.bbranch.storage.ArtifactStore
 import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
@@ -56,12 +60,18 @@ data class CollectedOutput(
  *
  * Every operation reports failure instead of throwing, so that the operator interface can
  * show the reason and offer a retry (coding standards, Standard 1, Stage 3).
+ *
+ * Standard 2, Stage 4: the workflow runs on the injected [dispatcher], never on the thread
+ * of the caller.
+ * Standard 2, Stage 5: every dependency is a constructor parameter, so the workflow can be
+ * driven by fakes without a network.
  */
 class BuildBranchCoordinator(
     private val gitHub: BBranchGitHubPort,
     private val artifacts: ArtifactStore,
     private val identity: TaskIdentityGenerator,
     private val promptBuilder: AgentPromptBuilder,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val newCorrelationId: () -> String = { UUID.randomUUID().toString().take(8) },
 ) {
@@ -88,50 +98,53 @@ class BuildBranchCoordinator(
             return Result.failure(BuildBranchException(failure))
         }
         return runCatchingCancellable {
-            val repositoryInfo = gitHub.readRepository(repository)
-            val taskId = identity.newTaskId()
-            val branch = identity.branchName(taskId)
-            gitHub.createBranch(repository, branch, repositoryInfo.headSha)
+            withContext(dispatcher) {
+                val repositoryInfo = gitHub.readRepository(repository)
+                val taskId = identity.newTaskId()
+                val branch = identity.branchName(taskId)
+                gitHub.createBranch(repository, branch, repositoryInfo.headSha)
 
-            val task = BuildBranchTask(
-                taskId = taskId,
-                executionId = identity.newExecutionId(taskId),
-                repository = repository,
-                branch = branch,
-                title = title.trim(),
-                objective = objective.trim(),
-                outputFileName = outputFileName.trim(),
-                baseCommitSha = repositoryInfo.headSha,
-                lifecycle = BuildBranchLifecycle.CREATING,
-                repositoryState = RepositoryState.BRANCH_CREATED,
-                deliveryState = DeliveryState.PENDING,
-                contractDigest = "",
-                createdAtMillis = clock(),
-            )
+                val task = BuildBranchTask(
+                    taskId = taskId,
+                    executionId = identity.newExecutionId(taskId),
+                    repository = repository,
+                    branch = branch,
+                    title = title.trim(),
+                    objective = objective.trim(),
+                    outputFileName = outputFileName.trim(),
+                    baseCommitSha = repositoryInfo.headSha,
+                    lifecycle = BuildBranchLifecycle.CREATING,
+                    repositoryState = RepositoryState.BRANCH_CREATED,
+                    deliveryState = DeliveryState.PENDING,
+                    contractDigest = "",
+                    createdAtMillis = clock(),
+                )
 
-            val contract = promptBuilder.buildTaskContract(task)
-            gitHub.writeFile(repository, branch, task.contractPath, contract)
-            gitHub.writeFile(repository, branch, task.instructionPath, promptBuilder.buildTaskInstructions(task))
-            gitHub.writeFile(repository, branch, task.outputDirectory + "/.gitkeep", "")
+                val contract = promptBuilder.buildTaskContract(task)
+                gitHub.writeFile(repository, branch, task.contractPath, contract)
+                gitHub.writeFile(repository, branch, task.instructionPath, promptBuilder.buildTaskInstructions(task))
+                gitHub.writeFile(repository, branch, task.outputDirectory + "/.gitkeep", "")
 
-            val branchExists = gitHub.branchExists(repository, branch)
-            val written = gitHub.listFiles(repository, branch, task.taskDirectory).map { it.path }.toSet()
-            val contractWritten = written.contains("task.json")
-            val instructionsWritten = written.contains("TASK.md")
-            if (!branchExists || !contractWritten || !instructionsWritten) {
-                throw BuildBranchException(
-                    BuildBranchFailure.providerError(
-                        operation,
-                        "The task branch was created but the task files could not be read back.",
-                        correlationId,
-                    ),
+                val branchExists = gitHub.branchExists(repository, branch)
+                val written = gitHub.listFiles(repository, branch, task.taskDirectory).map { it.path }.toSet()
+                val contractWritten = written.contains(task.contractPath)
+                val instructionsWritten = written.contains(task.instructionPath)
+                if (!branchExists || !contractWritten || !instructionsWritten) {
+                    throw BuildBranchException(
+                        BuildBranchFailure.providerError(
+                            operation,
+                            "The task branch was created but the task files could not be read back.",
+                            correlationId,
+                            retryable = false,
+                        ),
+                    )
+                }
+
+                task.copy(
+                    lifecycle = BuildBranchLifecycle.READY_FOR_AGENT,
+                    contractDigest = promptBuilder.digestOf(contract),
                 )
             }
-
-            task.copy(
-                lifecycle = BuildBranchLifecycle.READY_FOR_AGENT,
-                contractDigest = promptBuilder.digestOf(contract),
-            )
         }.recoverCatching { throwable -> throw toFailure(throwable, operation, correlationId) }
     }
 
@@ -149,26 +162,29 @@ class BuildBranchCoordinator(
         val operation = "discoverOutputs"
         val correlationId = newCorrelationId()
         return runCatchingCancellable {
-            val entries = gitHub.listFiles(task.repository, task.branch, task.outputDirectory)
-            val accepted = mutableListOf<DiscoveredOutput>()
-            val rejected = mutableListOf<RejectedOutput>()
-            for (entry in entries) {
-                val path = task.outputDirectory + "/" + entry.path
-                val reason = identity.rejectionReason(task.taskId, path)
-                when {
-                    reason != null -> rejected += RejectedOutput(path, reason)
-                    entry.isDirectory -> rejected += RejectedOutput(path, "The path is a directory.")
-                    entry.sizeBytes > MAX_OUTPUT_BYTES ->
-                        rejected += RejectedOutput(path, "The file is larger than the size limit.")
-                    else -> accepted += DiscoveredOutput(path, entry.sizeBytes, entry.sha)
+            withContext(dispatcher) {
+                val entries = gitHub.listFiles(task.repository, task.branch, task.outputDirectory)
+                val accepted = mutableListOf<DiscoveredOutput>()
+                val rejected = mutableListOf<RejectedOutput>()
+                for (entry in entries) {
+                    // The provider answers with the full repository path of the file.
+                    val path = entry.path
+                    val reason = identity.rejectionReason(task.taskId, path)
+                    when {
+                        reason != null -> rejected += RejectedOutput(path, reason)
+                        entry.isDirectory -> rejected += RejectedOutput(path, "The path is a directory.")
+                        entry.sizeBytes > MAX_OUTPUT_BYTES ->
+                            rejected += RejectedOutput(path, "The file is larger than the size limit.")
+                        else -> accepted += DiscoveredOutput(path, entry.sizeBytes, entry.sha)
+                    }
                 }
+                val updated = if (accepted.isEmpty()) {
+                    task.copy(lifecycle = BuildBranchLifecycle.WAITING_FOR_AGENT)
+                } else {
+                    task.copy(lifecycle = BuildBranchLifecycle.OUTPUT_AVAILABLE)
+                }
+                OutputDiscovery(updated, accepted, rejected)
             }
-            val updated = if (accepted.isEmpty()) {
-                task.copy(lifecycle = BuildBranchLifecycle.WAITING_FOR_AGENT)
-            } else {
-                task.copy(lifecycle = BuildBranchLifecycle.OUTPUT_AVAILABLE)
-            }
-            OutputDiscovery(updated, accepted, rejected)
         }.recoverCatching { throwable -> throw toFailure(throwable, operation, correlationId) }
     }
 
@@ -201,23 +217,25 @@ class BuildBranchCoordinator(
             )
         }
         return runCatchingCancellable {
-            val bytes = gitHub.downloadFile(task.repository, task.branch, output.path)
-            if (bytes.size.toLong() != output.sizeBytes) {
-                throw BuildBranchException(
-                    BuildBranchFailure.integrityMismatch(
-                        operation,
-                        "The downloaded file does not have the size that the provider reported.",
-                        correlationId,
-                    ),
+            withContext(dispatcher) {
+                val bytes = gitHub.downloadFile(task.repository, task.branch, output.path)
+                if (bytes.size.toLong() != output.sizeBytes) {
+                    throw BuildBranchException(
+                        BuildBranchFailure.integrityMismatch(
+                            operation,
+                            "The downloaded file does not have the size that the provider reported.",
+                            correlationId,
+                        ),
+                    )
+                }
+                val fileName = output.path.substring(output.path.lastIndexOf('/') + 1)
+                val artifact = artifacts.save(task.taskId, fileName, bytes)
+                val updated = task.copy(
+                    lifecycle = BuildBranchLifecycle.COLLECTED,
+                    deliveryState = DeliveryState.DELIVERED,
                 )
+                CollectedOutput(updated, artifact)
             }
-            val fileName = output.path.substring(output.path.lastIndexOf('/') + 1)
-            val artifact = artifacts.save(task.taskId, fileName, bytes)
-            val updated = task.copy(
-                lifecycle = BuildBranchLifecycle.COLLECTED,
-                deliveryState = DeliveryState.DELIVERED,
-            )
-            CollectedOutput(updated, artifact)
         }.recoverCatching { throwable -> throw toFailure(throwable, operation, correlationId) }
     }
 
@@ -242,21 +260,23 @@ class BuildBranchCoordinator(
             )
         }
         return runCatchingCancellable {
-            gitHub.deleteBranch(task.repository, task.branch)
-            val stillExists = gitHub.branchExists(task.repository, task.branch)
-            if (stillExists) {
-                throw BuildBranchException(
-                    BuildBranchFailure.providerError(
-                        operation,
-                        "The branch was not deleted and still exists on the provider.",
-                        correlationId,
-                    ),
+            withContext(dispatcher) {
+                gitHub.deleteBranch(task.repository, task.branch)
+                val stillExists = gitHub.branchExists(task.repository, task.branch)
+                if (stillExists) {
+                    throw BuildBranchException(
+                        BuildBranchFailure.providerError(
+                            operation,
+                            "The branch was not deleted and still exists on the provider.",
+                            correlationId,
+                        ),
+                    )
+                }
+                task.copy(
+                    lifecycle = BuildBranchLifecycle.COMPLETE,
+                    repositoryState = RepositoryState.BRANCH_DELETED,
                 )
             }
-            task.copy(
-                lifecycle = BuildBranchLifecycle.COMPLETE,
-                repositoryState = RepositoryState.BRANCH_DELETED,
-            )
         }.recoverCatching { throwable -> throw toFailure(throwable, operation, correlationId) }
     }
 
@@ -302,14 +322,31 @@ class BuildBranchCoordinator(
         correlationId: String,
     ): BuildBranchException = when (throwable) {
         is BuildBranchException -> throwable
+        is GitHubProviderException -> BuildBranchException(
+            BuildBranchFailure.providerError(
+                operation,
+                throwable.message,
+                correlationId,
+                retryable = throwable.statusCode >= 500 || throwable.statusCode == 429,
+            ),
+        )
         is java.io.IOException -> BuildBranchException(
             BuildBranchFailure.networkError(operation, "The provider could not be reached.", correlationId),
         )
         is IllegalStateException -> BuildBranchException(
-            BuildBranchFailure.providerError(operation, throwable.message ?: "The provider refused the request.", correlationId),
+            BuildBranchFailure.providerError(
+                operation,
+                throwable.message ?: "The provider refused the request.",
+                correlationId,
+                retryable = false,
+            ),
         )
         is NoSuchElementException -> BuildBranchException(
-            BuildBranchFailure.branchMissing(operation, throwable.message ?: "The task branch does not exist.", correlationId),
+            BuildBranchFailure.branchMissing(
+                operation,
+                throwable.message ?: "The task branch does not exist.",
+                correlationId,
+            ),
         )
         else -> BuildBranchException(
             BuildBranchFailure.unexpectedResponse(operation, "The operation did not complete.", correlationId),

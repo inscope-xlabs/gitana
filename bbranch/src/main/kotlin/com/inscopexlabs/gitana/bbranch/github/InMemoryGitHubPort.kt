@@ -84,9 +84,8 @@ class InMemoryGitHubPort(
         return files.entries
             .filter { it.key.startsWith(prefix) }
             .map { entry ->
-                val path = entry.key.substring(prefix.length)
                 GitHubFileEntry(
-                    path = path,
+                    path = entry.key,
                     sizeBytes = entry.value.size.toLong(),
                     sha = shaOf(entry.value),
                     isDirectory = false,

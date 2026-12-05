@@ -1,12 +1,12 @@
 package com.inscopexlabs.gitana.bbranch.ui
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchFailure
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchForm
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchNotice
-import com.inscopexlabs.gitana.bbranch.model.BuildBranchTask
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchTaskView
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchUiState
 import com.inscopexlabs.gitana.bbranch.model.DiscoveredOutput
@@ -15,8 +15,11 @@ import com.inscopexlabs.gitana.bbranch.model.StoredArtifact
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -29,18 +32,64 @@ import kotlinx.coroutines.launch
  * Standard 1, Stage 3: every operation reports its failure as a typed
  * [BuildBranchFailure], the screen shows it, and a retry is offered when repeating the
  * operation is safe.
+ *
+ * Standard 2, Stage 4: the operator input lives in the [SavedStateHandle], so it survives
+ * the process death of the app; the state is a hot flow that is shared with
+ * [SharingStarted.WhileSubscribed], so the screen stops observing it while it is not
+ * visible; every coroutine runs in [viewModelScope] and is cancelled with the ViewModel.
+ * Standard 2, Stage 5: every dependency is a constructor parameter, so the ViewModel can be
+ * driven by fakes without Robolectric.
  */
 class BuildBranchViewModel(
+    private val savedStateHandle: SavedStateHandle,
     private val coordinator: BuildBranchCoordinator,
     private val tokenSource: GitHubTokenSource,
     private val clipboard: BuildBranchClipboard,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<BuildBranchUiState>(BuildBranchUiState.Empty)
-    val uiState: StateFlow<BuildBranchUiState> = _uiState.asStateFlow()
 
-    private val _form = MutableStateFlow(BuildBranchForm())
-    val form: StateFlow<BuildBranchForm> = _form.asStateFlow()
+    /**
+     * The state the screen renders.
+     *
+     * The state is shared with [SharingStarted.WhileSubscribed]: while no screen observes it,
+     * the upstream is not collected. The state itself lives in the ViewModel store, so a
+     * configuration change does not repeat any provider call.
+     */
+    val uiState: StateFlow<BuildBranchUiState> = _uiState.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = BuildBranchUiState.Empty,
+    )
+
+    private val repositoryField = savedStateHandle.getStateFlow(KEY_REPOSITORY, "")
+    private val titleField = savedStateHandle.getStateFlow(KEY_TITLE, "")
+    private val objectiveField = savedStateHandle.getStateFlow(KEY_OBJECTIVE, "")
+    private val outputFileNameField = savedStateHandle.getStateFlow(KEY_OUTPUT_FILE_NAME, DEFAULT_OUTPUT_FILE_NAME)
+
+    /**
+     * The operator input of the task form.
+     *
+     * The form is read from the [SavedStateHandle], so the operator does not lose the typed
+     * task when the process is killed. The GitHub token is deliberately not part of this
+     * state: a credential must not be written into the saved state of the app
+     * (spec v3, section 8.7).
+     *
+     * The form is shared with [SharingStarted.Eagerly], because the saved state always has
+     * to carry the current input, also while no screen observes it.
+     */
+    val form: StateFlow<BuildBranchForm> = combine(
+        repositoryField,
+        titleField,
+        objectiveField,
+        outputFileNameField,
+    ) { repository, title, objective, outputFileName ->
+        BuildBranchForm(repository, title, objective, outputFileName)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = BuildBranchForm(),
+    )
 
     /**
      * The GitHub token of the operator.
@@ -54,25 +103,26 @@ class BuildBranchViewModel(
 
     private var view: BuildBranchTaskView? = null
     private var lastAction: (suspend () -> Unit)? = null
+    private var running = false
 
     /** Records the repository the operator typed, in the owner/name form. */
     fun onRepositoryChanged(value: String) {
-        _form.value = _form.value.copy(repository = value)
+        savedStateHandle[KEY_REPOSITORY] = value
     }
 
     /** Records the task title the operator typed. */
     fun onTitleChanged(value: String) {
-        _form.value = _form.value.copy(title = value)
+        savedStateHandle[KEY_TITLE] = value
     }
 
     /** Records the objective the operator typed. */
     fun onObjectiveChanged(value: String) {
-        _form.value = _form.value.copy(objective = value)
+        savedStateHandle[KEY_OBJECTIVE] = value
     }
 
     /** Records the expected output file name the operator typed. */
     fun onOutputFileNameChanged(value: String) {
-        _form.value = _form.value.copy(outputFileName = value)
+        savedStateHandle[KEY_OUTPUT_FILE_NAME] = value
     }
 
     /**
@@ -88,8 +138,7 @@ class BuildBranchViewModel(
 
     /** Creates the task: provisions the branch and writes the task files. */
     fun createTask() {
-        lastAction = ::createTaskNow
-        viewModelScope.launch { createTaskNow() }
+        start(::createTaskNow)
     }
 
     /** Copies the agent handoff prompt to the clipboard. */
@@ -110,14 +159,12 @@ class BuildBranchViewModel(
 
     /** Refreshes the task: lists the files the agent left under the output directory. */
     fun refreshTask() {
-        lastAction = ::refreshTaskNow
-        viewModelScope.launch { refreshTaskNow() }
+        start(::refreshTaskNow)
     }
 
     /** Downloads and archives one discovered output on the device. */
     fun collectOutput(fileName: String) {
-        lastAction = { collectOutputNow(fileName) }
-        viewModelScope.launch { collectOutputNow(fileName) }
+        start { collectOutputNow(fileName) }
     }
 
     /** Opens a collected output so that the operator can inspect it. */
@@ -152,26 +199,46 @@ class BuildBranchViewModel(
 
     /** Deletes the disposable task branch. */
     fun deleteTaskBranch() {
-        lastAction = ::deleteTaskBranchNow
-        viewModelScope.launch { deleteTaskBranchNow() }
+        start(::deleteTaskBranchNow)
     }
 
     /** Repeats the operation that failed, when repeating it is safe. */
     fun retry() {
         val action = lastAction ?: return
-        lastAction = null
-        viewModelScope.launch { action() }
+        start(action)
+    }
+
+    /**
+     * Runs [action] unless another operation is still running.
+     *
+     * The guard is what keeps a double tap on **Create task** from provisioning two branches
+     * (POC plan, section 10: "Duplicate create action does not silently create multiple
+     * branches").
+     */
+    private fun start(action: suspend () -> Unit) {
+        if (running) {
+            return
+        }
+        running = true
+        lastAction = action
+        viewModelScope.launch {
+            try {
+                action()
+            } finally {
+                running = false
+            }
+        }
     }
 
     private suspend fun createTaskNow() {
-        val form = _form.value
         _uiState.value = BuildBranchUiState.Loading
         coordinator.createTask(
-            repositoryOwner = form.repository.substringBefore('/'),
-            repositoryName = form.repository.substringAfter('/', ""),
-            title = form.title,
-            objective = form.objective,
-            outputFileName = form.outputFileName,
+            repositoryOwner = savedStateHandle.get<String>(KEY_REPOSITORY).orEmpty().substringBefore('/'),
+            repositoryName = savedStateHandle.get<String>(KEY_REPOSITORY).orEmpty().substringAfter('/', ""),
+            title = savedStateHandle.get<String>(KEY_TITLE).orEmpty(),
+            objective = savedStateHandle.get<String>(KEY_OBJECTIVE).orEmpty(),
+            outputFileName = savedStateHandle.get<String>(KEY_OUTPUT_FILE_NAME).orEmpty()
+                .ifBlank { DEFAULT_OUTPUT_FILE_NAME },
         ).fold(
             onSuccess = { task ->
                 view = BuildBranchTaskView(
@@ -280,5 +347,23 @@ class BuildBranchViewModel(
 
     private fun reportFailure(failure: BuildBranchFailure) {
         _uiState.value = BuildBranchUiState.Error(failure)
+    }
+
+    private companion object {
+
+        /** The name of the default output file of a task. */
+        const val DEFAULT_OUTPUT_FILE_NAME = "result.md"
+
+        /** The key of the repository in the saved state. */
+        const val KEY_REPOSITORY = "bbranch.repository"
+
+        /** The key of the task title in the saved state. */
+        const val KEY_TITLE = "bbranch.title"
+
+        /** The key of the objective in the saved state. */
+        const val KEY_OBJECTIVE = "bbranch.objective"
+
+        /** The key of the expected output file name in the saved state. */
+        const val KEY_OUTPUT_FILE_NAME = "bbranch.outputFileName"
     }
 }
