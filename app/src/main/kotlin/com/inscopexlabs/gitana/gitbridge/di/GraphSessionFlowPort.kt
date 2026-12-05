@@ -29,7 +29,8 @@ import java.util.concurrent.ConcurrentHashMap
  * service (plan task F5).
  *
  * Standard 1 – Stage 1: task entry, plan, approval, bootstrap, session start, pairing, pause,
- *                       resume and revoke each reach the real service.
+ *                       resume and revoke each reach the real service, and an open session can
+ *                       be found again.
  * Standard 1 – Stage 2: it keeps only the bootstrap receipt between bootstrap and session start,
  *                       because the session service needs it and it is not stored elsewhere.
  * Standard 1 – Stage 3: every refusal becomes a message with no task content, token or capability.
@@ -111,6 +112,13 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
         }
     }
 
+    override suspend fun openSession(): FlowResult<SessionStateView?> =
+        try {
+            FlowResult.Ok(graph.sessionService.openSession()?.let { view(it) })
+        } catch (e: Exception) {
+            FlowResult.Failed("The open session could not be read: ${e.javaClass.simpleName}.")
+        }
+
     override suspend fun sessionState(sessionId: String): FlowResult<SessionStateView> =
         sessionResult(graph.sessionService.current(sessionId))
 
@@ -168,6 +176,8 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
         expiresAtMillis = session.expiresAtMillis,
         pairingChallenge = graph.sessionService.pairingChallengeForOperator(session.id),
         terminal = session.state.terminal,
+        taskId = session.grant.taskId,
+        repository = session.grant.repository,
     )
 
     private fun stopped(conflict: BootstrapConflict): String =

@@ -52,7 +52,9 @@
     <string name="approvals_preview_heading">Change Summary</string>
     <string name="approvals_untrusted_heading">Untrusted Agent Content (Data Only)</string>
     <string name="approvals_expand_content">Show Full Content</string>
-    <string name="approvals_collapse_content">Show Truncated Summary</string>
+    <string name="approvals_collapse_content">Hide Full Content</string>
+    <string name="approvals_content_withheld">Content over 4096 bytes is not shown until you expand it.</string>
+    <string name="approvals_preview_missing">No change preview is available for this request. Decline it if you cannot tell what it would do.</string>
 
     <!-- Status / Workspace -->
     <string name="status_title">Bridge Workspace</string>

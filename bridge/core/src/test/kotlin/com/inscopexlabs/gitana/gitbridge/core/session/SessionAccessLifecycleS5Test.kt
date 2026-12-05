@@ -31,6 +31,19 @@ abstract class SessionAccessLifecycleS5Contract(private val channel: PlanChannel
     private val fixture = S5Fixture(channel)
 
     @Test
+    fun `the device can find the open session again until it ends`() = runTest {
+        assertNull(fixture.sessions.openSession())
+        val session = fixture.open()
+
+        assertEquals(session.id, fixture.sessions.openSession()?.id)
+        fixture.sessions.pause(session.id)
+        assertEquals(SessionState.SUSPENDED, fixture.sessions.openSession()?.state)
+        fixture.sessions.revoke(session.id)
+
+        assertNull(fixture.sessions.openSession())
+    }
+
+    @Test
     fun `an unknown or empty credential is refused`() = runTest {
         fixture.open()
         listOf("", "not-a-credential").forEach {
