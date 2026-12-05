@@ -11,6 +11,10 @@ package com.inscopexlabs.gitana.gitbridge.core.session
  * @property pairingChallenge six-digit challenge shown only on the device while
  *   the session is [SessionState.AWAITING_PIN]; null after pairing or when none
  *   was issued.
+ * @property challengeIssuedAtMillis timestamp when the current pairing challenge was issued.
+ * @property challengeExpiresAtMillis timestamp after which the current pairing challenge expires (0 if unset).
+ * @property challengeAttemptsUsed wrong-guess attempts recorded against the current pairing challenge.
+ * @property challengeInvalidated true after the pairing challenge was invalidated due to retry limit or expiry.
  */
 class SessionRecord(
     val session: Session,
@@ -18,6 +22,10 @@ class SessionRecord(
     val credentialExpiresAtMillis: Long = 0,
     val mutationsUsed: Int = 0,
     pairingChallenge: String? = null,
+    val challengeIssuedAtMillis: Long = 0,
+    val challengeExpiresAtMillis: Long = 0,
+    val challengeAttemptsUsed: Int = 0,
+    val challengeInvalidated: Boolean = false,
 ) {
     private val hash: ByteArray? = credentialHash?.copyOf()
     private val challenge: String? = pairingChallenge
@@ -33,7 +41,21 @@ class SessionRecord(
         credentialExpiresAtMillis: Long = this.credentialExpiresAtMillis,
         mutationsUsed: Int = this.mutationsUsed,
         pairingChallenge: String? = challenge,
-    ) = SessionRecord(session, credentialHash, credentialExpiresAtMillis, mutationsUsed, pairingChallenge)
+        challengeIssuedAtMillis: Long = this.challengeIssuedAtMillis,
+        challengeExpiresAtMillis: Long = this.challengeExpiresAtMillis,
+        challengeAttemptsUsed: Int = this.challengeAttemptsUsed,
+        challengeInvalidated: Boolean = this.challengeInvalidated,
+    ) = SessionRecord(
+        session = session,
+        credentialHash = credentialHash,
+        credentialExpiresAtMillis = credentialExpiresAtMillis,
+        mutationsUsed = mutationsUsed,
+        pairingChallenge = pairingChallenge,
+        challengeIssuedAtMillis = challengeIssuedAtMillis,
+        challengeExpiresAtMillis = challengeExpiresAtMillis,
+        challengeAttemptsUsed = challengeAttemptsUsed,
+        challengeInvalidated = challengeInvalidated,
+    )
 
     override fun toString(): String = "SessionRecord(id=${session.id}, state=${session.state})"
 }

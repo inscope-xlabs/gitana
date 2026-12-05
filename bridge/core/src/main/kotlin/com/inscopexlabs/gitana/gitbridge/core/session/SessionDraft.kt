@@ -172,6 +172,49 @@ class SessionDraft internal constructor(
     fun snapshotFields(): Map<String, DraftFieldValue> =
         Collections.unmodifiableMap(LinkedHashMap(fields))
 
+    /** Immutable pre-mutation snapshot for atomic rollback when a command fails validation or limits. */
+    internal class Snapshot(
+        val fieldsCopy: LinkedHashMap<String, DraftFieldValue>,
+        val state: DraftState,
+        val lastModifiedMillis: Long,
+        val digest: String?,
+        val previewPath: String?,
+        val previewHeadSha: String?,
+        val previewFileSha: String?,
+    )
+
+    internal fun captureSnapshot(): Snapshot {
+        val copy = LinkedHashMap<String, DraftFieldValue>(fields.size)
+        for ((k, v) in fields) {
+            copy[k] = when (v) {
+                is DraftFieldValue.Scalar -> v
+                is DraftFieldValue.Parts -> DraftFieldValue.Parts(
+                    v.parts.map { DraftPart(it.id, it.payload.copyOf()) },
+                )
+            }
+        }
+        return Snapshot(
+            fieldsCopy = copy,
+            state = state,
+            lastModifiedMillis = lastModifiedMillis,
+            digest = digest,
+            previewPath = previewPath,
+            previewHeadSha = previewHeadSha,
+            previewFileSha = previewFileSha,
+        )
+    }
+
+    internal fun restore(snapshot: Snapshot) {
+        fields.clear()
+        fields.putAll(snapshot.fieldsCopy)
+        state = snapshot.state
+        lastModifiedMillis = snapshot.lastModifiedMillis
+        digest = snapshot.digest
+        previewPath = snapshot.previewPath
+        previewHeadSha = snapshot.previewHeadSha
+        previewFileSha = snapshot.previewFileSha
+    }
+
     private fun requireEditable() {
         check(state == DraftState.OPEN || state == DraftState.COMPLETE || state == DraftState.PREVIEWED) {
             "Draft is $state and cannot be edited"

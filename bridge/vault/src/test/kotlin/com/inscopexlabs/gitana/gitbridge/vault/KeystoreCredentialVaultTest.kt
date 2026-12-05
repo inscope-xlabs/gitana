@@ -117,4 +117,14 @@ class KeystoreCredentialVaultTest {
         }
         assertNotNull(vault)
     }
+
+    @Test
+    fun `isProvisioned is true after store and false after revoke without requiring decrypt`() {
+        val vault = newVault()
+        assertFalse(vault.isProvisioned(CredentialClass.GITHUB_PAT))
+        vault.store(CredentialClass.GITHUB_PAT, secret)
+        assertTrue(vault.isProvisioned(CredentialClass.GITHUB_PAT))
+        vault.revoke(CredentialClass.GITHUB_PAT)
+        assertFalse(vault.isProvisioned(CredentialClass.GITHUB_PAT))
+    }
 }

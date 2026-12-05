@@ -30,8 +30,10 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngineImpl
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
 import com.inscopexlabs.gitana.gitbridge.core.ports.GitHubReadBackPort
+import com.inscopexlabs.gitana.gitbridge.core.ports.RepositoryInfoPort
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRegistry
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRevokeListener
+import com.inscopexlabs.gitana.gitbridge.core.session.ChannelQualificationService
 import com.inscopexlabs.gitana.gitbridge.core.session.DraftCommandService
 import com.inscopexlabs.gitana.gitbridge.core.session.DraftDropListener
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionPlanRepository
@@ -41,6 +43,7 @@ import com.inscopexlabs.gitana.gitbridge.core.session.LocalBearerIssuer
 import com.inscopexlabs.gitana.gitbridge.core.session.PlanChannel
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionAccessGate
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionBootstrapper
+import com.inscopexlabs.gitana.gitbridge.core.session.SessionEndListener
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanService
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionRepository
@@ -90,6 +93,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import com.inscopexlabs.gitana.gitbridge.github.GitHubAdapter as GitHubRestAdapter
 
@@ -111,6 +115,7 @@ class BridgeGraph(
     context: Context,
     vaultKeyProvider: VaultKeyProvider = KeystoreKeyProvider(),
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    repositoryInfoPort: RepositoryInfoPort? = null,
 ) {
     private val appContext: Context = context.applicationContext
 
@@ -228,7 +233,7 @@ class BridgeGraph(
     val sessionPlanService: SessionPlanService = SessionPlanService(
         intake = taskIntake,
         plans = sessionPlanRepository,
-        repositories = GitHubRepositoryInfoReader(gitHubClient),
+        repositories = repositoryInfoPort ?: GitHubRepositoryInfoReader(gitHubClient),
         policy = policyConfig,
         clock = clock,
     )
@@ -364,14 +369,47 @@ class BridgeGraph(
         clock = clock,
     )
 
+    /** Channel qualification and E9 tier-C opt-in gate for agent-written content (E7, E9). */
+    val channelQualificationService: ChannelQualificationService = ChannelQualificationService(
+        clock = clock::nowMillis,
+    )
+
+    private val sessionChannelQualifications = ConcurrentHashMap<String, Triple<String, String, String>>()
+
+    fun bindSessionChannel(
+        sessionId: String,
+        applicationId: String,
+        plan: String = "",
+        mode: String = "",
+    ) {
+        sessionChannelQualifications[sessionId] = Triple(applicationId, plan, mode)
+    }
+
+    fun isAgentContentQualifiedForSession(sessionId: String): Boolean {
+        val bound = sessionChannelQualifications[sessionId] ?: return false
+        return channelQualificationService.agentContentEnabled(
+            applicationId = bound.first,
+            plan = bound.second,
+            mode = bound.third,
+        )
+    }
+
     /** Drafts and single-use links (E7, E8), held strictly in memory (`Q10`). */
-    val draftCommandService: DraftCommandService = DraftCommandService(clock = clock)
+    val draftCommandService: DraftCommandService = DraftCommandService(
+        clock = clock,
+        agentContentEnabled = { sessionId -> isAgentContentQualifiedForSession(sessionId) },
+    )
     val capabilityRegistry: CapabilityRegistry = CapabilityRegistry(clock = clock)
 
     init {
         // S6: ending a session drops its draft and revokes its relay links.
         sessionService.addEndListener(DraftDropListener(draftCommandService))
         sessionService.addEndListener(CapabilityRevokeListener(capabilityRegistry))
+        sessionService.addEndListener(SessionEndListener { ended ->
+            if (ended.state.terminal) {
+                sessionChannelQualifications.remove(ended.id)
+            }
+        })
     }
 
     /** The access gate every agent transport uses (S5). */

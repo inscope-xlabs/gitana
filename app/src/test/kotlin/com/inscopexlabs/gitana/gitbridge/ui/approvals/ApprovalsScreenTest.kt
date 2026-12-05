@@ -105,7 +105,7 @@ class ApprovalsScreenTest {
         }
 
         composeRule.onNodeWithTag("approval_card_req-ui-1").assertIsDisplayed()
-        composeRule.onNodeWithTag("approvals_approve_req-ui-1").performClick()
+        composeRule.onNodeWithTag("approvals_approve_req-ui-1").performScrollTo().performClick()
 
         assertEquals(listOf("approve:req-ui-1"), decider.decisions)
     }
@@ -169,7 +169,7 @@ class ApprovalsScreenTest {
         decider.publish("req-ui-2")
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("approvals_decline_req-ui-2").performClick()
+        composeRule.onNodeWithTag("approvals_decline_req-ui-2").performScrollTo().performClick()
 
         assertEquals(listOf("decline:req-ui-2"), decider.decisions)
     }
