@@ -223,7 +223,7 @@ sealed class RelayFrameResult {
  * `schemas/relay-envelope.v1.json`, `schemas/common.v1.json`, and the O5
  * payload draft.
  */
-class RelayEnvelopeMapper(
+open class RelayEnvelopeMapper(
     private val clock: ClockPort,
     private val json: Json = DEFAULT_JSON,
     private val expectedDeviceId: String = "",
@@ -242,7 +242,7 @@ class RelayEnvelopeMapper(
      * @return [RelayFrameResult.Parsed] or [RelayFrameResult.Rejected] with a
      *   sanitized reason. Never throws.
      */
-    fun parse(text: String): RelayFrameResult {
+    open fun parse(text: String): RelayFrameResult {
         val root = runCatching { json.parseToJsonElement(text) }.getOrNull()
             ?: return reject("The frame is not JSON", RelayFrameRejection.MALFORMED_JSON)
         val envelope = root as? JsonObject
@@ -312,6 +312,12 @@ class RelayEnvelopeMapper(
         }
 
         val carriesAssertion = envelope.containsKey(PRINCIPAL_ASSERTION_FIELD)
+        if (carriesAssertion && (type == RelayFrameType.NAV_COMMAND || type == RelayFrameType.NAV_REPLY)) {
+            return reject(
+                "The navigation frame carries a principal assertion",
+                RelayFrameRejection.FORBIDDEN_FIELD,
+            )
+        }
         val assertion = if (carriesAssertion) {
             parseAssertion(envelope[PRINCIPAL_ASSERTION_FIELD])
                 ?: return reject(
@@ -604,10 +610,22 @@ class RelayEnvelopeMapper(
         val assertedBy = stringField(assertion, "asserted_by") ?: return null
         if (assertedBy != ASSERTED_BY_RELAY) return null
         val assertedAt = stringField(assertion, "asserted_at") ?: return null
-        if (!TIMESTAMP_PATTERN.matches(assertedAt)) return null
-        val scopes = (assertion["scopes"] as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content }
-            ?: emptyList()
+        if (timestampField(assertion, "asserted_at") == null) return null
+        val scopes = if (!assertion.containsKey("scopes")) {
+            emptyList()
+        } else {
+            val rawScopes = assertion["scopes"] as? JsonArray ?: return null
+            val parsedScopes = ArrayList<String>(rawScopes.size)
+            for (element in rawScopes) {
+                val primitive = element as? JsonPrimitive ?: return null
+                if (!primitive.isString) return null
+                val scope = primitive.content
+                if (scope.length > RelayPrincipalMapper.MAX_SCOPE_LENGTH) return null
+                parsedScopes += scope
+            }
+            if (parsedScopes.toSet().size != parsedScopes.size) return null
+            parsedScopes
+        }
         return RelayPrincipalAssertion(
             agentId = agentId,
             scopes = scopes,

@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Mac
 import javax.net.ssl.SSLException
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.channels.Channel
@@ -172,6 +173,10 @@ class RelayClient(
      */
     fun events(): Flow<RelayClientEvent> = events.receiveAsFlow()
 
+    /** True when the current configuration enables the relay transport. */
+    internal fun isEnabled(): Boolean =
+        configProvider().validate() !is RelayConfigValidation.Disabled
+
     /**
      * Opens the outbound WebSocket and waits for the verified session hello.
      *
@@ -238,7 +243,10 @@ class RelayClient(
             deviceNonce = deviceNonce,
             credentialBytes = credentialBytes,
         )
-        currentConnection.set(connection)
+        if (!currentConnection.compareAndSet(null, connection)) {
+            credentialBytes.fill(0)
+            return RelayConnectResult.Failed(RelayFailure.AlreadyConnected)
+        }
 
         val request = try {
             Request.Builder()
@@ -264,14 +272,25 @@ class RelayClient(
             clearConnection(connection)
             return RelayConnectResult.Failed(RelayFailure.Transport("The relay socket could not be created"))
         }
-        currentSocket.set(socket)
+        if (currentConnection.get() === connection) {
+            currentSocket.compareAndSet(null, socket)
+        } else if (!connection.ready.isCompleted) {
+            socket.cancel()
+        }
 
         val connectMillis = minOf(
             config.connectTimeoutSeconds.toLong() * 1_000L,
             resourceLimits.connectTimeoutMillis,
         ).coerceAtLeast(1L)
         val deadlineMillis = connectMillis + config.deadPeerTimeoutSeconds.toLong() * 1_000L
-        val outcome = withTimeoutOrNull(deadlineMillis) { connection.ready.await() }
+        val outcome = try {
+            withTimeoutOrNull(deadlineMillis) { connection.ready.await() }
+        } catch (ce: CancellationException) {
+            socket.close(CLOSE_NORMAL, "")
+            clearConnection(connection)
+            connection.termination.complete(RelayFailure.ConnectionClosed(CLOSE_NORMAL))
+            throw ce
+        }
         if (outcome == null) {
             socket.cancel()
             clearConnection(connection)
@@ -415,8 +434,12 @@ class RelayClient(
 
     /** Closes the socket, if one is open, without sending any detail. */
     fun close() {
-        val socket = currentSocket.getAndSet(null) ?: return
-        socket.close(CLOSE_NORMAL, "")
+        val connection = currentConnection.get()
+        val socket = currentSocket.getAndSet(null)
+        socket?.close(CLOSE_NORMAL, "")
+        if (connection != null) {
+            finish(connection, RelayFailure.ConnectionClosed(CLOSE_NORMAL))
+        }
     }
 
     // --- Inbound handling ------------------------------------------------
@@ -446,7 +469,7 @@ class RelayClient(
             fail(connection, RelayFailure.MalformedMac("The frame MAC did not verify"))
             return
         }
-        deliverEnvelope(connection, envelopeText)
+        deliverEnvelope(connection, current, envelopeText)
     }
 
     /**
@@ -503,7 +526,7 @@ class RelayClient(
         // The frame is authentic now, so the replay rules apply to it as well.
         when (val decision = guard.evaluate(frame)) {
             is ReplayDecision.Accept -> {
-                session.set(RelaySession(keys.toRelay, keys.toPhone))
+                session.set(RelaySession(sessionId, keys.toRelay, keys.toPhone))
                 connection.ready.complete(RelayConnectResult.Connected(sessionId, connection.termination))
                 publish(RelayClientEvent.SessionEstablished(sessionId))
             }
@@ -535,13 +558,17 @@ class RelayClient(
      * frame is dropped rather than acted on. A frame that breaks any of the
      * three never reaches the adapter.
      */
-    private fun deliverEnvelope(connection: Connection, envelopeText: String) {
+    private fun deliverEnvelope(connection: Connection, activeSession: RelaySession, envelopeText: String) {
         val parsed = currentMapper(configProvider()).parse(envelopeText)
         if (parsed is RelayFrameResult.Rejected) {
             fail(connection, failureForRejection(parsed))
             return
         }
         val frame = (parsed as RelayFrameResult.Parsed).frame
+        if (frame.sessionId != activeSession.sessionId) {
+            fail(connection, RelayFailure.AuthenticationFailed)
+            return
+        }
         when (val decision = guard.evaluate(frame)) {
             is ReplayDecision.Accept -> publishFrame(frame)
 
@@ -619,6 +646,7 @@ class RelayClient(
      * drops the frame.
      */
     private fun fail(connection: Connection, failure: RelayFailure) {
+        if (connection !== currentConnection.get()) return
         if (!failure.fatal) {
             publish(RelayClientEvent.FrameDropped(failure))
             return
@@ -631,9 +659,9 @@ class RelayClient(
 
     private fun finish(connection: Connection, failure: RelayFailure) {
         if (connection !== currentConnection.get()) return
-        clearConnection(connection)
         connection.ready.complete(RelayConnectResult.Failed(failure))
         connection.termination.complete(failure)
+        clearConnection(connection)
         publish(RelayClientEvent.Disconnected(failure))
     }
 
@@ -690,7 +718,11 @@ class RelayClient(
     private inner class RelayListener(private val connection: Connection) : WebSocketListener() {
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            currentSocket.set(webSocket)
+            if (connection === currentConnection.get()) {
+                currentSocket.set(webSocket)
+            } else {
+                webSocket.close(CLOSE_NORMAL, "")
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -746,6 +778,7 @@ class RelayClient(
     )
 
     private class RelaySession(
+        val sessionId: String,
         val sendKey: ByteArray,
         val receiveKey: ByteArray,
     )

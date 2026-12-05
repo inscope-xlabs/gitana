@@ -1,0 +1,59 @@
+/**
+ * E2 — Capability→device binding.
+ *
+ * Plan reference: §7 "Deficiencies and required tests" item 4.
+ *
+ * Proves:
+ *   - a capability routes only to the device registered for its hash
+ *   - a caller-supplied device ID is never honoured
+ *   - a capability for one device cannot reach a different device
+ *
+ * Harness assumption: @cloudflare/vitest-pool-workers. Replace SELF/env
+ * imports if the repo uses `unstable_dev`.
+ */
+import { env, SELF } from 'cloudflare:test';
+import { describe, it, expect, vi } from 'vitest';
+
+// TODO: helper — register a capability for a specific device, return the
+// capability token + device ID. Used by every test in this file.
+async function registerCapabilityFor(_deviceId: string): Promise<{
+  capability: string;
+  deviceId: string;
+}> {
+  throw new Error('TODO: registerCapabilityFor helper not implemented');
+}
+
+// TODO: helper — spy wrapper on the Durable Object namespace so tests can
+// assert which device a request reached (or that none was reached).
+async function spyOnDeviceNamespace() {
+  throw new Error('TODO: spyOnDeviceNamespace helper not implemented');
+}
+
+describe('E2 — Capability→device binding', () => {
+  describe('correct binding accepted', () => {
+    it.todo('capability registered for device A routes to device A');
+  });
+
+  describe('caller-supplied device ID rejected', () => {
+    it.todo('request with capability for A and deviceId=B in body is refused');
+    it.todo('request with capability for A and deviceId=B in query is refused');
+    it.todo('request with capability for A and deviceId=B in header is refused');
+    it.todo('request with capability for A and no deviceId → routes to A, not refused');
+  });
+
+  describe('wrong-device refusal', () => {
+    it.todo('capability for A cannot reach device B (assert B namespace not invoked)');
+    it.todo('capability for A cannot reach a wildcard or broadcast channel');
+    it.todo('unknown device for a valid hash is refused');
+  });
+
+  describe('binding tuple integrity', () => {
+    it.todo('binding includes session, grant digest, node, sequence, permitted commands');
+    it.todo('altering one tuple member without the others does not grant access');
+  });
+
+  describe('hash-only storage invariant', () => {
+    it.todo('registry KV value contains the hash, not the plaintext capability');
+    it.todo('registry KV value contains no request body, query, or reply');
+  });
+});

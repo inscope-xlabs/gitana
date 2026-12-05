@@ -1,6 +1,7 @@
-import { env, SELF } from 'cloudflare:test';
-import { expect } from 'vitest';
+import { env, runInDurableObject, SELF } from 'cloudflare:test';
+import { expect, vi } from 'vitest';
 
+import { macVerificationHook } from '../src/device-session';
 import { relayErrorSpec } from '../src/errors';
 import type { RelayErrorCode } from '../src/errors';
 import {
@@ -13,13 +14,26 @@ import {
   verifyMacWire,
 } from '../src/mac';
 import type { RelayMacKeys } from '../src/mac';
-import { capabilityHash, credentialVerifier, lookupCapability, registerDevice } from '../src/registry';
+import {
+  capabilityHash,
+  credentialVerifier,
+  lookupCapability,
+  registerDevice,
+} from '../src/registry';
 import type { RegisterDeviceOptions } from '../src/registry';
 import type { Env, NavReplyPayload } from '../src/types';
 
 export const relayEnv = env as unknown as Env;
 export const TEST_CAPABILITY = 'cap_AAAAAAAAAAAAAAAAAAAAAA';
 const encoder = new TextEncoder();
+
+export function makeCapability(fillByte?: number): string {
+  const random =
+    fillByte === undefined
+      ? crypto.getRandomValues(new Uint8Array(16))
+      : new Uint8Array(16).fill(fillByte);
+  return `cap_${base64UrlEncode(random)}`;
+}
 
 export function makeToken32(fillByte: number): string {
   return base64UrlEncode(new Uint8Array(32).fill(fillByte));
@@ -110,6 +124,8 @@ export interface ConnectedDevice {
     overrides?: Record<string, unknown>,
   ): Promise<number>;
   registerCapability(capability?: string, expiresAt?: number): Promise<string>;
+  revokeCapabilityControl(hash: string): Promise<void>;
+  endSessionControl(): Promise<void>;
 }
 
 export async function connectDevice(opts: {
@@ -228,6 +244,231 @@ export async function connectDevice(opts: {
       socket.send(buildMacWire(tag, control));
       await waitForCapability(hash);
       return hash;
+    },
+    async revokeCapabilityControl(hash: string): Promise<void> {
+      const control = JSON.stringify({ kind: 'capability_revoke', hash });
+      const tag = await computeMac(keys.phoneToRelay, encoder.encode(control));
+      socket.send(buildMacWire(tag, control));
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if ((await lookupCapability(relayEnv, hash)) === null) return;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      throw new Error('The capability was never revoked');
+    },
+    async endSessionControl(): Promise<void> {
+      const control = JSON.stringify({ kind: 'session_end' });
+      const tag = await computeMac(keys.phoneToRelay, encoder.encode(control));
+      socket.send(buildMacWire(tag, control));
+    },
+  };
+}
+
+/** Wraps `DEVICE_SESSION` with spies tracking `idFromName`, `get`, and invoked device IDs. */
+export function createDoSpyEnv(baseEnv: Env = relayEnv): {
+  spiedEnv: Env;
+  getCalls: ReturnType<typeof vi.fn>;
+  idFromNameCalls: string[];
+  invokedDeviceNames: string[];
+} {
+  const getCalls = vi.fn();
+  const idFromNameCalls: string[] = [];
+  const invokedDeviceNames: string[] = [];
+  const idToName = new Map<string, string>();
+
+  const spiedNamespace = {
+    idFromName(name: string) {
+      idFromNameCalls.push(name);
+      const id = baseEnv.DEVICE_SESSION.idFromName(name);
+      idToName.set(id.toString(), name);
+      return id;
+    },
+    idFromString(id: string) {
+      return baseEnv.DEVICE_SESSION.idFromString(id);
+    },
+    newUniqueId(options?: DurableObjectNamespaceNewUniqueIdOptions) {
+      return baseEnv.DEVICE_SESSION.newUniqueId(options);
+    },
+    get(id: DurableObjectId) {
+      getCalls(id);
+      const mapped = idToName.get(id.toString());
+      if (mapped !== undefined) {
+        invokedDeviceNames.push(mapped);
+      }
+      return baseEnv.DEVICE_SESSION.get(id);
+    },
+    jurisdiction(jurisdiction: DurableObjectJurisdiction) {
+      return baseEnv.DEVICE_SESSION.jurisdiction(jurisdiction);
+    },
+  } as unknown as DurableObjectNamespace;
+
+  return {
+    spiedEnv: {
+      ...baseEnv,
+      DEVICE_SESSION: spiedNamespace,
+    },
+    getCalls,
+    idFromNameCalls,
+    invokedDeviceNames,
+  };
+}
+
+/** Connects [deviceId] (or creates one) and registers a fresh capability for it. */
+export async function registerCapabilityFor(
+  deviceId: string,
+  opts: {
+    capability?: string;
+    expiresAt?: number;
+    credential?: string;
+    nonce?: string;
+    dev?: ConnectedDevice;
+  } = {},
+): Promise<{
+  dev: ConnectedDevice;
+  capability: string;
+  hash: string;
+  deviceId: string;
+  expiresAt: number;
+}> {
+  const dev =
+    opts.dev ??
+    (await connectDevice({
+      deviceId,
+      credential: opts.credential,
+      nonce: opts.nonce,
+    }));
+  const capability = opts.capability ?? makeCapability();
+  const expiresAt = opts.expiresAt ?? Date.now() + 600_000;
+  const hash = await dev.registerCapability(capability, expiresAt);
+  return { dev, capability, hash, deviceId: dev.deviceId, expiresAt };
+}
+
+/**
+ * Instruments a live DeviceSession DO's `CAPABILITY_REGISTRY.put` and MAC
+ * verification hook so tests can assert exact ordering and zero-write invariants.
+ */
+export async function spyOnDoRegistryWrites(
+  deviceId: string,
+  options: { putError?: Error } = {},
+): Promise<{
+  putCalls: { key: string; value: string }[];
+  events: ('mac_start' | 'mac_result' | 'kv_put')[];
+  macResults: boolean[];
+  restore: () => Promise<void>;
+}> {
+  const stub = relayEnv.DEVICE_SESSION.get(relayEnv.DEVICE_SESSION.idFromName(deviceId));
+  const putCalls: { key: string; value: string }[] = [];
+  const events: ('mac_start' | 'mac_result' | 'kv_put')[] = [];
+  const macResults: boolean[] = [];
+
+  const origVerify = macVerificationHook.verify;
+  let origPut: KVNamespace['put'] | null = null;
+  let targetKv: KVNamespace | null = null;
+
+  await runInDurableObject(stub, async (instance) => {
+    const doEnv = (instance as unknown as { env: Env }).env;
+    targetKv = doEnv.CAPABILITY_REGISTRY;
+    origPut = targetKv.put.bind(targetKv);
+
+    macVerificationHook.verify = async (text: string, key: Uint8Array): Promise<boolean> => {
+      events.push('mac_start');
+      const ok = await origVerify(text, key);
+      events.push('mac_result');
+      macResults.push(ok);
+      return ok;
+    };
+
+    (targetKv as unknown as { put: KVNamespace['put'] }).put = async (
+      key: string,
+      value: string | ArrayBuffer | ArrayBufferView | ReadableStream,
+      putOptions?: KVNamespacePutOptions,
+    ): Promise<void> => {
+      events.push('kv_put');
+      putCalls.push({ key, value: typeof value === 'string' ? value : '<binary>' });
+      if (options.putError !== undefined) {
+        throw options.putError;
+      }
+      return origPut!(key, value, putOptions);
+    };
+  });
+
+  return {
+    putCalls,
+    events,
+    macResults,
+    async restore(): Promise<void> {
+      macVerificationHook.verify = origVerify;
+      await runInDurableObject(stub, async (instance) => {
+        const doEnv = (instance as unknown as { env: Env }).env;
+        if (origPut !== null) {
+          (doEnv.CAPABILITY_REGISTRY as unknown as { put: KVNamespace['put'] }).put = origPut;
+        }
+      });
+    },
+  };
+}
+
+/**
+ * Installs a fault-injecting KV wrapper onto a cloned Env for [bindingName].
+ * Returns `{ envWithFault, calls, restore }` where `restore()` clears the fault.
+ */
+export function installFailingKv(
+  bindingName: 'CAPABILITY_REGISTRY' | 'DEVICE_REGISTRY',
+  mode: 'get' | 'put' | 'delete' | 'all',
+  errorOrFactory: Error | (() => Error),
+  baseEnv: Env = relayEnv,
+): {
+  envWithFault: Env;
+  calls: { op: 'get' | 'put' | 'delete'; key: string }[];
+  restore: () => void;
+} {
+  let active = true;
+  const calls: { op: 'get' | 'put' | 'delete'; key: string }[] = [];
+  const realKv = baseEnv[bindingName];
+  const makeError = (): Error =>
+    typeof errorOrFactory === 'function' ? errorOrFactory() : errorOrFactory;
+
+  const shouldFail = (op: 'get' | 'put' | 'delete'): boolean =>
+    active && (mode === 'all' || mode === op);
+
+  const wrappedKv = {
+    async get(key: string, options?: unknown) {
+      calls.push({ op: 'get', key });
+      if (shouldFail('get')) throw makeError();
+      return (realKv.get as (k: string, o?: unknown) => Promise<unknown>)(key, options);
+    },
+    async put(
+      key: string,
+      value: string | ArrayBuffer | ArrayBufferView | ReadableStream,
+      options?: KVNamespacePutOptions,
+    ) {
+      calls.push({ op: 'put', key });
+      if (shouldFail('put')) throw makeError();
+      return realKv.put(key, value, options);
+    },
+    async delete(key: string) {
+      calls.push({ op: 'delete', key });
+      if (shouldFail('delete')) throw makeError();
+      return realKv.delete(key);
+    },
+    list(options?: KVNamespaceListOptions) {
+      return realKv.list(options);
+    },
+    getWithMetadata(key: string, options?: unknown) {
+      return (realKv.getWithMetadata as (k: string, o?: unknown) => Promise<unknown>)(
+        key,
+        options,
+      );
+    },
+  } as unknown as KVNamespace;
+
+  return {
+    envWithFault: {
+      ...baseEnv,
+      [bindingName]: wrappedKv,
+    },
+    calls,
+    restore(): void {
+      active = false;
     },
   };
 }

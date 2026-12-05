@@ -153,7 +153,9 @@ class RelayConnectionManager(
      */
     private suspend fun runLoop() {
         var attempt = 0
+        var endedWithFailure = false
         while (currentCoroutineContext().isActive) {
+            if (!client.isEnabled()) break
             attempt++
             _state.value = RelayConnectionState.Connecting(attempt)
             val result = try {
@@ -161,6 +163,7 @@ class RelayConnectionManager(
             } catch (_: RuntimeException) {
                 RelayConnectResult.Failed(RelayFailure.Internal("The relay connection attempt failed"))
             }
+            var terminalFailure: RelayFailure? = null
             when (result) {
                 is RelayConnectResult.Connected -> {
                     _state.value = RelayConnectionState.Connected(result.sessionId)
@@ -171,23 +174,41 @@ class RelayConnectionManager(
                         RelayFailure.Internal("The relay session ended unexpectedly")
                     }
                     _state.value = RelayConnectionState.Disconnected(failure)
+                    attempt = 1
                 }
                 is RelayConnectResult.Failed -> {
-                    _state.value = RelayConnectionState.Disconnected(result.failure)
+                    val failure = result.failure
+                    if (!client.isEnabled()) break
+                    if (failure is RelayFailure.ConfigurationInvalid ||
+                        failure is RelayFailure.CredentialMissing ||
+                        failure is RelayFailure.CredentialInvalid
+                    ) {
+                        terminalFailure = failure
+                    } else {
+                        _state.value = RelayConnectionState.Disconnected(failure)
+                    }
                 }
             }
             if (!currentCoroutineContext().isActive) break
+            if (terminalFailure != null) {
+                _state.value = RelayConnectionState.Failed(terminalFailure)
+                endedWithFailure = true
+                break
+            }
             if (!canRetry(attempt)) {
                 _state.value = RelayConnectionState.Failed(
                     RelayFailure.ConnectionRefused("The relay could not be reached"),
                 )
+                endedWithFailure = true
                 break
             }
             val waitMillis = backoffDelayMillis(attempt)
             _state.value = RelayConnectionState.Reconnecting(attempt, waitMillis)
             delay(waitMillis)
         }
-        _state.value = RelayConnectionState.Stopped
+        if (!endedWithFailure) {
+            _state.value = RelayConnectionState.Stopped
+        }
     }
 
     /** Republishes a client event and keeps the connection state current. */

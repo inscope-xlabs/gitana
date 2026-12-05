@@ -34,7 +34,7 @@ import {
   verifyMacWire,
 } from './mac';
 import type { RelayMacKeys } from './mac';
-import { registerCapability } from './registry';
+import { registerCapability, revokeCapability } from './registry';
 import type {
   DeviceControlFrame,
   Env,
@@ -44,6 +44,11 @@ import type {
 } from './types';
 
 const TEXT_ENCODER = new TextEncoder();
+
+/** Observable seam for MAC wire verification ordering assertions in tests. */
+export const macVerificationHook = {
+  verify: verifyMacWire,
+};
 
 /** Metadata-only storage keys permitted in Durable Object storage. */
 export const ALLOWED_DO_STORAGE_KEYS = [
@@ -60,6 +65,7 @@ interface SocketAttachment {
   sessionId: string;
   phoneToRelayB64: string;
   relayToPhoneB64: string;
+  activeCapHash?: string;
 }
 
 class DeliveryTimeoutError extends Error {
@@ -99,6 +105,8 @@ export class DeviceSession extends DurableObject<Env> {
   private deviceId = '';
   private sessionId = '';
   private activeSocketId = '';
+  private activeCapabilityHash: string | null = null;
+  private seenControlRegistrations = new Set<string>();
   private lastDeviceSeq = -1;
   private pending: PendingDelivery | null = null;
 
@@ -152,6 +160,13 @@ export class DeviceSession extends DurableObject<Env> {
           this.activeSocketId = attachment.socketId;
           if (this.deviceId.length === 0) this.deviceId = attachment.deviceId;
           if (this.sessionId.length === 0) this.sessionId = attachment.sessionId;
+          if (
+            this.activeCapabilityHash === null &&
+            typeof attachment.activeCapHash === 'string' &&
+            attachment.activeCapHash.length > 0
+          ) {
+            this.activeCapabilityHash = attachment.activeCapHash;
+          }
           const phoneToRelay = base64UrlDecode(attachment.phoneToRelayB64);
           const relayToPhone = base64UrlDecode(attachment.relayToPhoneB64);
           if (
@@ -225,8 +240,17 @@ export class DeviceSession extends DurableObject<Env> {
       stalePending.reject(new DeliveryDisconnectedError());
     }
 
-    // Enforce one live socket per device: supersede and close any prior sockets.
+    // Enforce one live socket per device: preserve any prior active capability
+    // hash for rolling replacement, then supersede and close prior sockets.
     for (const oldSocket of this.ctx.getWebSockets()) {
+      const priorAttachment = this.readAttachment(oldSocket);
+      if (
+        this.activeCapabilityHash === null &&
+        priorAttachment?.activeCapHash !== undefined &&
+        priorAttachment.activeCapHash.length > 0
+      ) {
+        this.activeCapabilityHash = priorAttachment.activeCapHash;
+      }
       try {
         oldSocket.close(4000, 'superseded');
       } catch {
@@ -239,6 +263,7 @@ export class DeviceSession extends DurableObject<Env> {
     this.deviceId = deviceId;
     this.sessionId = sessionId;
     this.activeSocketId = socketId;
+    this.seenControlRegistrations.clear();
     this.lastDeviceSeq = -1;
 
     await this.ctx.storage.put('device_id', deviceId);
@@ -264,6 +289,7 @@ export class DeviceSession extends DurableObject<Env> {
       sessionId,
       phoneToRelayB64: base64UrlEncode(this.keys.phoneToRelay),
       relayToPhoneB64: base64UrlEncode(this.keys.relayToPhone),
+      ...(this.activeCapabilityHash !== null ? { activeCapHash: this.activeCapabilityHash } : {}),
     };
     server.serializeAttachment(attachment);
     // The hibernation API keeps the socket without holding memory for it.
@@ -436,7 +462,7 @@ export class DeviceSession extends DurableObject<Env> {
       ws.close(4401, 'no session');
       return;
     }
-    if (!(await verifyMacWire(text, this.keys.phoneToRelay))) {
+    if (!(await macVerificationHook.verify(text, this.keys.phoneToRelay))) {
       ws.close(4401, 'mac');
       return;
     }
@@ -453,7 +479,16 @@ export class DeviceSession extends DurableObject<Env> {
     }
     const control = parseDeviceControlFrame(wire.envelopeJson);
     if (control !== null) {
-      await this.handleControl(control);
+      try {
+        await this.handleControl(ws, control);
+      } catch {
+        emitLog({
+          event: 'do_control_error',
+          deviceId: this.deviceId,
+          status: 500,
+          errorCode: 'RELAY_INTERNAL',
+        });
+      }
       return;
     }
     ws.close(4401, 'malformed');
@@ -529,9 +564,58 @@ export class DeviceSession extends DurableObject<Env> {
    * The phone registers only the hash of a capability, the device it belongs
    * to and its expiry. The relay never receives the capability value (E2).
    */
-  private async handleControl(control: DeviceControlFrame): Promise<void> {
+  private async handleControl(ws: WebSocket, control: DeviceControlFrame): Promise<void> {
     if (this.deviceId.length === 0) return;
-    await registerCapability(this.env, control.hash, this.deviceId, control.expires_at);
+    if (control.kind === 'capability_register') {
+      if (control.expires_at <= Date.now()) return;
+      const replayKey = `${control.hash}:${control.expires_at}`;
+      if (this.seenControlRegistrations.has(replayKey)) return;
+
+      if (this.activeCapabilityHash !== null && this.activeCapabilityHash !== control.hash) {
+        await revokeCapability(this.env, this.activeCapabilityHash);
+      }
+
+      await registerCapability(this.env, control.hash, this.deviceId, control.expires_at);
+      this.activeCapabilityHash = control.hash;
+      if (this.seenControlRegistrations.size > 128) {
+        this.seenControlRegistrations.clear();
+      }
+      this.seenControlRegistrations.add(replayKey);
+      this.updateSocketCapAttachment(ws, control.hash);
+      return;
+    }
+
+    if (control.kind === 'capability_revoke') {
+      await revokeCapability(this.env, control.hash);
+      if (this.activeCapabilityHash === control.hash) {
+        this.activeCapabilityHash = null;
+        this.updateSocketCapAttachment(ws, undefined);
+      }
+      return;
+    }
+
+    if (control.kind === 'session_end') {
+      if (this.activeCapabilityHash !== null) {
+        const toRevoke = this.activeCapabilityHash;
+        this.activeCapabilityHash = null;
+        this.updateSocketCapAttachment(ws, undefined);
+        await revokeCapability(this.env, toRevoke);
+      }
+    }
+  }
+
+  private updateSocketCapAttachment(ws: WebSocket, activeCapHash: string | undefined): void {
+    const existing = this.readAttachment(ws);
+    if (existing === null) return;
+    const updated: SocketAttachment = {
+      socketId: existing.socketId,
+      deviceId: existing.deviceId,
+      sessionId: existing.sessionId,
+      phoneToRelayB64: existing.phoneToRelayB64,
+      relayToPhoneB64: existing.relayToPhoneB64,
+      ...(activeCapHash !== undefined ? { activeCapHash } : {}),
+    };
+    ws.serializeAttachment(updated);
   }
 
   /** Handles the close of the device socket. */

@@ -12,12 +12,17 @@ import type { Env } from './types';
 
 const TEXT_ENCODER = new TextEncoder();
 
+const MAX_CAPABILITY_RECORD_BYTES = 2048;
+const DEVICE_ID_PATTERN = /^dev_[A-Za-z0-9_-]{1,128}$/;
+
 /** What the relay knows about one routable capability. */
 export interface CapabilityRecord {
   /** The device the capability belongs to. */
   deviceId: string;
   /** Epoch milliseconds after which the capability is no longer routable. */
   expiresAt: number;
+  /** Optional immediate revocation marker if persisted in KV. */
+  revoked?: boolean;
 }
 
 /**
@@ -54,26 +59,48 @@ export async function registerCapability(
 }
 
 /**
+ * Revokes a capability hash immediately from the capability registry.
+ *
+ * Propagates any KV delete error so callers never treat a failed delete as
+ * silent success.
+ */
+export async function revokeCapability(env: Env, hash: string): Promise<void> {
+  await env.CAPABILITY_REGISTRY.delete(`cap:${hash}`);
+}
+
+/**
  * Looks up a capability hash.
  *
- * Returns null when the capability is unknown or expired. An unknown
- * capability is refused without contacting a device (E2).
+ * Returns null when the capability is unknown, malformed, oversized, revoked,
+ * or expired. An unknown capability is refused without contacting a device (E2).
+ *
+ * Note: extra unexpected fields are tolerated on the parsed JSON object while
+ * `deviceId` (matching `DEVICE_ID_PATTERN`) and finite `expiresAt` (`>` now)
+ * are strictly enforced.
  */
 export async function lookupCapability(
   env: Env,
   hash: string,
 ): Promise<CapabilityRecord | null> {
   const raw = await env.CAPABILITY_REGISTRY.get(`cap:${hash}`);
-  if (raw === null) return null;
+  if (raw === null || raw.length === 0) return null;
+  if (TEXT_ENCODER.encode(raw).byteLength > MAX_CAPABILITY_RECORD_BYTES) return null;
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return null;
   }
-  if (typeof parsed !== 'object' || parsed === null) return null;
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
   const record = parsed as Partial<CapabilityRecord>;
-  if (typeof record.deviceId !== 'string' || typeof record.expiresAt !== 'number') return null;
+  if (typeof record.deviceId !== 'string' || !DEVICE_ID_PATTERN.test(record.deviceId)) {
+    return null;
+  }
+  if (typeof record.expiresAt !== 'number' || !Number.isFinite(record.expiresAt)) {
+    return null;
+  }
+  if (record.revoked === true) return null;
   if (record.expiresAt <= Date.now()) return null;
   return { deviceId: record.deviceId, expiresAt: record.expiresAt };
 }

@@ -128,7 +128,7 @@ The plans were written without sight of the current repository. Reconciled here:
 
 ## Phase A: Close the open decisions (blocking)
 
-> **Status: COMPLETED & CLOSED (26 November 2026).** All Phase A decisions (`A1`–`A8`) are recorded in `remote_repository_tool_bridge_v2_specification.md` (`RTB-D10`–`RTB-D17`), `cloudflare_relay_specification.md`, `bridge/contracts/SCHEMAS.md`, `bridge/contracts/src/main/resources/schemas/*.json` (including `path-normalization-test-vectors.v1.json`), `bridge/contracts/src/main/resources/openapi/bridge.v1.yaml`, and synced Kotlin contract twins (`RequestState.kt`, `ErrorCode.kt`, `ToolResult.kt`). Phases B–D are unblocked. **A9–A12 were decided on 28 and 29 November 2026** (`RTB-D19` to `RTB-D24`); open items O5 to O7 remain. A11 amends A4 and A7.
+> **Status: COMPLETED & CLOSED (26 November 2026).** All Phase A decisions (`A1`–`A8`) are recorded in `remote_repository_tool_bridge_v2_specification.md` (`RTB-D10`–`RTB-D17`), `cloudflare_relay_specification.md`, `bridge/contracts/SCHEMAS.md`, `bridge/contracts/src/main/resources/schemas/*.json` (including `path-normalization-test-vectors.v1.json`), `bridge/contracts/src/main/resources/openapi/bridge.v1.yaml`, and synced Kotlin contract twins (`RequestState.kt`, `ErrorCode.kt`, `ToolResult.kt`). Phases B–D are unblocked. **A9–A12 were decided on 28 and 29 November 2026** (`RTB-D19` to `RTB-D24`); open item O7 remains (O5 and O6 were approved on 29 November 2026 per [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)). A11 amends A4 and A7.
 
 No code dependencies. A1 to A7 may run in parallel. Each ends with the spec, schema, OpenAPI, `SCHEMAS.md` and
 exit-tasks checkboxes updated together.
@@ -211,7 +211,7 @@ rules (recorded under A8): under this plan the sample task requires a Session Pl
 paths. Session,
 draft and capability state stays in memory (RTB-07); a restart ends the session.
 
-**A11. Navigation surface over the relay.** *(Recorded: `RTB-D21` to `RTB-D23`; O5 and O6 open.)* Record the Phase E rules: pairing, capability format, commands, relay frame
+**A11. Navigation surface over the relay.** *(Recorded: `RTB-D21` to `RTB-D23`; O5 and O6 approved on 29 November 2026 per [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md).)* Record the Phase E rules: pairing, capability format, commands, relay frame
 types, routes under `/gitana/`, capability routing, limits and the added error codes. Update both relay documents,
 `relay-envelope.v1.json`, `error.v1.json`, `ErrorCode.kt` and `SCHEMAS.md`.
 
@@ -431,23 +431,46 @@ Audit against Coding Standards Stages 1–3 (functional correctness). Unit/integ
 | Stage | Status | Deliverables inspected | Requirements verified | Deficiencies | Corrections | Outstanding |
 | --- | --- | --- | --- | --- | --- | --- |
 | S1 | **STANDARD_1_COMPLETE** | `TaskIntake.kt`, `ValidatedTask.kt`, `TaskRepository.kt`, `InMemoryTaskRepository`, BridgeGraph wiring, `:task:contract` | Only validated contracts accepted; sealed fail-closed results (Invalid, Stale, RevisionConflict, NotFound, Unavailable); store exceptions do not leak task content | None material for Stages 1–3 | None required | Stage 5 unit tests deferred to Standard 2 (priority 5) |
-| S2 | **STANDARD_1_COMPLETE** | `SessionPlan.kt`, `SessionPlanBuilder.kt`, `SessionPlanRepository.kt`, `SessionPlanService.kt`, `RepositoryInfoPort`, `GitHubRepositoryInfoReader`, BridgeGraph | Plan built only from `ValidatedTask`; forbiddenOperations win; unapproved/public/protected branch or directory rejected; plan digest for approval binding | On-device review UI is F5; credential store gaps limit live plan production | None required for S1 code path | Stage 5 approval-integrity tests → Standard 2 priority 2; F5 UI remains |
+| S2 | **STANDARD_1_COMPLETE** | `SessionPlan.kt`, `SessionPlanBuilder.kt`, `SessionPlanRepository.kt`, `SessionPlanService.kt`, `RepositoryInfoPort`, `GitHubRepositoryInfoReader`, BridgeGraph | Plan built only from `ValidatedTask`; forbiddenOperations win; unapproved/public/protected branch or directory rejected; plan digest for approval binding | On-device review UI is F5; credential store gaps limit live plan production | None required for S1 code path | Approval-integrity tests added by the Standard 2 pass (see S2 below); IR-005, IR-006 |
 | S3 | **STANDARD_1_COMPLETE** | `SessionBootstrapper.kt`, `BootstrapPolicy.kt`, `BootstrapResult.kt`, `TaskFile.kt`, `BootstrapReadPort`, `GitHubBootstrapReader`, BridgeGraph | Branch + `tasks/<slug>/` + `TASK.md` only after approved plan; fail closed if directory exists or base moved (P2/P3); uses shared dispatch/audit/serialization | None material for Stages 1–3 | None required | Stage 5 bootstrap tests → Standard 2 priority 6 |
 | S4 | **STANDARD_1_COMPLETE** | `Session.kt`, `SessionService.kt`, `SessionRepository.kt`, credential issuers (`LocalBearerIssuer`, `RelaySessionCredentialIssuer`), BridgeGraph | Locked session after bootstrap; credential issued once; pairing → ACTIVE; one open session; expiry and unknown credentials refuse | Resume semantics are implementation-defined pair of pause | None required | Stage 5 session lifecycle tests → Standard 2 priority 3 |
-| S5 | **STANDARD_1_COMPLETE** | `SessionAccessGate.kt`, `GrantRules.kt`, `SessionGuard`, local route session bearer rework (D1–D3), BridgeGraph | Credential resolves session; grant enforces repo, ops, readable paths, task-directory writes, TASK.md read-only, PR head/base, no create_branch/delete_file for agent; every mutation requires approval; transport mismatch refused | Comprehensive dual-path Stage 5 tests still required by plan acceptance | None required for Stages 1–3 implementation | **Standard 2 priority 1** — objective gate tests on local and relay paths |
+| S5 | **STANDARD_1_COMPLETE** | `SessionAccessGate.kt`, `GrantRules.kt`, `SessionGuard`, local route session bearer rework (D1–D3), BridgeGraph | Credential resolves session; grant enforces repo, ops, readable paths, task-directory writes, TASK.md read-only, PR head/base, no create_branch/delete_file for agent; every mutation requires approval; transport mismatch refused | Comprehensive dual-path Stage 5 tests still required by plan acceptance | None required for Stages 1–3 implementation (the Standard 2 pass later found and fixed a request-ownership gap; see S5 below) | **Standard 2 priority 1** — gate tests added for both channels; end-to-end transport evidence is IR-004 |
 | S6 | **STANDARD_1_COMPLETE** | `SessionService` end paths, `SessionEndListener.kt`, `DraftDropListener`, `CapabilityRevokeListener`, `UndispatchedRequestCanceller`, BridgeGraph | complete/revoke/pause/resume/expireDue; credential hash erased on terminal end; listeners after durable state change; cancel only undispatched states; dispatched left for reconciliation | Timer-driven `expireDue` is F5 responsibility | None required | Stage 5 end/revoke-during-EXECUTING tests → Standard 2 priority 4 |
 
 **Audit method:** source inspection of `core:session/*`, related ports/adapters, and `BridgeGraph` composition; cross-check against Coding Standards Stages 1–3 and plan acceptance criteria. No silent weakening of security requirements.
 
 **S1. Task intake.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* Wire `:task:contract` into the bridge. Only a `TaskContract` that passes `validate()` can produce a plan. Acceptance: an invalid task produces no plan. Standard 2 Stage 5 tests remain (priority 5).
 
-**S2. Session Plan and approval.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* Build the plan from the task. Operations are a subset of `TaskAuthority.effectiveOperations`; `forbiddenOperations` always wins. List the readable files or folders: pre-fill the task directory (removable) and refuse protected paths. Reject an unapproved repository, a public repository, a protected task branch or a protected task directory. The operator approves on the device; record a digest of the plan. Acceptance: a changed plan or task revision cannot use an earlier approval. Standard 2 Stage 5 tests remain (**priority 2**).
+**S2. Session Plan and approval.** *(STANDARD_2_COMPLETE once CI is green — 4 December 2026, core and GitHub reader; Standard 1 verified and owner accepted 4 December 2026; formal acceptance testing still pending; see [IR-005](issues-register.md#ir-005-a-live-session-outlives-a-voided-plan-approval) and [IR-006](issues-register.md#ir-006-the-plan-review-screen-omits-fields-the-approval-covers))* Build the plan from the task. Operations are a subset of `TaskAuthority.effectiveOperations`; `forbiddenOperations` always wins. List the readable files or folders: pre-fill the task directory (removable) and refuse protected paths. Reject an unapproved repository, a public repository, a protected task branch or a protected task directory. The operator approves on the device; record a digest of the plan. Acceptance: a changed plan or task revision cannot use an earlier approval (**priority 2**).
+
+> **S2 Standard 2 pass (4 December 2026).** One stage per commit:
+>
+> - **Digest integrity (Standard 1, Stage 3):** a base branch containing an unpaired surrogate was digested as a
+>   replacement character, so two different plans could share a digest and an approval. It is now refused.
+> - **Cancellation (Stage 4):** drafting and approval now check that the caller is still active after the repository
+>   read, so a read that returns after cancellation changes nothing.
+> - **Tests (Stage 5):** `SessionPlanBuilderS2Test` (rules and digest), `SessionPlanApprovalS2Test` (approval binding,
+>   revision invalidation, interference and cancellation during the read, failing collaborators) and
+>   `GitHubRepositoryInfoReaderS2Test`. The repository read and transport are faked. `BridgeGraph` wiring and the
+>   review screen are not part of these tests.
 
 **S3. Repository bootstrap.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* After plan approval, create the task branch from the plan base and the `tasks/<slug>/` directory with `TASK.md`. Fail closed if the directory already exists or the base moved (P2, P3). Standard 2 Stage 5 tests remain (priority 6).
 
 **S4. Session and execution grant.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* Create the session (LOCKED), issue the path credential, confirm pairing (ACTIVE). One open session; process restart ends sessions (Q10). Standard 2 Stage 5 tests remain (priority 3).
 
-**S5. Access gate and grant enforcement.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* Session-scoped guard: repository, operations, readable paths, task-directory writes, TASK.md read-only, PR head/base, deny agent `create_branch`/`delete_file`, every mutation requires operator approval, transport-independent. Apply the same gate to Phase D local routes. Acceptance: one test per rule on both paths remains Standard 2 (**priority 1**). Because this gate runs first, it can refuse a request before B5 rules are reached; B3–B5 keep direct tests of allow-list, protected branch and protected path rules.
+**S5. Access gate and grant enforcement.** *(STANDARD_2_COMPLETE once CI is green — 4 December 2026, on the gate and bridge service for both channels; Standard 1 verified and owner accepted 4 December 2026; not security-complete without S2; formal acceptance testing still pending; see [IR-004](issues-register.md#ir-004-s5-is-not-yet-tested-through-either-transport-end-to-end))* Session-scoped guard: repository, operations, readable paths, task-directory writes, TASK.md read-only, PR head/base, deny agent `create_branch`/`delete_file`, every mutation requires operator approval, transport-independent. Apply the same gate to Phase D local routes. Acceptance: one test per rule on both paths remains Standard 2 (**priority 1**). Because this gate runs first, it can refuse a request before B5 rules are reached; B3–B5 keep direct tests of allow-list, protected branch and protected path rules.
+
+> **S5 Standard 2 pass (4 December 2026).** Three gaps were closed, one stage per commit:
+>
+> - **Request ownership (Standard 1, Stage 3):** another session reusing a request ID could learn that request's state
+>   or error. Every state now answers another owner with `FORBIDDEN` and nothing else.
+> - **Read in flight (Stage 4):** a read still returned its content when the session was revoked, paused or expired
+>   while GitHub was answering. The guard is now asked again before a read is released. A change already sent is
+>   reported, never recalled.
+> - **Tests (Stage 5):** `SessionGrantRulesS5Test` has one test per rule and `SessionAccessLifecycleS5Test` covers
+>   refusal, revocation, expiry, the change budget and ownership. Each test runs on the local and relay channels
+>   against the real S1, S2, S4 and S5 classes, bridge service, pipeline and policy engine. GitHub, the relay
+>   credential issuer and the operator's approval are faked, and the bootstrap receipt (S3) is constructed directly.
 
 **S6. Session end.** *(STANDARD_1_COMPLETE — verified 4 December 2026; owner accepted 4 December 2026; formal acceptance testing still pending)* Completion, expiry, suspension and revocation take effect immediately: links and bearer stop working, drafts are dropped, undispatched requests are cancelled. A dispatched request is reconciled, never recalled. The branch and pull request remain. Acceptance: tests for each, including revocation during `EXECUTING`, remain Standard 2 (priority 4).
 
@@ -461,22 +484,31 @@ Audit against Coding Standards Stages 1–3 (functional correctness). Unit/integ
 > routes and form-only checks. Capability routing (E2) covers both sides: the phone issues the capability and
 > registers only its hash, the device and the expiry, and the relay routes by the hash and refuses an unknown
 > capability without contacting a device. The phone-side client (E3) is `bridge/relay`. **The O5 payload fields and
-> the O6 per-message MAC are drafts the owner has not approved**; both sides implement them as drafted, so a change
-> to either draft changes this work. The acceptance checks for E1 to E3 are Standard 2, Stage 5 work and are not
+> the O6 per-message MAC were approved on 29 November 2026 ([owner decision](owner-decisions-2026-11-29.md)) and are
+> closed;** both sides implement the approved contracts in [`proposals-o5-o6.md`](proposals-o5-o6.md). The acceptance
+> checks for E1 to E3 are Standard 2, Stage 5 work and are not
 > delivered by this pass. E2 must reach Standard 2 before G1 or G2.
+>
+> **E2 Standard 2 (4 December 2026): Capability routing brought to Standard 2, Stages 4 and 5.**
+> Relay-side registry tests (`registry-binding`, `registry-lifecycle`, `registry-no-device-contact`,
+> `registry-rate-limit`, `registry-kv-failure`, `registry-auth`) pass (70 tests). Phone-side
+> `CapabilityRegistry` gains constructor-injected clock/random and pure-JVM unit coverage in
+> `CapabilityRegistryTest` (issue, accept, bare-read, exact-retry window, expiry, binding mismatch,
+> revoke, fail-closed validation). No owned scopes; `TestClock` advances wall time deterministically.
 >
 > **E4 update (30 November 2026): Standard 1 implemented; acceptance still pending.** `RelayEnvelopeMapper.kt` and
 > `ReplayGuard.kt` are implemented to **Standard 1**, Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md):
 > the mapper is the only place a relay envelope is read, and it enforces `relay-envelope.v1.json` field by field —
 > required fields, forbidden fields, the device, the session, the sequence number, the timestamps and the correlation
-> identifier — plus the O5 navigation payload rules. The guard owns the `seq` window (64) and the 300 second expiry:
+> identifier — plus the approved O5 navigation payload rules (29 November 2026, [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)). The guard owns the `seq` window (64) and the 300 second expiry:
 > a duplicate (`seq` equal to the last accepted number) and an expired frame are **dropped**, a frame that replays an
 > older number, a frame outside the window and a frame claiming more than the maximum lifetime are **refused**. Both
 > are wired into `RelayClient.kt`, which no longer reads envelopes itself: the per-message MAC is verified first, then
 > the envelope is parsed, then the replay rules apply, so a malformed frame never reaches the adapter. A dropped
 > duplicate is reported as the new non-fatal `RelayFailure.DuplicateFrame`. Requested directly by the owner for E4
-> only; AUTH-2 otherwise stands, as for C1. **O5 and O6 remain drafts the owner has not approved**; this pass
-> implements them as drafted, so a change to either draft changes this work. The acceptance checks for E4 are
+> only; AUTH-2 otherwise stands, as for C1. **O5 and O6 were approved on 29 November 2026
+> ([owner decision](owner-decisions-2026-11-29.md));** this pass implements the approved contracts in
+> [`proposals-o5-o6.md`](proposals-o5-o6.md). The acceptance checks for E4 are
 > Standard 2, Stage 5 work and are **not** delivered by this pass.
 >
 > **E5 update (1 December 2026): Standard 1 implemented; acceptance still pending.** `RelayPrincipalMapper.kt` is
@@ -502,17 +534,17 @@ operations, paths or branches. It persists no content, arguments or replies and 
 flight per session. Code lives in `relay/worker/`; the device authenticates in the `Authorization` header; ping 30 s,
 timeout 90 s. No queueing: an unreachable phone returns `DEVICE_OFFLINE`. Responses are `no-store`.
 
-**E2. Capability routing** *(STANDARD_1_IMPLEMENTED — 29 November 2026; acceptance pending; Standard 2 required before G1 or G2)* (XGN-20, XGN-29). The phone issues `cap_` plus 22 base64url characters and registers only
+**E2. Capability routing** *(STANDARD_2_COMPLETE — 4 December 2026)* (XGN-20, XGN-29). The phone issues `cap_` plus 22 base64url characters and registers only
 its hash, device and expiry with the relay. The relay uses the hash to route; the phone's record is authoritative. An
 unknown capability is refused without contacting a device.
 
 **E3. Client and connection** *(STANDARD_1_IMPLEMENTED — 29 November 2026; acceptance pending)* (6a#8, 6b#22) `RelayClient.kt`, `RelayConnectionManager.kt`, `RelayConfig.kt`,
-`FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`); pinned at **5.4.0**, because 5.5 needs compileSdk 37 ([owner decision, 30 November](owner-decisions-2026-11-30.md)). Add the per-message MAC (O6, awaiting approval). Outbound WSS only, no inbound listener,
+`FrameLimits.kt`; add OkHttp for the WebSocket, latest stable at implementation time, pinned (`RTB-D25`); pinned at **5.4.0**, because 5.5 needs compileSdk 37 ([owner decision, 30 November](owner-decisions-2026-11-30.md)). Add the per-message MAC (approved O6, 29 November 2026, [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)). Outbound WSS only, no inbound listener,
 reconnect with backoff, relay-device credential only. Relay failure does not affect local operation (RTB-29, RTB-53).
 
 **E4. Frames and replay guard** *(STANDARD_1_IMPLEMENTED — 30 November 2026; acceptance pending)* (6b#23, 6b#25) `RelayEnvelopeMapper.kt`, `ReplayGuard.kt`. Add `nav_command` and `nav_reply`
-frames that carry no principal assertion (payload fields: O5). Keep the device frame `seq` window (64) and 300 second expiry;
-duplicates and expired frames are dropped. Verify the per-message MAC (O6) and review it before production. Malformed frames never reach the adapter. Depends on A11.
+frames that carry no principal assertion (payload fields: approved O5, 29 November 2026, [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)). Keep the device frame `seq` window (64) and 300 second expiry;
+duplicates and expired frames are dropped. Verify the per-message MAC (approved O6, 29 November 2026, [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)) and review it before production. Malformed frames never reach the adapter. Depends on A11.
 
 **E5. Principal** *(STANDARD_1_IMPLEMENTED — 1 December 2026; acceptance pending)* (6b#24) `RelayPrincipalMapper.kt` (XGN-02 §4.2). On the navigation path the phone derives principal,
 session, `request_id` and timestamps from its own session record. The agent and relay supply none of them.
@@ -635,6 +667,11 @@ before enabling agent-written content for it.
 >   `audit-event.v1.json` or look like a credential, and a free-text `decision` or `outcome`. The refusal names fields,
 >   never values. `AuditEventWire.kt` maps the event to the schema's property names; a test compares them with the schema.
 > - Failures are counted in `AuditEmitter.failureCount`. Nothing yet shows that count to the operator.
+> - **Correction (5 December 2026).** A credential-shaped repository, branch, path or request id made the whole event
+>   be refused, so a successful write could leave no record; an ordinary name such as
+>   `handicap_calculation_service_v2.kt` matched the capability pattern. The pattern now needs `cap_` and exactly 22
+>   characters standing alone, the emitter leaves such a field (or an unusable commit SHA) out, and such a request id
+>   is stored as a digest. The validator at the sink still refuses credential-shaped values.
 > - Retention is 30 days (P8): `BridgeGraph` prunes expired events when it is built, and `BridgeGraph.clearAudit()` removes
 >   all events. The setup-screen "clear audit" button belongs to the UI phase and is not built.
 >
@@ -786,6 +823,6 @@ can start immediately.
 
 ## Open decisions that need the owner (not code)
 
-The earlier list is closed: `RTB-D10` to `RTB-D13` and `RTB-D19` to `RTB-D26`. Remaining items are O5 to O8 in
-[Open items](#open-items). Differences found inside the XGN documents are listed in
+The earlier list is closed: `RTB-D10` to `RTB-D13` and `RTB-D19` to `RTB-D26`. Remaining open items are O7 and O8 in
+[Open items](#open-items) (O5 and O6 were approved on 29 November 2026 per [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md)). Differences found inside the XGN documents are listed in
 [`xgn-followups.md`](xgn-followups.md) for a separate pass.

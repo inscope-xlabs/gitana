@@ -49,7 +49,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *                       cancellation rather than as a mapped failure, and the
  *                       write lock is released by the coordinator when the
  *                       dispatch ends. The clock is injected, so the expiry
- *                       checks read no hidden wall clock.
+ *                       checks read no hidden wall clock. A request guard is asked
+ *                       again after every wait: after approval, after the write
+ *                       lock and, for a read, before its result is released.
  * Standard 2 – Stage 5: The policy engine, the approval gate, the GitHub
  *                       adapter, the audit sink, the write coordinator and the
  *                       clock are constructor-injected, so every branch of the
@@ -379,29 +381,7 @@ class RequestPipeline(
             )
         } catch (refused: DispatchRefused) {
             // Nothing was sent, so this is a known failure and not an unknown outcome.
-            val errorCategory = when (refused.denial.errorCode) {
-                ErrorCode.EXPIRED, ErrorCode.VALIDATION_FAILED -> ErrorCategory.VALIDATION
-                ErrorCode.POLICY_DENIED, ErrorCode.SCOPE_VIOLATION, ErrorCode.REPO_NOT_PRIVATE -> ErrorCategory.POLICY
-                ErrorCode.AUTH_FAILED -> ErrorCategory.AUTHENTICATION
-                else -> ErrorCategory.AUTHORIZATION
-            }
-            val httpStatus = when (refused.denial.errorCode) {
-                ErrorCode.EXPIRED, ErrorCode.VALIDATION_FAILED -> 400
-                ErrorCode.AUTH_FAILED -> 401
-                else -> 403
-            }
-            return PipelineResult.Fail(
-                refused.denial.reason,
-                refused.denial.errorCode,
-                BridgeError(
-                    code = refused.denial.errorCode,
-                    category = errorCategory,
-                    httpStatus = httpStatus,
-                    retryable = false,
-                    executionState = ExecutionState.NOT_STARTED,
-                    message = refused.denial.reason,
-                ),
-            )
+            return refusedByGuard(refused.denial, ExecutionState.NOT_STARTED)
         } catch (failure: IllegalArgumentException) {
             return PipelineResult.Fail(
                 failure.message ?: "Invalid write target",
@@ -425,6 +405,14 @@ class RequestPipeline(
                 "GitHub dispatch failed: $detail",
                 ErrorCode.UPSTREAM_UNAVAILABLE,
             )
+        }
+
+        // A read changes nothing, so one whose session ended or paused while it was in flight is
+        // withheld. A change that was sent is never recalled: its outcome is reported (S5, S6).
+        if (guard != null && !request.operation.mutating) {
+            currentCoroutineContext().ensureActive()
+            val release = checkSafely(guard, request, canonicalPath, "The access check failed before release")
+            if (release is GuardDecision.Deny) return refusedByGuard(release, ExecutionState.FAILED)
         }
 
         if (exceedsResponseSizeLimit(dispatchResult, resourceLimits.maxResponseBytes)) {
@@ -517,17 +505,51 @@ class RequestPipeline(
             throw DispatchTimeoutBeforeSend("Request exceeded deadline while waiting to dispatch")
         }
         if (guard != null) {
-            val decision = try {
-                guard.check(request, canonicalPath)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                GuardDecision.Deny(ErrorCode.INTERNAL, "The access check failed before dispatch")
-            }
+            val decision = checkSafely(guard, request, canonicalPath, "The access check failed before dispatch")
             if (decision is GuardDecision.Deny) throw DispatchRefused(decision)
         }
         dispatchedToAdapter.set(true)
         return githubAdapter.dispatch(request, canonicalPath, deadlineMillis)
+    }
+
+    /** [RequestGuard.check], with a guard that throws counted as a refusal. */
+    private fun checkSafely(
+        guard: RequestGuard,
+        request: RequestEnvelope,
+        canonicalPath: String?,
+        failureReason: String,
+    ): GuardDecision = try {
+        guard.check(request, canonicalPath)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        GuardDecision.Deny(ErrorCode.INTERNAL, failureReason)
+    }
+
+    private fun refusedByGuard(denial: GuardDecision.Deny, executionState: ExecutionState): PipelineResult.Fail {
+        val category = when (denial.errorCode) {
+            ErrorCode.EXPIRED, ErrorCode.VALIDATION_FAILED -> ErrorCategory.VALIDATION
+            ErrorCode.POLICY_DENIED, ErrorCode.SCOPE_VIOLATION, ErrorCode.REPO_NOT_PRIVATE -> ErrorCategory.POLICY
+            ErrorCode.AUTH_FAILED -> ErrorCategory.AUTHENTICATION
+            else -> ErrorCategory.AUTHORIZATION
+        }
+        val httpStatus = when (denial.errorCode) {
+            ErrorCode.EXPIRED, ErrorCode.VALIDATION_FAILED -> 400
+            ErrorCode.AUTH_FAILED -> 401
+            else -> 403
+        }
+        return PipelineResult.Fail(
+            denial.reason,
+            denial.errorCode,
+            BridgeError(
+                code = denial.errorCode,
+                category = category,
+                httpStatus = httpStatus,
+                retryable = false,
+                executionState = executionState,
+                message = denial.reason,
+            ),
+        )
     }
 
     private fun timeoutFail(

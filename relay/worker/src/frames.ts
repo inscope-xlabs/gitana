@@ -169,13 +169,27 @@ export function parseDeviceControlFrame(text: string): DeviceControlFrame | null
   for (const key of Object.keys(parsed)) {
     if (!ALLOWED_CONTROL_FIELDS.has(key)) return null;
   }
-  const candidate = parsed as Partial<DeviceControlFrame>;
-  if (candidate.kind !== 'capability_register') return null;
-  if (typeof candidate.hash !== 'string' || candidate.hash.length === 0) return null;
-  if (typeof candidate.expires_at !== 'number' || !Number.isFinite(candidate.expires_at)) {
-    return null;
+  const kind = parsed['kind'];
+  if (kind === 'capability_register') {
+    const hash = parsed['hash'];
+    const expiresAt = parsed['expires_at'];
+    if (typeof hash !== 'string' || hash.length === 0) return null;
+    if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) {
+      return null;
+    }
+    return { kind: 'capability_register', hash, expires_at: expiresAt };
   }
-  return { kind: 'capability_register', hash: candidate.hash, expires_at: candidate.expires_at };
+  if (kind === 'capability_revoke') {
+    if ('expires_at' in parsed) return null;
+    const hash = parsed['hash'];
+    if (typeof hash !== 'string' || hash.length === 0) return null;
+    return { kind: 'capability_revoke', hash };
+  }
+  if (kind === 'session_end') {
+    if ('hash' in parsed || 'expires_at' in parsed) return null;
+    return { kind: 'session_end' };
+  }
+  return null;
 }
 
 export type TimestampStatus = 'ok' | 'invalid' | 'expired';
