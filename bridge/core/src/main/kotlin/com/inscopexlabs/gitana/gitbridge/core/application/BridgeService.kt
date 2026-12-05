@@ -145,7 +145,11 @@ class BridgeService(
      * finished without being accepted. Accepted processing runs in [scope], so the caller going
      * away does not stop it; [cancel] does.
      */
-    suspend fun accept(request: RequestEnvelope, guard: RequestGuard): Acceptance {
+    suspend fun accept(
+        request: RequestEnvelope,
+        guard: RequestGuard,
+        onFinished: (ResponseEnvelope) -> Unit = {},
+    ): Acceptance {
         val owner = scope ?: return Acceptance.Completed(
             ResponseEnvelope(
                 requestId = request.requestId,
@@ -172,6 +176,7 @@ class BridgeService(
                         }
                     },
                 )
+                onFinished(response)
                 answer.complete(Acceptance.Completed(response))
             } finally {
                 jobs.remove(request.requestId, own)

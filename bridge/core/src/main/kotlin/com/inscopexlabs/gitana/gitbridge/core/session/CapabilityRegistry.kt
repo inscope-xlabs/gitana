@@ -315,6 +315,67 @@ class CapabilityRegistry(
     }
 
     /** Current (latest) capability value for the session, if any. */
+    /**
+     * Takes a link into the registry that was issued outside it: the first link of a relay session,
+     * which is registered with the relay when the session is created. The caller must already have
+     * matched [value] to [sessionId]'s stored credential. Returns null if the value is malformed or
+     * already known, so a consumed or revoked link can never be taken in again.
+     */
+    fun adopt(
+        value: String,
+        sessionId: String,
+        grantDigest: String,
+        node: String,
+        expectedNextSeq: Int,
+        permittedCommands: Set<String>,
+        expiresAtMillis: Long,
+    ): CapabilityEntry? {
+        if (!isWellFormed(value)) return null
+        val now = clock.nowMillis()
+        val entry = CapabilityEntry(
+            value = value,
+            sessionId = sessionId,
+            grantDigest = grantDigest,
+            node = node,
+            expectedNextSeq = expectedNextSeq,
+            permittedCommands = permittedCommands.toSet(),
+            issuedAtMillis = now,
+            expiresAtMillis = expiresAtMillis,
+            bindingDigest = bindingDigest(
+                sessionId, grantDigest, node, expectedNextSeq, permittedCommands, now, expiresAtMillis,
+            ),
+        )
+        if (byValue.putIfAbsent(value, entry) != null) return null
+        currentBySession[sessionId] = value
+        return entry
+    }
+
+    /**
+     * Updates what an unconsumed, current link permits, after a read showed a newer panel on it.
+     * The link's value and expiry do not change.
+     */
+    fun rebind(value: String, node: String, expectedNextSeq: Int, permittedCommands: Set<String>): CapabilityEntry? {
+        val held = byValue[value] ?: return null
+        if (held.state != CapabilityState.ISSUED || currentBySession[held.sessionId] != value) return null
+        val entry = held.copy(
+            node = node,
+            expectedNextSeq = expectedNextSeq,
+            permittedCommands = permittedCommands.toSet(),
+            bindingDigest = bindingDigest(
+                held.sessionId, held.grantDigest, node, expectedNextSeq, permittedCommands,
+                held.issuedAtMillis, held.expiresAtMillis,
+            ),
+        )
+        byValue[value] = entry
+        return entry
+    }
+
+    /** Discards a link that was issued but could not be handed out, and makes [previous] current again. */
+    fun withdraw(value: String, previous: String) {
+        val held = byValue.remove(value) ?: return
+        currentBySession.replace(held.sessionId, value, previous)
+    }
+
     fun currentCapability(sessionId: String): String? = currentBySession[sessionId]
 
     fun lookup(value: String): CapabilityEntry? = byValue[value]

@@ -378,12 +378,22 @@ class RelayClient(
      */
     fun registerCapability(
         lifetimeMillis: Long = DEFAULT_CAPABILITY_LIFETIME_MILLIS,
-    ): RelayCapabilityResult {
+    ): RelayCapabilityResult =
+        try {
+            val capability = CAPABILITY_PREFIX + Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(random.nextBytes(CAPABILITY_RANDOM_BYTES))
+            registerCapabilityValue(capability, clock.nowMillis() + lifetimeMillis)
+        } catch (_: RuntimeException) {
+            RelayCapabilityResult.Failed(RelayFailure.Internal("The capability could not be registered"))
+        }
+
+    /**
+     * Tells the relay to route a link the phone issued elsewhere: the rolling links of the
+     * navigation adapter, which the capability registry creates and binds. Only the hash is sent.
+     */
+    fun registerCapabilityValue(capability: String, expiresAtMillis: Long): RelayCapabilityResult {
         val current = session.get() ?: return RelayCapabilityResult.Failed(RelayFailure.NotConnected)
         return try {
-            val valueBytes = random.nextBytes(CAPABILITY_RANDOM_BYTES)
-            val capability = CAPABILITY_PREFIX +
-                Base64.getUrlEncoder().withoutPadding().encodeToString(valueBytes)
             if (!CAPABILITY_PATTERN.matches(capability)) {
                 return RelayCapabilityResult.Failed(
                     RelayFailure.Internal("The issued capability is not in the expected format"),
@@ -393,15 +403,14 @@ class RelayClient(
                 MessageDigest.getInstance("SHA-256")
                     .digest(capability.toByteArray(StandardCharsets.UTF_8)),
             )
-            val expiresAt = clock.nowMillis() + lifetimeMillis
             val control = buildJsonObject {
                 put("kind", CONTROL_KIND_CAPABILITY_REGISTER)
                 put("hash", hash)
-                put("expires_at", expiresAt)
+                put("expires_at", expiresAtMillis)
             }.toString()
             when (val sent = sendControlFrame(current, control)) {
                 is RelaySendResult.Sent -> RelayCapabilityResult.Registered(
-                    RelayCapability(value = capability, hash = hash, expiresAtMillis = expiresAt),
+                    RelayCapability(value = capability, hash = hash, expiresAtMillis = expiresAtMillis),
                 )
                 is RelaySendResult.Failed -> RelayCapabilityResult.Failed(sent.failure)
             }
