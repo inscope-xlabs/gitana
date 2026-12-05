@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,17 +30,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.inscopexlabs.gitana.gitbridge.R
+import com.inscopexlabs.gitana.gitbridge.approval.ApprovalChangePreview
 import com.inscopexlabs.gitana.gitbridge.approval.PendingApprovalSnapshot
 
 /**
@@ -54,6 +58,10 @@ import com.inscopexlabs.gitana.gitbridge.approval.PendingApprovalSnapshot
  *                       through its functions, so the whole flow is exercised by a
  *                       Compose UI test with a fake decider
  *                       ([ApprovalsScreenTest]).
+ *
+ * Each card shows what would change (plan task F5). Agent content is shown as data inside its
+ * delimiters; content over 4096 bytes is shown only as size and digest until the operator
+ * expands it (A-17, A-18).
  */
 @Composable
 fun ApprovalsScreen(
@@ -203,6 +211,7 @@ private fun ApprovalRequestCard(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            ChangePreview(summary.requestId, snapshot.changePreview)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
@@ -227,3 +236,98 @@ private fun ApprovalRequestCard(
         }
     }
 }
+
+@Composable
+private fun ChangePreview(requestId: String, preview: ApprovalChangePreview?) {
+    if (preview == null) {
+        Text(
+            text = stringResource(R.string.approvals_preview_missing),
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("approval_preview_missing_$requestId"),
+        )
+        return
+    }
+    var expanded by rememberSaveable(requestId) { mutableStateOf(false) }
+    Column(
+        modifier = Modifier.testTag("approval_preview_$requestId"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.approvals_preview_heading),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(preview.operationLabel, style = MaterialTheme.typography.bodyMedium)
+        preview.baseBranch?.let { Text("Base branch: $it", style = MaterialTheme.typography.bodyMedium) }
+        Text(preview.overwriteNote, style = MaterialTheme.typography.bodyMedium)
+        preview.contentSha256?.let { digest ->
+            Text(
+                text = "${preview.addedLines} lines, ${preview.contentBytes} bytes",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                text = "SHA-256: $digest",
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+        val content = when {
+            !preview.isInlineTruncated -> preview.inlineUntrustedContent
+            expanded -> preview.fullUntrustedContent
+            else -> null
+        }
+        if (preview.inlineUntrustedContent != null) {
+            Text(
+                text = stringResource(R.string.approvals_untrusted_heading),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        content?.let { UntrustedContent(requestId, it) }
+        if (preview.isInlineTruncated) {
+            if (!expanded) {
+                Text(
+                    text = stringResource(R.string.approvals_content_withheld),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            TextButton(
+                onClick = { expanded = !expanded },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("approval_expand_$requestId"),
+            ) {
+                Text(
+                    stringResource(
+                        if (expanded) R.string.approvals_collapse_content else R.string.approvals_expand_content,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/** Agent content as plain text in a box of bounded height. Long content is laid out in pieces. */
+@Composable
+private fun UntrustedContent(requestId: String, content: String) {
+    val pieces = remember(content) { content.lineSequence().flatMap { it.chunkedOrEmpty() }.toList() }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .heightIn(max = 320.dp)
+                .padding(8.dp)
+                .testTag("approval_content_$requestId"),
+        ) {
+            items(pieces) { piece ->
+                Text(piece, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            }
+        }
+    }
+}
+
+private fun String.chunkedOrEmpty(): Sequence<String> =
+    if (isEmpty()) sequenceOf("") else chunkedSequence(CONTENT_PIECE_LENGTH)
+
+private const val CONTENT_PIECE_LENGTH = 2_000

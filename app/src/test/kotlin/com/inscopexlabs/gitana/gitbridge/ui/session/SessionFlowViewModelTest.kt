@@ -22,6 +22,7 @@ class SessionFlowViewModelTest {
         var submit: FlowResult<String> = FlowResult.Ok("task-1")
         var bootstrapResult: FlowResult<BootstrapView> = FlowResult.Ok(BootstrapView("agent/task-1", "0123456789abcdef"))
         var state = SessionStateView("sess-1", "AWAITING_PIN", 9_000L, "123456", false)
+        var open: FlowResult<SessionStateView?> = FlowResult.Ok(null)
         val calls = mutableListOf<String>()
 
         private val plan = PlanView(
@@ -39,6 +40,7 @@ class SessionFlowViewModelTest {
         override suspend fun startSession(taskId: String): FlowResult<HandoverView> {
             calls += "start"; return FlowResult.Ok(HandoverView("sess-1", "secret-handover", 9_000L))
         }
+        override suspend fun openSession(): FlowResult<SessionStateView?> = open
         override suspend fun sessionState(sessionId: String) = FlowResult.Ok(state)
         override suspend fun confirmPairing(sessionId: String): FlowResult<SessionStateView> {
             calls += "confirm"; state = state.copy(state = "ACTIVE", pairingChallenge = null); return FlowResult.Ok(state)
@@ -164,6 +166,44 @@ class SessionFlowViewModelTest {
         assertEquals(SessionStage.ENTRY, vm.uiState.value.stage)
         assertNull(vm.uiState.value.plan)
         assertTrue(port.calls.contains("discard"))
+    }
+
+    @Test
+    fun `a new screen shows the session that is still open, without a handover, and can revoke it`() {
+        val port = FakePort().apply {
+            state = state.copy(state = "ACTIVE", pairingChallenge = null)
+            open = FlowResult.Ok(state)
+        }
+
+        val vm = SessionFlowViewModel(port)
+
+        assertEquals(SessionStage.SESSION, vm.uiState.value.stage)
+        assertEquals("sess-1", vm.uiState.value.session?.sessionId)
+        assertNull(vm.uiState.value.handover)
+        assertEquals(SessionFlowViewModel.RECOVERED_MESSAGE, vm.uiState.value.statusMessage)
+
+        vm.revoke()
+
+        assertTrue(vm.uiState.value.session?.terminal == true)
+        assertEquals(listOf("revoke"), port.calls)
+    }
+
+    @Test
+    fun `a task is not submitted until it is known that no session is open`() {
+        val port = FakePort().apply { open = FlowResult.Failed("unreadable") }
+        val vm = SessionFlowViewModel(port)
+
+        vm.submitTask(entry)
+
+        assertEquals(SessionStage.ENTRY, vm.uiState.value.stage)
+        assertEquals("unreadable", vm.uiState.value.errorMessage)
+        assertTrue(port.calls.isEmpty())
+
+        port.open = FlowResult.Ok(port.state)
+        vm.submitTask(entry)
+
+        assertEquals(SessionStage.SESSION, vm.uiState.value.stage)
+        assertTrue(port.calls.isEmpty())
     }
 
     @Test

@@ -243,7 +243,8 @@ data class ApprovalChangePreview(
                     when {
                         ch == '\n' || ch == '\t' -> append(ch)
                         ch == '\r' -> Unit
-                        ch.code in 0x00..0x1F || ch.code in 0x7F..0x9F -> append("\\u%04x".format(ch.code))
+                        ch.code in 0x00..0x1F || ch.code in 0x7F..0x9F || isDirectionControl(ch) ->
+                            append("\\u%04x".format(ch.code))
                         else -> append(ch)
                     }
                 }
@@ -252,6 +253,11 @@ data class ApprovalChangePreview(
                 .replace("--- BEGIN UNTRUSTED DATA", "[escaped begin delimiter]")
                 .replace("--- END UNTRUSTED DATA", "[escaped end delimiter]")
         }
+
+        /** Characters that reorder text on screen, so content could read differently from what it is. */
+        private fun isDirectionControl(ch: Char): Boolean =
+            ch.code == 0x061C || ch.code == 0x200E || ch.code == 0x200F ||
+                ch.code in 0x202A..0x202E || ch.code in 0x2066..0x2069
 
         private fun wrapUntrusted(sanitizedBody: String): String =
             "$BEGIN_DELIMITER\n$sanitizedBody\n$END_DELIMITER"

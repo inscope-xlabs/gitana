@@ -3,18 +3,27 @@ package com.inscopexlabs.gitana.gitbridge.ui.approvals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.inscopexlabs.gitana.gitbridge.approval.ApprovalChangePreview
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalDecider
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalSummary
 import com.inscopexlabs.gitana.gitbridge.approval.NotificationDeliveryState
 import com.inscopexlabs.gitana.gitbridge.approval.PendingApprovalSnapshot
+import com.inscopexlabs.gitana.gitbridge.contracts.authz.Principal
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
+import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
 import com.inscopexlabs.gitana.gitbridge.ui.theme.BridgeTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,7 +50,7 @@ class ApprovalsScreenTest {
 
         val decisions = mutableListOf<String>()
 
-        fun publish(requestId: String) {
+        fun publish(requestId: String, preview: ApprovalChangePreview? = null) {
             state.value = state.value + PendingApprovalSnapshot(
                 summary = ApprovalSummary(
                     requestId = requestId,
@@ -58,6 +67,7 @@ class ApprovalsScreenTest {
                     expiresAtMillis = 120_000L,
                 ),
                 notificationState = NotificationDeliveryState.POSTED,
+                changePreview = preview,
             )
         }
 
@@ -98,6 +108,54 @@ class ApprovalsScreenTest {
         composeRule.onNodeWithTag("approvals_approve_req-ui-1").performClick()
 
         assertEquals(listOf("approve:req-ui-1"), decider.decisions)
+    }
+
+    private fun writePreview(content: String) = ApprovalChangePreview.from(
+        RequestEnvelope(
+            contractVersion = ContractVersion.CURRENT,
+            requestId = "req-ui-preview",
+            issuedAtMillis = 1_000L,
+            expiresAtMillis = 120_000L,
+            principal = Principal("local-agent", TransportKind.LOCALHOST),
+            operation = ToolOperation.WRITE_FILE,
+            arguments = WriteFileArgs("acme/widgets", "docs/hello.md", content, "feature/test", "message"),
+        ),
+    )
+
+    private fun show(preview: ApprovalChangePreview) {
+        val decider = FakeDecider()
+        decider.publish("req-ui-3", preview)
+        composeRule.setContent {
+            BridgeTheme {
+                ApprovalsScreen(viewModel = ApprovalsViewModel(decider))
+            }
+        }
+    }
+
+    @Test
+    fun `the content to be written is shown before the operator decides`() {
+        show(writePreview("hello from the agent"))
+
+        composeRule.onNodeWithText("hello from the agent").assertExists()
+        composeRule.onNodeWithTag("approval_expand_req-ui-3").assertDoesNotExist()
+    }
+
+    @Test
+    fun `content over the inline limit is shown only after the operator expands it`() {
+        show(writePreview("first line of a long file\n" + "x".repeat(ApprovalChangePreview.MAX_INLINE_BYTES)))
+
+        composeRule.onNodeWithText("first line of a long file").assertDoesNotExist()
+        composeRule.onNodeWithTag("approval_expand_req-ui-3").performScrollTo().performClick()
+
+        composeRule.onNodeWithText("first line of a long file").assertExists()
+    }
+
+    @Test
+    fun `characters that reorder text are shown as escapes`() {
+        val preview = writePreview("safe\u202Etxt.exe")
+
+        assertFalse(preview.fullUntrustedContent!!.contains('\u202E'))
+        assertTrue(preview.fullUntrustedContent!!.contains("safe\\u202etxt.exe"))
     }
 
     @Test

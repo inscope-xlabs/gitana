@@ -756,6 +756,13 @@ pause, revoke, audit view, and the foreground service that keeps both paths aliv
 > in-app entry of an agent-supplied code; `SessionService.expireDue` is still not called on a timer by the service;
 > the handover is the credential's `handover` string as issued, so the exact URL or bearer layout is whatever the
 > issuer produces; nothing has been run on a device, so "visible on launch" is shown by Robolectric Compose tests only.
+>
+> **F5 correction (5 December 2026).** The Approvals screen did not show any change preview, although the entry above
+> says "request approval with diff". Each card now shows the operation, target, line and byte counts, digest, overwrite
+> note and the agent's content (over 4096 bytes only after expansion, A-17 and A-18). It shows the **submitted**
+> content, not a line diff against the file already on the branch; that diff is still open. A session that outlived its
+> screen is now shown again when the Session tab is next created, so it can be paused or revoked; its handover is not
+> shown twice. Still open: relay sessions cannot be started from the app (relay adapter work), and IR-006.
 
 ---
 

@@ -61,8 +61,8 @@ sealed class SessionAccess {
  * links revoked and undispatched requests cancelled. A request already dispatched is left to be
  * reconciled, never recalled. A listener that fails cannot reopen the session.
  *
- * [create], [confirmPairing], [extend], [complete], [pause], [resume] and [revoke] are
- * operator actions on the device. No transport or agent route may call them. Routes reach
+ * [create], [openSession], [confirmPairing], [extend], [complete], [pause], [resume] and [revoke]
+ * are operator actions on the device. No transport or agent route may call them. Routes reach
  * [resolve] through [SessionAccessGate].
  */
 class SessionService(
@@ -263,6 +263,16 @@ class SessionService(
         }
         return expired
     }
+
+    /**
+     * The session that is still open, with its state brought up to date, or null. At most one can
+     * exist. Operator-side only: it lets the device find a live session again to pause or revoke
+     * it. It returns no credential.
+     */
+    fun openSession(): Session? =
+        sessions.all()
+            .mapNotNull { live(it.session.id)?.session }
+            .firstOrNull { !it.state.terminal }
 
     /** The session with [sessionId], with its state brought up to date. */
     suspend fun current(sessionId: String): SessionResult = guarded {
