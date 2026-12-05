@@ -20,6 +20,7 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.TestClock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Plan task F2: one metadata-only event per accepted outcome, and a failed audit never changes the outcome. */
@@ -141,6 +142,60 @@ class AuditEmitterF2Test {
         assertNull(event.repo)
         assertNull(event.branch)
         assertEquals("rejected", event.outcome)
+    }
+
+    private val capability = "cap_" + "A1b2C3d4E5f6G7h8I9j0K1"
+    private val token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"
+
+    private fun record(request: RequestEnvelope, canonicalPath: String? = null): AuditEvent {
+        val sink = Collector()
+        val audit = emitter(sink)
+        audit.recordOrThrow(request, RequestState.SUCCEEDED, ToolResult.FileWritten("x", sha), null, canonicalPath)
+        assertEquals(0, audit.failureCount)
+        return sink.events.single()
+    }
+
+    @Test
+    fun `a word that merely contains cap_ is not a capability, so the path is kept`() {
+        val path = "src/handicap_calculation_service_v2.kt"
+
+        assertEquals(path, record(write(), path).path)
+    }
+
+    @Test
+    fun `a credential-shaped path or branch is left out and the write is still recorded`() {
+        val request = write().copy(
+            arguments = WriteFileArgs("example-org/sandbox", "docs/$capability.md", secret, "task/$token", "m"),
+        )
+
+        val event = record(request, "docs/$capability.md")
+
+        assertNull(event.path)
+        assertNull(event.branch)
+        assertEquals(sha, event.commitSha)
+        assertEquals("succeeded", event.outcome)
+        assertFalse(event.toString().contains(capability))
+        assertFalse(event.toString().contains(token))
+    }
+
+    @Test
+    fun `a credential-shaped or malformed request id is replaced by a stable digest`() {
+        for (requestId in listOf(capability, token, "short")) {
+            val first = record(write(requestId))
+            val again = record(write(requestId))
+
+            assertTrue(first.requestId.startsWith("redacted:"))
+            assertEquals(first.requestId, again.requestId)
+            assertFalse(first.requestId.contains(requestId))
+        }
+    }
+
+    @Test
+    fun `an unusable commit id from the provider is left out and the event is still written`() {
+        val sink = Collector()
+        emitter(sink).record(write(), PipelineResult.Success(ToolResult.FileWritten("docs/hello.md", "abc")), null)
+
+        assertNull(sink.events.single().commitSha)
     }
 
     @Test

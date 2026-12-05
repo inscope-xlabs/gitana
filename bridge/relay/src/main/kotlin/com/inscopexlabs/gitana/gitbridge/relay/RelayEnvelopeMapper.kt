@@ -312,6 +312,12 @@ open class RelayEnvelopeMapper(
         }
 
         val carriesAssertion = envelope.containsKey(PRINCIPAL_ASSERTION_FIELD)
+        if (carriesAssertion && (type == RelayFrameType.NAV_COMMAND || type == RelayFrameType.NAV_REPLY)) {
+            return reject(
+                "The navigation frame carries a principal assertion",
+                RelayFrameRejection.FORBIDDEN_FIELD,
+            )
+        }
         val assertion = if (carriesAssertion) {
             parseAssertion(envelope[PRINCIPAL_ASSERTION_FIELD])
                 ?: return reject(
@@ -604,10 +610,22 @@ open class RelayEnvelopeMapper(
         val assertedBy = stringField(assertion, "asserted_by") ?: return null
         if (assertedBy != ASSERTED_BY_RELAY) return null
         val assertedAt = stringField(assertion, "asserted_at") ?: return null
-        if (!TIMESTAMP_PATTERN.matches(assertedAt)) return null
-        val scopes = (assertion["scopes"] as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content }
-            ?: emptyList()
+        if (timestampField(assertion, "asserted_at") == null) return null
+        val scopes = if (!assertion.containsKey("scopes")) {
+            emptyList()
+        } else {
+            val rawScopes = assertion["scopes"] as? JsonArray ?: return null
+            val parsedScopes = ArrayList<String>(rawScopes.size)
+            for (element in rawScopes) {
+                val primitive = element as? JsonPrimitive ?: return null
+                if (!primitive.isString) return null
+                val scope = primitive.content
+                if (scope.length > RelayPrincipalMapper.MAX_SCOPE_LENGTH) return null
+                parsedScopes += scope
+            }
+            if (parsedScopes.toSet().size != parsedScopes.size) return null
+            parsedScopes
+        }
         return RelayPrincipalAssertion(
             agentId = agentId,
             scopes = scopes,

@@ -667,6 +667,11 @@ before enabling agent-written content for it.
 >   `audit-event.v1.json` or look like a credential, and a free-text `decision` or `outcome`. The refusal names fields,
 >   never values. `AuditEventWire.kt` maps the event to the schema's property names; a test compares them with the schema.
 > - Failures are counted in `AuditEmitter.failureCount`. Nothing yet shows that count to the operator.
+> - **Correction (5 December 2026).** A credential-shaped repository, branch, path or request id made the whole event
+>   be refused, so a successful write could leave no record; an ordinary name such as
+>   `handicap_calculation_service_v2.kt` matched the capability pattern. The pattern now needs `cap_` and exactly 22
+>   characters standing alone, the emitter leaves such a field (or an unusable commit SHA) out, and such a request id
+>   is stored as a digest. The validator at the sink still refuses credential-shaped values.
 > - Retention is 30 days (P8): `BridgeGraph` prunes expired events when it is built, and `BridgeGraph.clearAudit()` removes
 >   all events. The setup-screen "clear audit" button belongs to the UI phase and is not built.
 >

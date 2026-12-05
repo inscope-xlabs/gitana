@@ -116,6 +116,21 @@ class BridgeServiceAuditF2Test {
     }
 
     @Test
+    fun `a write to a credential-shaped path succeeds and is still recorded`() = runTest(UnconfinedTestDispatcher()) {
+        val sink = Collector()
+        val path = "docs/cap_" + "A1b2C3d4E5f6G7h8I9j0K1" + ".md"
+        val original = request("req-f2-shape-1")
+            .copy(arguments = WriteFileArgs("example-org/sandbox", path, secret, "task/t1", "msg"))
+
+        val response = service(sink).submit(original, guard)
+
+        assertEquals(RequestState.SUCCEEDED, response.state)
+        val event = sink.events.single()
+        assertEquals("succeeded", event.outcome)
+        assertEquals(null, event.path)
+    }
+
+    @Test
     fun `a request refused by policy is recorded as denied`() = runTest(UnconfinedTestDispatcher()) {
         val sink = Collector()
         val response = service(sink, allowed = false).submit(request("req-f2-denied-1"), guard)
