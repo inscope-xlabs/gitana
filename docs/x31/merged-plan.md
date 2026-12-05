@@ -477,6 +477,13 @@ Audit against Coding Standards Stages 1–3 (functional correctness). Unit/integ
 > checks for E1 to E3 are Standard 2, Stage 5 work and are not
 > delivered by this pass. E2 must reach Standard 2 before G1 or G2.
 >
+> **E2 Standard 2 (4 December 2026): Capability routing brought to Standard 2, Stages 4 and 5.**
+> Relay-side registry tests (`registry-binding`, `registry-lifecycle`, `registry-no-device-contact`,
+> `registry-rate-limit`, `registry-kv-failure`, `registry-auth`) pass (70 tests). Phone-side
+> `CapabilityRegistry` gains constructor-injected clock/random and pure-JVM unit coverage in
+> `CapabilityRegistryTest` (issue, accept, bare-read, exact-retry window, expiry, binding mismatch,
+> revoke, fail-closed validation). No owned scopes; `TestClock` advances wall time deterministically.
+>
 > **E4 update (30 November 2026): Standard 1 implemented; acceptance still pending.** `RelayEnvelopeMapper.kt` and
 > `ReplayGuard.kt` are implemented to **Standard 1**, Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md):
 > the mapper is the only place a relay envelope is read, and it enforces `relay-envelope.v1.json` field by field —
@@ -515,7 +522,7 @@ operations, paths or branches. It persists no content, arguments or replies and 
 flight per session. Code lives in `relay/worker/`; the device authenticates in the `Authorization` header; ping 30 s,
 timeout 90 s. No queueing: an unreachable phone returns `DEVICE_OFFLINE`. Responses are `no-store`.
 
-**E2. Capability routing** *(STANDARD_1_IMPLEMENTED — 29 November 2026; acceptance pending; Standard 2 required before G1 or G2)* (XGN-20, XGN-29). The phone issues `cap_` plus 22 base64url characters and registers only
+**E2. Capability routing** *(STANDARD_2_COMPLETE — 4 December 2026)* (XGN-20, XGN-29). The phone issues `cap_` plus 22 base64url characters and registers only
 its hash, device and expiry with the relay. The relay uses the hash to route; the phone's record is authoritative. An
 unknown capability is refused without contacting a device.
 
