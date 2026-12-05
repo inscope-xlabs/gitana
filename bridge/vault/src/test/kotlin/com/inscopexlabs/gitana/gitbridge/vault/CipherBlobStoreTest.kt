@@ -211,7 +211,9 @@ internal class FakeKeyProvider(
  * Stands in for the Android Keystore rule behind `setRandomizedEncryptionRequired(true)`: an
  * encryption that brings its own parameters is refused. Everything else goes to the JDK cipher.
  */
-class RejectsCallerIvProvider : Provider("RejectsCallerIv", "1.0", "Refuses caller-provided IVs") {
+// Unit tests compile against android.jar, whose Provider has only the numeric-version constructor.
+@Suppress("DEPRECATION")
+class RejectsCallerIvProvider : Provider("RejectsCallerIv", 1.0, "Refuses caller-provided IVs") {
     init {
         put("Cipher.AES/GCM/NoPadding", RejectsCallerIvCipher::class.java.name)
     }
