@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Build Branch declares no component, no permission and no provider of its own.
+
+  The host application owns the Activity, the navigation entry and, if the collected file is
+  ever opened with another application, the FileProvider. Everything this module needs is
+  expressed as an ordinary Kotlin contract, so the module can be merged into an app that has
+  a different package name or a different navigation shell.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
