@@ -86,6 +86,7 @@ class BridgeNavHostLaunchTest {
         override suspend fun discardPlan(taskId: String): FlowResult<Unit> = FlowResult.Failed("unused")
         override suspend fun bootstrap(taskId: String): FlowResult<BootstrapView> = FlowResult.Failed("unused")
         override suspend fun startSession(taskId: String): FlowResult<HandoverView> = FlowResult.Failed("unused")
+        override suspend fun openSession(): FlowResult<SessionStateView?> = FlowResult.Ok(null)
         override suspend fun sessionState(sessionId: String): FlowResult<SessionStateView> = FlowResult.Failed("unused")
         override suspend fun confirmPairing(sessionId: String): FlowResult<SessionStateView> = FlowResult.Failed("unused")
         override suspend fun pause(sessionId: String): FlowResult<SessionStateView> = FlowResult.Failed("unused")

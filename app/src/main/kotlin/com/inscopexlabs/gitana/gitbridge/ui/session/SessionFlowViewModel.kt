@@ -46,6 +46,8 @@ data class SessionStateView(
     val expiresAtMillis: Long,
     val pairingChallenge: String?,
     val terminal: Boolean,
+    val taskId: String = "",
+    val repository: String = "",
 )
 
 sealed class FlowResult<out T> {
@@ -61,6 +63,9 @@ interface SessionFlowPort {
     suspend fun discardPlan(taskId: String): FlowResult<Unit>
     suspend fun bootstrap(taskId: String): FlowResult<BootstrapView>
     suspend fun startSession(taskId: String): FlowResult<HandoverView>
+
+    /** The session that is still open on this device, or null. It carries no credential. */
+    suspend fun openSession(): FlowResult<SessionStateView?>
     suspend fun sessionState(sessionId: String): FlowResult<SessionStateView>
     suspend fun confirmPairing(sessionId: String): FlowResult<SessionStateView>
     suspend fun pause(sessionId: String): FlowResult<SessionStateView>
@@ -90,14 +95,21 @@ data class SessionFlowUiState(
  * Standard 1 – Stage 2: holds no session logic; every step is a call to [SessionFlowPort].
  * Standard 1 – Stage 3: a refused step leaves the stage where it was and shows the reason. The
  *                       handover secret is cleared when the operator has copied it and when the
- *                       session ends.
+ *                       session ends. A session that outlived its screen is shown again, so it can
+ *                       always be paused or revoked; its handover is never shown twice.
  */
 class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SessionFlowUiState())
     val uiState: StateFlow<SessionFlowUiState> = _uiState.asStateFlow()
 
+    init {
+        launchBusy { showOpenSession() }
+    }
+
     fun submitTask(entry: TaskEntry) = launchBusy {
+        // Asked again here in case the first look failed: only one session may be open.
+        if (showOpenSession()) return@launchBusy
         when (val submitted = port.submitTask(entry)) {
             is FlowResult.Failed -> fail(submitted.message)
             is FlowResult.Ok -> when (val drafted = port.draftPlan(submitted.value)) {
@@ -170,6 +182,26 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
         _uiState.value = SessionFlowUiState()
     }
 
+    /** True when there is nothing more to do here: an open session is on screen, or the look failed. */
+    private suspend fun showOpenSession(): Boolean =
+        when (val found = port.openSession()) {
+            is FlowResult.Failed -> {
+                fail(found.message)
+                true
+            }
+            is FlowResult.Ok -> found.value?.let { open ->
+                _uiState.update {
+                    it.copy(
+                        stage = SessionStage.SESSION,
+                        session = open,
+                        statusMessage = RECOVERED_MESSAGE,
+                        errorMessage = null,
+                    )
+                }
+                true
+            } ?: false
+        }
+
     private fun sessionStep(call: suspend (String) -> FlowResult<SessionStateView>) = launchBusy {
         val id = _uiState.value.session?.sessionId ?: return@launchBusy fail("There is no session.")
         when (val result = call(id)) {
@@ -202,5 +234,10 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
                 _uiState.update { it.copy(isBusy = false) }
             }
         }
+    }
+
+    companion object {
+        const val RECOVERED_MESSAGE: String =
+            "This session is still open. Its handover cannot be shown again: if you did not copy it, revoke the session."
     }
 }

@@ -151,6 +151,9 @@ private fun SessionPanel(
         Text("Task branch ${it.taskBranch} at ${it.taskCommitSha.take(12)}", modifier = Modifier.testTag("bootstrap_status"))
     }
     Text("Session: ${session.state}", modifier = Modifier.testTag("session_state"))
+    if (session.taskId.isNotEmpty()) {
+        Text("Task ${session.taskId} in ${session.repository}", modifier = Modifier.testTag("session_task"))
+    }
 
     state.handover?.let { handover ->
         Card(modifier = Modifier.fillMaxWidth().testTag("handover_card")) {
