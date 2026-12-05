@@ -18,6 +18,7 @@ import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.Pipeli
 import com.inscopexlabs.gitana.gitbridge.core.ports.AuditSinkPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -34,8 +35,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * Standard 1 – Stage 2: the sink and clock are injected. Production passes a
  *                       [ValidatingAuditSink] over the Room sink.
  * Standard 1 – Stage 3: no file content, branch contents or response body is read. A repository,
- *                       branch or path that breaks the schema is left out of the event instead of
- *                       losing the whole event. An event the sink refuses or cannot store never
+ *                       branch, path or commit SHA that breaks the schema or looks like a
+ *                       credential is left out of the event instead of losing the whole event, and
+ *                       such a request id is replaced by a digest of it. These values come from the
+ *                       agent or GitHub, so none of them may decide whether a request is audited. An event the sink refuses or cannot store never
  *                       changes the outcome of a request, which has already happened: it is
  *                       counted in [failureCount] and the caller carries on.
  */
@@ -209,13 +212,13 @@ class AuditEmitter(
         }
         return AuditEvent(
             timestampMillis = clock.nowMillis(),
-            requestId = requestId,
+            requestId = auditableRequestId(requestId),
             principalId = principal.id,
             transport = principal.transport,
-            repo = repo?.lowercase()?.takeIf(AuditEventValidator::isValidRepository),
+            repo = repo?.lowercase()?.auditableIf(AuditEventValidator::isValidRepository),
             operation = operation,
-            branch = branch?.takeIf(AuditEventValidator::isValidBranch),
-            path = path?.takeIf(AuditEventValidator::isValidPath),
+            branch = branch?.auditableIf(AuditEventValidator::isValidBranch),
+            path = path?.auditableIf(AuditEventValidator::isValidPath),
             decision = when {
                 state == RequestState.REJECTED && error?.code == ErrorCode.APPROVAL_DECLINED -> "declined"
                 state == RequestState.REJECTED && error?.code == ErrorCode.TIMEOUT -> "timed_out"
@@ -226,10 +229,21 @@ class AuditEmitter(
             },
             outcome = state.name.lowercase(),
             upstreamStatusCategory = category,
-            commitSha = commit,
+            commitSha = commit?.takeIf(AuditEventValidator::isValidCommitSha),
             pullRequestNumber = pullRequest,
         )
     }
+
+    private fun String.auditableIf(valid: (String) -> Boolean): String? =
+        takeIf { valid(it) && !AuditEventValidator.looksLikeCredential(it) }
+
+    /** [requestId] if it can be stored as it is, otherwise a stable stand-in that carries none of it. */
+    private fun auditableRequestId(requestId: String): String =
+        requestId.auditableIf(AuditEventValidator::isValidRequestId)
+            ?: "redacted:" + MessageDigest.getInstance("SHA-256")
+                .digest(requestId.toByteArray(Charsets.UTF_8))
+                .take(16)
+                .joinToString("") { "%02x".format(it) }
 
     private fun emit(event: AuditEvent) {
         try {

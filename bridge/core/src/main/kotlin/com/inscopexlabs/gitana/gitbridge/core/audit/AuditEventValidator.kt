@@ -32,14 +32,22 @@ object AuditEventValidator {
     /** A label such as `denied`, `outcome_unknown` or `2xx`; never free text. */
     private val LABEL = Regex("^[A-Za-z0-9_.:-]{1,64}$")
 
-    /** A value shaped like a GitHub token, a Gitana capability or a bearer credential. */
+    /**
+     * A value shaped like a GitHub token, a Gitana capability or a bearer credential. A capability
+     * is exactly `cap_` and 22 characters (`credential.v1.json`) standing on its own, so a word
+     * that merely contains `cap_`, such as `handicap_...`, is not one.
+     */
     private val CREDENTIAL_SHAPE = Regex(
-        "(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|cap_[A-Za-z0-9_-]{22}|" +
+        "(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|" +
+            "(?<![A-Za-z0-9])cap_[A-Za-z0-9_-]{22}(?![A-Za-z0-9_-])|" +
             "(?i:bearer)\\s+\\S{10,})",
     )
 
     private val OPERATIONS: Set<String> = ToolOperation.values().map { it.wireName }.toSet()
 
+    fun looksLikeCredential(value: String): Boolean = CREDENTIAL_SHAPE.containsMatchIn(value)
+    fun isValidRequestId(value: String): Boolean = REQUEST_ID.matches(value)
+    fun isValidCommitSha(value: String): Boolean = SHA.matches(value)
     fun isValidRepository(value: String): Boolean = REPOSITORY.matches(value)
     fun isValidBranch(value: String): Boolean = value.length <= 255 && BRANCH.matches(value)
     fun isValidPath(value: String): Boolean = value.length <= 4096 && PATH.matches(value)
@@ -71,7 +79,7 @@ object AuditEventValidator {
             "upstream_status_category" to event.upstreamStatusCategory,
         )
         for ((name, text) in texts) {
-            if (text != null && CREDENTIAL_SHAPE.containsMatchIn(text) && name !in found) found += name
+            if (text != null && looksLikeCredential(text) && name !in found) found += name
         }
         return found
     }
