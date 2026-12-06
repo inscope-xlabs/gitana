@@ -104,7 +104,7 @@ class BridgeNavHostLaunchTest {
 
     private val control = RecordingControl()
 
-    private fun launch() {
+    private fun launch(sharedText: String? = null) {
         composeRule.setContent {
             BridgeTheme {
                 BridgeNavHost(
@@ -117,6 +117,7 @@ class BridgeNavHostLaunchTest {
                     clipboardCopier = SensitiveClipboardCopier { _, _ -> true },
                     // The real graph: with no stored task it reads no network and no vault.
                     buildBranchGraph = BuildBranchGraph(ApplicationProvider.getApplicationContext<Context>()),
+                    sharedDeliveryText = sharedText,
                 )
             }
         }
@@ -175,5 +176,22 @@ class BridgeNavHostLaunchTest {
         composeRule.onNodeWithTag("nav_setup_tab").performClick()
 
         composeRule.onNodeWithText(string(R.string.setup_title)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `set up a task on the build branch screen opens the guided setup`() {
+        launch()
+        composeRule.onNodeWithTag("nav_bbranch_tab").performClick()
+
+        composeRule.onNodeWithTag("bbranch_start_setup").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("bbranch_setup_screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a text shared into the app opens the guided setup`() {
+        launch(sharedText = "--- BEGIN GITANA DELIVERY v1 ---")
+
+        composeRule.onNodeWithTag("bbranch_setup_screen").assertIsDisplayed()
     }
 }

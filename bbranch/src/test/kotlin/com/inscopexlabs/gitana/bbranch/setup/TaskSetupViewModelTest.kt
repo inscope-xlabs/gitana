@@ -361,6 +361,54 @@ class TaskSetupViewModelTest {
     }
 
     @Test
+    fun `a new draft shows nothing of the task that was open before`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Add the greeting")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+        viewModel.provision()
+        viewModel.goTo(SetupStep.REVIEW)
+        viewModel.onDeliveryTextChanged("the reply of the first agent")
+        assertNotNull(viewModel.uiState.value.provisioned)
+
+        viewModel.start(null)
+
+        val state = viewModel.uiState.value
+        assertTrue(state.draft.id != "task-1")
+        assertNull(state.provisioned)
+        assertEquals("", state.deliveryText)
+        assertNull(state.deliveryOutcome)
+        // The step of the first task is not carried over to the new one.
+        assertEquals(SetupStep.REPOSITORY, state.step)
+    }
+
+    @Test
+    fun `coming back to the draft that is open keeps its live task`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Add the greeting")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+        viewModel.provision()
+        viewModel.goTo(SetupStep.REVIEW)
+        viewModel.onDeliveryTextChanged("the reply of the agent")
+
+        // The shell opens the same draft again, for example for a text shared into the app.
+        viewModel.start("task-1")
+
+        val state = viewModel.uiState.value
+        assertEquals("task-1", state.draft.id)
+        assertNotNull(state.provisioned)
+        assertEquals("the reply of the agent", state.deliveryText)
+        assertEquals(SetupStep.REVIEW, state.step)
+    }
+
+    @Test
     fun `a template that the operator saves comes back`() = runTest {
         val viewModel = viewModel()
         viewModel.start(null)
