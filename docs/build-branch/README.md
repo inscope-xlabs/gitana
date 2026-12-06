@@ -1,7 +1,3 @@
-Here is the corrected README for the Build Branch module, grounded strictly in the v3 specification, the minimum POC plan, the POC addendum plan, and the Coding Standards. It deliberately excludes the addendum execution results and the prior analysis, focusing only on the core development and implementation process.
-
----
-
 Build Branch — README
 
 Status: Proposed baseline v3.0 · POC plan active · Addendum plan reconciled
