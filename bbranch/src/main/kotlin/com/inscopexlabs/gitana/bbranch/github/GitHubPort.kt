@@ -110,3 +110,39 @@ data class GitHubFileEntry(
     val sha: String,
     val isDirectory: Boolean = false,
 )
+
+/**
+ * Holds the GitHub token of the operator for the lifetime of the process.
+ *
+ * The token is never persisted, never logged and never written into a task file or into the
+ * agent prompt (POC plan, section 9, rules 3 and 10). It is kept out of the ordinary UI
+ * state, exactly as the specification demands (spec v3, section 8.7).
+ */
+interface GitHubTokenSource {
+
+    /** Returns the token that the provider adapter has to use, or null when none is set. */
+    fun currentToken(): String?
+
+    /** Replaces the token. A null or blank value clears it. */
+    fun setToken(token: String?)
+}
+
+/**
+ * The in-memory token holder of the POC.
+ *
+ * The value is never written anywhere. [toString] redacts it so that a token cannot reach a
+ * log through an accidental string interpolation.
+ */
+class InMemoryGitHubTokenSource : GitHubTokenSource {
+
+    @Volatile
+    private var token: String? = null
+
+    override fun currentToken(): String? = token
+
+    override fun setToken(token: String?) {
+        this.token = token?.takeIf { it.isNotBlank() }
+    }
+
+    override fun toString(): String = "InMemoryGitHubTokenSource(token=<redacted>)"
+}

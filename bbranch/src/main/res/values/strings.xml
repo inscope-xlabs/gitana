@@ -20,6 +20,7 @@
     <string name="bbranch_retry">Retry</string>
     <string name="bbranch_confirm_delete">Delete branch</string>
     <string name="bbranch_cancel">Cancel</string>
+    <string name="bbranch_close">Close</string>
 
     <!-- Read out -->
     <string name="bbranch_state_label">State</string>
@@ -29,26 +30,29 @@
     <string name="bbranch_contract_digest_label">Contract digest</string>
     <string name="bbranch_outputs_heading">Discovered outputs</string>
     <string name="bbranch_collected_heading">Collected outputs</string>
+    <string name="bbranch_rejected_heading">Rejected files</string>
     <string name="bbranch_no_outputs">No output file was found under the task output directory.</string>
     <string name="bbranch_no_collected">Nothing has been collected yet.</string>
     <string name="bbranch_size_label">Size</string>
     <string name="bbranch_digest_label">SHA-256</string>
     <string name="bbranch_local_path_label">Stored at</string>
+    <string name="bbranch_output_path_label">Output path</string>
 
     <!-- States -->
     <string name="bbranch_state_loading">Loading the Build Branch task…</string>
     <string name="bbranch_state_empty">No Build Branch task yet. Enter a repository and an objective, then create the task.</string>
     <string name="bbranch_state_error_heading">The last operation failed</string>
-    <string name="bbranch_notice_ready">The task branch is ready. Copy the agent instructions and give them to an external agent.</string>
+    <string name="bbranch_notice_created">The task branch is ready. Copy the agent instructions and give them to an external agent.</string>
+    <string name="bbranch_notice_copied">The agent instructions were copied to the clipboard.</string>
+    <string name="bbranch_notice_refreshed">The task output directory was read again.</string>
+    <string name="bbranch_notice_collected">The output is stored on the device. The task branch can now be deleted.</string>
+    <string name="bbranch_notice_deleted">Collected — branch deleted. The collected file remains on the device.</string>
+    <string name="bbranch_notice_opened">The collected file was opened for inspection.</string>
     <string name="bbranch_notice_waiting">Waiting for the agent to commit the output file.</string>
     <string name="bbranch_notice_output_available">The agent output is available. Collect it before the branch is deleted.</string>
-    <string name="bbranch_notice_collected">The output is stored on the device. The task branch can now be deleted.</string>
-    <string name="bbranch_notice_complete">Collected — branch deleted. The collected file remains on the device.</string>
-    <string name="bbranch_notice_cleanup_blocked">Collection did not finish, so branch deletion stays disabled.</string>
     <string name="bbranch_delete_blocked_hint">Branch deletion is enabled only after a successful collection.</string>
     <string name="bbranch_delete_confirm_title">Delete the task branch?</string>
     <string name="bbranch_delete_confirm_body">The branch %1$s in %2$s is deleted. The collected file stays on the device.</string>
-    <string name="bbranch_delete_failed">The branch was not deleted. It is still present on the provider.</string>
     <string name="bbranch_output_preview_title">Collected output</string>
     <string name="bbranch_output_preview_too_large">The file is larger than the preview limit and is not shown here.</string>
 </resources>
