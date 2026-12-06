@@ -51,6 +51,9 @@ data class BuildBranchTaskView(
  * ViewModel stays free of Android types.
  */
 enum class BuildBranchNotice {
+    /** The stored task is shown before it could be checked against the provider. */
+    RESTORED,
+
     /** The task branch and the task files were created. */
     CREATED,
 

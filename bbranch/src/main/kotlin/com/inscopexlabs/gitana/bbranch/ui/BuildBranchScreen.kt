@@ -513,6 +513,7 @@ private fun LabelledValue(label: String, value: String) {
 
 @Composable
 private fun noticeText(notice: BuildBranchNotice): String = when (notice) {
+    BuildBranchNotice.RESTORED -> stringResource(R.string.bbranch_notice_restored)
     BuildBranchNotice.CREATED -> stringResource(R.string.bbranch_notice_created)
     BuildBranchNotice.COPIED -> stringResource(R.string.bbranch_notice_copied)
     BuildBranchNotice.REFRESHED -> stringResource(R.string.bbranch_notice_refreshed)
