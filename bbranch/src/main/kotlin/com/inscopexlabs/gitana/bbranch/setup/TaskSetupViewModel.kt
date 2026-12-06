@@ -1,0 +1,680 @@
+package com.inscopexlabs.gitana.bbranch.setup
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
+import com.inscopexlabs.gitana.bbranch.contract.ContractIssue
+import com.inscopexlabs.gitana.bbranch.contract.ContractValidator
+import com.inscopexlabs.gitana.bbranch.contract.MediaTypeInference
+import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.RepositoryAccess
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/**
+ * What the last successful operation of the setup did.
+ */
+enum class SetupNotice {
+
+    /** The draft was saved. */
+    DRAFT_SAVED,
+
+    /** The connection to the repository was checked. */
+    CONNECTION_CHECKED,
+
+    /** The template was applied to the draft. */
+    TEMPLATE_APPLIED,
+
+    /** The template was saved by the operator. */
+    TEMPLATE_SAVED,
+
+    /** The contract was published and frozen. */
+    CONTRACT_PUBLISHED,
+}
+
+/**
+ * The failure of an operation of the setup.
+ *
+ * @property code the stable code of the failure.
+ * @property message what went wrong, in plain language.
+ * @property retryable true when repeating the operation is safe.
+ */
+data class SetupFailure(
+    val code: String,
+    val message: String,
+    val retryable: Boolean = true,
+)
+
+/**
+ * Everything the setup wizard draws.
+ *
+ * @property step the step the operator is on.
+ * @property draft the draft of the task.
+ * @property issues the problems of the draft, each one pointing at the step that owns it.
+ * @property drafts the drafts that are stored, for the list on the home screen.
+ * @property templates the templates that the operator can start from.
+ * @property access the result of the last connection check.
+ * @property busy true while an operation is running.
+ * @property notice what the last successful operation did.
+ * @property failure the last failure, when there was one.
+ * @property contractPreview the canonical document of the contract, when it is shown.
+ * @property published the contract that was published, when it was published.
+ * @property loaded true when the draft was read.
+ */
+data class TaskSetupUiState(
+    val step: SetupStep = SetupStep.REPOSITORY,
+    val draft: TaskSetupDraft = TaskSetupDraft(id = ""),
+    val issues: List<SetupIssue> = emptyList(),
+    val drafts: List<DraftSummary> = emptyList(),
+    val templates: List<TaskTemplate> = emptyList(),
+    val access: RepositoryAccess? = null,
+    val busy: Boolean = false,
+    val notice: SetupNotice? = null,
+    val failure: SetupFailure? = null,
+    val contractPreview: String? = null,
+    val published: PublishedContract? = null,
+    val loaded: Boolean = false,
+)
+
+/**
+ * The ViewModel of the guided setup.
+ *
+ * The ViewModel owns the draft of the operator, the problems of the draft and the result
+ * of the last operation. The screen observes one [StateFlow] and dispatches the operator
+ * actions as calls on this class (coding standards, Standard 1, Stage 2).
+ *
+ * The draft is written on every change, so that the operator loses nothing when the app is
+ * closed (addendum, stage 2: "drafts survive").
+ *
+ * Standard 1, Stage 3: every failure is reported with a stable code and a plain message,
+ * and the problems of the contract point at the step that owns the field.
+ * Standard 2, Stage 4: the draft identity and the step live in the [SavedStateHandle], so
+ * that the wizard survives the process death of the app; every coroutine runs in
+ * [viewModelScope].
+ * Standard 2, Stage 5: every dependency is a constructor parameter, so the wizard can be
+ * driven by fakes without Robolectric.
+ */
+class TaskSetupViewModel(
+    private val savedStateHandle: SavedStateHandle,
+    private val draftStore: TaskSetupDraftStore,
+    private val publishedStore: PublishedContractStore,
+    private val templateStore: TemplateStore,
+    private val gitHub: BBranchGitHubPort,
+    private val tokenSource: GitHubTokenSource,
+    private val identity: TaskIdentityGenerator,
+    private val validator: ContractValidator = ContractValidator(),
+    private val clock: () -> Long = { System.currentTimeMillis() },
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(TaskSetupUiState())
+
+    /**
+     * The state the wizard draws.
+     *
+     * The state is shared with [SharingStarted.Eagerly], because the draft has to be in
+     * the store of the ViewModel from the first moment, also while no screen observes it:
+     * the wizard writes the draft on every change, and the screen may come back to it
+     * later.
+     */
+    val uiState: StateFlow<TaskSetupUiState> = _state.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = TaskSetupUiState(),
+    )
+
+    private val _token = MutableStateFlow("")
+
+    /**
+     * The GitHub token of the operator.
+     *
+     * The token is held in this dedicated stream and in the token source of the provider
+     * adapter. It is never written into a draft, never persisted and never part of
+     * [uiState] (spec v3, section 8.7).
+     */
+    val token: StateFlow<String> = _token.asStateFlow()
+
+    /** The drafts that have to be written. The channel keeps the last one. */
+    private val saves = Channel<TaskSetupDraft>(Channel.CONFLATED)
+
+    init {
+        viewModelScope.launch {
+            for (draft in saves) {
+                runCatching { draftStore.save(draft) }
+                    .onFailure { failure ->
+                        report(SetupFailure("DRAFT_NOT_SAVED", "The draft could not be saved: " + failure.message))
+                    }
+            }
+        }
+    }
+
+    /**
+     * Opens the wizard.
+     *
+     * @param draftId the draft to resume, or null to start a new one.
+     */
+    fun start(draftId: String?) {
+        viewModelScope.launch {
+            val existing = draftId?.let { id -> draftStore.load(id) }
+            val draft = existing ?: newDraft()
+            val published = publishedStore.load(draft.id)
+            _state.value = _state.value.copy(
+                draft = draft,
+                step = savedStateHandle.get<String>(KEY_STEP)?.let { name ->
+                    SetupStep.entries.firstOrNull { it.wireName == name }
+                } ?: draft.step,
+                published = published,
+                loaded = true,
+                notice = SetupNotice.DRAFT_SAVED,
+                failure = null,
+            )
+            refreshLists()
+            recompute()
+            saves.trySend(draft)
+        }
+    }
+
+    /** Records the GitHub token of the operator. The token is never persisted. */
+    fun onTokenChanged(value: String) {
+        _token.value = value
+        tokenSource.setToken(value)
+        recompute()
+    }
+
+    /** Records the repository the operator typed, in the owner/name form. */
+    fun onRepositoryChanged(value: String) = update { it.copy(repository = value) }
+
+    /** Records the title the operator typed. */
+    fun onTitleChanged(value: String) = update { it.copy(title = value) }
+
+    /** Records the objective the operator typed. */
+    fun onObjectiveChanged(value: String) = update { it.copy(objective = value) }
+
+    /** Records the time the agent may take. */
+    fun onExecutionDurationChanged(value: String) = update { draft ->
+        val seconds = value.trim().toIntOrNull() ?: draft.executionMaxDurationSeconds
+        draft.copy(executionMaxDurationSeconds = seconds.coerceAtLeast(1))
+    }
+
+    /** Records how often the task may be repeated. */
+    fun onMaxAttemptsChanged(value: String) = update { draft ->
+        val attempts = value.trim().toIntOrNull() ?: draft.executionMaxAttempts
+        draft.copy(executionMaxAttempts = attempts.coerceAtLeast(1))
+    }
+
+    /** Opens or closes the advanced section. */
+    fun onAdvancedToggled() = update { it.copy(advancedOpen = !it.advancedOpen) }
+
+    /** Records the raw allowlist of the transport. */
+    fun onTransportAllowedChanged(value: String) = update { draft ->
+        draft.copy(transportAllowed = splitLines(value))
+    }
+
+    /** Records the raw preferred transport. */
+    fun onTransportPreferredChanged(value: String) = update { it.copy(transportPreferred = value.trim()) }
+
+    /** Records the raw order of the transports. */
+    fun onTransportFallbackChanged(value: String) = update { draft ->
+        draft.copy(transportFallbackOrder = splitLines(value))
+    }
+
+    /** Records the raw approved write paths. */
+    fun onApprovedWritePathsChanged(value: String) = update { draft ->
+        draft.copy(approvedWritePaths = splitLines(value))
+    }
+
+    /** Records the raw denied paths. */
+    fun onDeniedPathsChanged(value: String) = update { draft ->
+        draft.copy(deniedPaths = splitLines(value))
+    }
+
+    /**
+     * Starts the draft from a template.
+     *
+     * The template fills the objective, the deliverables and the success criteria. The
+     * title of the operator is kept, so that a template never overwrites what was typed.
+     */
+    fun applyTemplate(templateId: String) {
+        val template = TaskTemplates.find(templateId)
+            ?: _state.value.templates.firstOrNull { it.id == templateId }
+            ?: return
+        update { draft ->
+            draft.copy(
+                templateId = template.id,
+                title = draft.title.ifBlank { template.title },
+                objective = template.objective,
+                successCriteria = template.successCriteria,
+                deliverables = template.deliverables.map { deliverable ->
+                    deliverable.copy(
+                        mediaType = deliverable.mediaType ?: MediaTypeInference.suggest(deliverable.path).mediaType,
+                    )
+                },
+            )
+        }
+        _state.value = _state.value.copy(notice = SetupNotice.TEMPLATE_APPLIED)
+    }
+
+    /** Copies the shape of another draft into this one, under a new identity. */
+    fun copyFromDraft(draftId: String) {
+        viewModelScope.launch {
+            val source = draftStore.load(draftId) ?: return@launch
+            val taskId = identity.newTaskId()
+            update { draft ->
+                draft.copy(
+                    id = taskId,
+                    executionId = identity.newExecutionId(taskId),
+                    templateId = source.templateId,
+                    repository = source.repository,
+                    title = source.title,
+                    objective = source.objective,
+                    successCriteria = source.successCriteria,
+                    deliverables = source.deliverables,
+                    inputs = source.inputs,
+                    capability = source.capability,
+                    step = SetupStep.TASK,
+                    publishedDigest = null,
+                )
+            }
+        }
+    }
+
+    /** Adds a success criterion to the checklist. */
+    fun onSuccessCriterionAdded(text: String) {
+        val value = text.trim()
+        if (value.isEmpty()) {
+            return
+        }
+        update { it.copy(successCriteria = it.successCriteria + value) }
+    }
+
+    /** Replaces a success criterion of the checklist. */
+    fun onSuccessCriterionChanged(index: Int, text: String) = update { draft ->
+        draft.copy(
+            successCriteria = draft.successCriteria.mapIndexed { position, item ->
+                if (position == index) text else item
+            },
+        )
+    }
+
+    /** Removes a success criterion from the checklist. */
+    fun onSuccessCriterionRemoved(index: Int) = update { draft ->
+        draft.copy(successCriteria = draft.successCriteria.filterIndexed { position, _ -> position != index })
+    }
+
+    /**
+     * Adds a file to the list of the deliverables.
+     *
+     * The media type, the validator and the encoding are inferred from the extension of
+     * the path, and the operator may change them afterwards.
+     */
+    fun onDeliverableAdded(path: String) {
+        val value = path.trim()
+        if (value.isEmpty()) {
+            return
+        }
+        val suggestion = MediaTypeInference.suggest(value)
+        update { draft ->
+            draft.copy(
+                deliverables = draft.deliverables + DraftDeliverable(
+                    path = value,
+                    required = true,
+                    mediaType = suggestion.mediaType,
+                    validator = suggestion.validator,
+                    encoding = suggestion.encoding,
+                    maxBytes = suggestion.defaultMaxBytes,
+                ),
+            )
+        }
+    }
+
+    /** Replaces the path of a deliverable and infers the values that follow it again. */
+    fun onDeliverablePathChanged(index: Int, path: String) = update { draft ->
+        val suggestion = MediaTypeInference.suggest(path.trim())
+        draft.copy(
+            deliverables = draft.deliverables.mapIndexed { position, item ->
+                if (position != index) {
+                    item
+                } else {
+                    item.copy(
+                        path = path.trim(),
+                        mediaType = suggestion.mediaType,
+                        validator = suggestion.validator,
+                        encoding = suggestion.encoding,
+                        maxBytes = suggestion.defaultMaxBytes,
+                    )
+                }
+            },
+        )
+    }
+
+    /** Turns the required flag of a deliverable on or off. */
+    fun onDeliverableRequiredChanged(index: Int, required: Boolean) = update { draft ->
+        draft.copy(
+            deliverables = draft.deliverables.mapIndexed { position, item ->
+                if (position == index) item.copy(required = required) else item
+            },
+        )
+    }
+
+    /** Changes the description of a deliverable. */
+    fun onDeliverableDescriptionChanged(index: Int, description: String) = update { draft ->
+        draft.copy(
+            deliverables = draft.deliverables.mapIndexed { position, item ->
+                if (position == index) item.copy(description = description) else item
+            },
+        )
+    }
+
+    /** Changes the media type of a deliverable. */
+    fun onDeliverableMediaTypeChanged(index: Int, mediaType: String) = update { draft ->
+        draft.copy(
+            deliverables = draft.deliverables.mapIndexed { position, item ->
+                if (position == index) item.copy(mediaType = mediaType.trim().takeIf { it.isNotEmpty() }) else item
+            },
+        )
+    }
+
+    /** Changes the validator of a deliverable. */
+    fun onDeliverableValidatorChanged(index: Int, validator: String) = update { draft ->
+        draft.copy(
+            deliverables = draft.deliverables.mapIndexed { position, item ->
+                if (position == index) item.copy(validator = validator.trim().takeIf { it.isNotEmpty() }) else item
+            },
+        )
+    }
+
+    /** Changes the size cap of a deliverable. */
+    fun onDeliverableMaxBytesChanged(index: Int, maxBytes: String) = update { draft ->
+        val bytes = maxBytes.trim().toLongOrNull()?.takeIf { it > 0L }
+        draft.copy(
+            deliverables = draft.deliverables.mapIndexed { position, item ->
+                if (position == index) item.copy(maxBytes = bytes) else item
+            },
+        )
+    }
+
+    /** Removes a deliverable from the list. */
+    fun onDeliverableRemoved(index: Int) = update { draft ->
+        draft.copy(deliverables = draft.deliverables.filterIndexed { position, _ -> position != index })
+    }
+
+    /** Duplicates a deliverable, so that the operator can change the copy. */
+    fun onDeliverableDuplicated(index: Int) = update { draft ->
+        val deliverables = draft.deliverables.toMutableList()
+        if (index in deliverables.indices) {
+            deliverables.add(index + 1, deliverables[index].copy(path = deliverables[index].path + ".copy"))
+        }
+        draft.copy(deliverables = deliverables)
+    }
+
+    /** Moves a deliverable one place up or down in the list. */
+    fun onDeliverableMoved(index: Int, offset: Int) = update { draft ->
+        val deliverables = draft.deliverables.toMutableList()
+        val target = index + offset
+        if (index in deliverables.indices && target in deliverables.indices) {
+            val item = deliverables.removeAt(index)
+            deliverables.add(target, item)
+        }
+        draft.copy(deliverables = deliverables)
+    }
+
+    /** Adds a list of paths, one path per line. */
+    fun onDeliverablesBulkAdded(text: String) {
+        val paths = splitLines(text)
+        if (paths.isEmpty()) {
+            return
+        }
+        update { draft ->
+            val existing = draft.deliverables.map { it.path }.toSet()
+            val added = paths.filter { path -> path !in existing }.map { path ->
+                val suggestion = MediaTypeInference.suggest(path)
+                DraftDeliverable(
+                    path = path,
+                    required = true,
+                    mediaType = suggestion.mediaType,
+                    validator = suggestion.validator,
+                    encoding = suggestion.encoding,
+                    maxBytes = suggestion.defaultMaxBytes,
+                )
+            }
+            draft.copy(deliverables = draft.deliverables + added)
+        }
+    }
+
+    /** Attaches a small text file to the task, as data and not as an instruction. */
+    fun onInputAdded(path: String, content: String) {
+        val value = path.trim()
+        if (value.isEmpty()) {
+            return
+        }
+        update { draft ->
+            draft.copy(
+                inputs = draft.inputs + DraftInput(
+                    id = "input-" + (draft.inputs.size + 1),
+                    path = value,
+                    content = content,
+                    digest = TaskSetupContractBuilder.digestOf(content),
+                ),
+            )
+        }
+    }
+
+    /** Removes an attached input. */
+    fun onInputRemoved(id: String) = update { draft ->
+        draft.copy(inputs = draft.inputs.filter { it.id != id })
+    }
+
+    /** Records what the agent of the operator can do. */
+    fun onCapabilityChanged(capability: AgentCapability) = update { it.copy(capability = capability) }
+
+    /**
+     * Checks the connection to the repository.
+     *
+     * The check says what is missing: that the repository does not exist, that the token
+     * cannot read it or that the token cannot write its contents.
+     */
+    fun testConnection() {
+        val draft = _state.value.draft
+        val reference = draft.repositoryRef
+        if (reference == null) {
+            report(SetupFailure("REPOSITORY_MALFORMED", "Write the repository as owner/name first."))
+            return
+        }
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, failure = null)
+            val access = runCatching { gitHub.checkAccess(RepositoryRef(reference.first, reference.second)) }
+            _state.value = _state.value.copy(
+                busy = false,
+                access = access.getOrNull(),
+                notice = if (access.isSuccess) SetupNotice.CONNECTION_CHECKED else null,
+                failure = access.exceptionOrNull()?.let { failure ->
+                    SetupFailure("CONNECTION_FAILED", "The repository could not be reached: " + failure.message)
+                },
+            )
+            recompute()
+        }
+    }
+
+    /**
+     * Publishes the contract.
+     *
+     * The contract is validated first. A contract with a problem is not published, and the
+     * problems are shown on the step that owns them.
+     */
+    fun publish() {
+        val draft = _state.value.draft
+        val contract = currentContract()
+        val issues = validator.validate(contract)
+        if (issues.isNotEmpty()) {
+            _state.value = _state.value.copy(issues = TaskSetupValidation.issues(draft, _token.value.isNotBlank(), issues))
+            report(SetupFailure("CONTRACT_INVALID", "The contract still has problems. They are shown on their step."))
+            return
+        }
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, failure = null)
+            val published = PublishedContract(
+                taskId = draft.id,
+                repository = draft.repository.trim(),
+                branch = contract.repository.branch,
+                title = draft.title.trim(),
+                contractJson = contract.canonicalJson(),
+                digest = contract.digest(),
+                publishedAtMillis = clock(),
+            )
+            runCatching { publishedStore.save(published) }
+                .onSuccess {
+                    _state.value = _state.value.copy(step = SetupStep.REVIEW)
+                    update { it.copy(publishedDigest = published.digest, step = SetupStep.REVIEW) }
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        published = published,
+                        notice = SetupNotice.CONTRACT_PUBLISHED,
+                    )
+                    refreshLists()
+                }
+                .onFailure { failure ->
+                    _state.value = _state.value.copy(busy = false)
+                    report(SetupFailure("CONTRACT_NOT_PUBLISHED", "The contract could not be published: " + failure.message))
+                }
+        }
+    }
+
+    /** Shows the canonical document of the contract. */
+    fun viewContract() {
+        _state.value = _state.value.copy(contractPreview = currentContract().canonicalJson())
+    }
+
+    /** Hides the canonical document of the contract. */
+    fun hideContract() {
+        _state.value = _state.value.copy(contractPreview = null)
+    }
+
+    /** Saves the shape of the draft as a template of the operator. */
+    fun saveAsTemplate(name: String) {
+        val value = name.trim()
+        if (value.isEmpty()) {
+            report(SetupFailure("TEMPLATE_NAME_MISSING", "Give the template a name before saving it."))
+            return
+        }
+        viewModelScope.launch {
+            val template = TaskTemplate(
+                id = "saved-" + value.lowercase().replace(" ", "-"),
+                name = value,
+                title = _state.value.draft.title,
+                objective = _state.value.draft.objective,
+                deliverables = _state.value.draft.deliverables,
+                successCriteria = _state.value.draft.successCriteria,
+                builtIn = false,
+            )
+            runCatching { templateStore.save(template) }
+                .onSuccess {
+                    _state.value = _state.value.copy(notice = SetupNotice.TEMPLATE_SAVED)
+                    refreshLists()
+                }
+                .onFailure { failure ->
+                    report(SetupFailure("TEMPLATE_NOT_SAVED", "The template could not be saved: " + failure.message))
+                }
+        }
+    }
+
+    /** Removes the draft and closes it. */
+    fun deleteDraft() {
+        val id = _state.value.draft.id
+        viewModelScope.launch {
+            runCatching { draftStore.delete(id) }
+                .onFailure { failure ->
+                    report(SetupFailure("DRAFT_NOT_DELETED", "The draft could not be removed: " + failure.message))
+                }
+            refreshLists()
+        }
+    }
+
+    /** Moves to the next step, when the current step has no problem that blocks it. */
+    fun next() {
+        val state = _state.value
+        val target = state.step.next() ?: return
+        if (!TaskSetupValidation.canLeave(state.issues, state.step)) {
+            report(SetupFailure("STEP_BLOCKED", "Fix the problems of this step before you go on."))
+            return
+        }
+        goTo(target)
+    }
+
+    /** Moves to the previous step. */
+    fun back() {
+        val target = _state.value.step.previous() ?: return
+        goTo(target)
+    }
+
+    /** Moves to a step of the wizard. */
+    fun goTo(step: SetupStep) {
+        savedStateHandle[KEY_STEP] = step.wireName
+        _state.value = _state.value.copy(step = step)
+        update { it.copy(step = step) }
+    }
+
+    /** The contract that the draft describes right now. */
+    fun currentContract(): BuildTaskContract {
+        val state = _state.value
+        val draft = state.draft
+        return TaskSetupContractBuilder.build(
+            draft = draft,
+            executionId = draft.executionId,
+            branch = "bbranch/" + draft.id,
+            baseRevision = state.access?.headSha.orEmpty(),
+        )
+    }
+
+    private fun newDraft(): TaskSetupDraft {
+        val taskId = identity.newTaskId()
+        return TaskSetupDraft(
+            id = taskId,
+            executionId = identity.newExecutionId(taskId),
+            updatedAtMillis = clock(),
+        )
+    }
+
+    private fun update(block: (TaskSetupDraft) -> TaskSetupDraft) {
+        val updated = block(_state.value.draft).copy(updatedAtMillis = clock())
+        _state.value = _state.value.copy(draft = updated)
+        saves.trySend(updated)
+        recompute()
+    }
+
+    private fun recompute() {
+        val state = _state.value
+        val contract = currentContract()
+        val contractIssues = validator.validate(contract)
+        _state.value = state.copy(
+            issues = TaskSetupValidation.issues(state.draft, _token.value.isNotBlank(), contractIssues),
+        )
+    }
+
+    private suspend fun refreshLists() {
+        val drafts = runCatching { draftStore.list() }.getOrDefault(emptyList())
+        val templates = runCatching { templateStore.list() }.getOrDefault(emptyList())
+        _state.value = _state.value.copy(drafts = drafts, templates = templates)
+    }
+
+    private fun report(failure: SetupFailure) {
+        _state.value = _state.value.copy(failure = failure)
+    }
+
+    private fun splitLines(value: String): List<String> =
+        value.split("\n", "\r")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+    companion object {
+        /** The key of the step in the saved state of the screen. */
+        const val KEY_STEP: String = "bbranch_setup_step"
+    }
+}

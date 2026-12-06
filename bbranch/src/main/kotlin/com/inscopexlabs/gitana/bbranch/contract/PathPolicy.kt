@@ -81,16 +81,22 @@ object PathPolicy {
     fun duplicateKey(path: String): String = canonical(path).lowercase()
 
     /**
-     * Reports whether the path lies inside one of the approved roots.
+     * Reports whether the path is one of the approved paths, or lies inside one of them.
      *
-     * An approved root is a directory. A path is inside it when it starts with the root
-     * and the root ends with a separator.
+     * An approved path that ends with a separator is a directory, and every file below it
+     * is approved. Every other approved path is the one exact file, so that the approved
+     * write paths of a task can be exactly the files that the task declares (addendum,
+     * stage 2: the approved write paths are derived narrowly from the deliverables).
      */
     fun isWithinApproved(path: String, approvedWritePaths: List<String>): Boolean {
         val candidate = canonical(path)
         return approvedWritePaths.any { root ->
-            val prefix = canonical(root).let { if (it.endsWith("/")) it else it + "/" }
-            candidate.startsWith(prefix)
+            val normalized = canonical(root)
+            if (normalized.endsWith("/")) {
+                candidate.startsWith(normalized)
+            } else {
+                candidate == normalized
+            }
         }
     }
 

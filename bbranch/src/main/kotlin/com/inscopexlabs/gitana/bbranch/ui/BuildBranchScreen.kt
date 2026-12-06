@@ -61,10 +61,13 @@ import com.inscopexlabs.gitana.bbranch.model.DeliveryState
 fun BuildBranchScreen(
     viewModel: BuildBranchViewModel,
     modifier: Modifier = Modifier,
+    onStartSetup: () -> Unit = {},
+    onOpenDraft: (String) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val form by viewModel.form.collectAsStateWithLifecycle()
     val token by viewModel.token.collectAsStateWithLifecycle()
+    val drafts by viewModel.drafts.collectAsStateWithLifecycle()
     var deleteConfirmationVisible by remember { mutableStateOf(false) }
 
     Column(
@@ -79,6 +82,12 @@ fun BuildBranchScreen(
             text = stringResource(R.string.bbranch_title),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.SemiBold,
+        )
+
+        BuildBranchSetupSection(
+            drafts = drafts,
+            onStartSetup = onStartSetup,
+            onOpenDraft = onOpenDraft,
         )
 
         BuildBranchInputSection(
@@ -156,6 +165,72 @@ fun BuildBranchScreen(
                     }
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun BuildBranchSetupSection(
+    drafts: List<com.inscopexlabs.gitana.bbranch.setup.DraftSummary>,
+    onStartSetup: () -> Unit,
+    onOpenDraft: (String) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.bbranch_setup_home_heading),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            if (drafts.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.bbranch_setup_home_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("bbranch_drafts_empty"),
+                )
+            } else {
+                drafts.forEach { summary ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bbranch_draft_" + summary.id),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = summary.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = summary.repository +
+                                    " — " + summary.step.wireName +
+                                    if (summary.published) {
+                                        " — " + stringResource(R.string.bbranch_setup_home_published)
+                                    } else {
+                                        ""
+                                    },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenDraft(summary.id) },
+                            modifier = Modifier.testTag("bbranch_draft_open_" + summary.id),
+                        ) {
+                            Text(stringResource(R.string.bbranch_setup_home_open))
+                        }
+                    }
+                }
+            }
+            Button(
+                onClick = onStartSetup,
+                modifier = Modifier.testTag("bbranch_start_setup"),
+            ) {
+                Text(stringResource(R.string.bbranch_setup_home_new))
+            }
         }
     }
 }

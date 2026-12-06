@@ -1,0 +1,166 @@
+package com.inscopexlabs.gitana.bbranch.setup
+
+import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
+import com.inscopexlabs.gitana.bbranch.contract.ContractBlock
+import com.inscopexlabs.gitana.bbranch.contract.Deliverable
+import com.inscopexlabs.gitana.bbranch.contract.DeliveryBlock
+import com.inscopexlabs.gitana.bbranch.contract.ExecutionBlock
+import com.inscopexlabs.gitana.bbranch.contract.InputBlock
+import com.inscopexlabs.gitana.bbranch.contract.LimitsBlock
+import com.inscopexlabs.gitana.bbranch.contract.PolicyBlock
+import com.inscopexlabs.gitana.bbranch.contract.RepositoryBlock
+import com.inscopexlabs.gitana.bbranch.contract.TaskBlock
+import com.inscopexlabs.gitana.bbranch.contract.Transport
+import com.inscopexlabs.gitana.bbranch.contract.TransportBlock
+import com.inscopexlabs.gitana.bbranch.contract.sha256Hex
+
+/**
+ * The builder that turns the draft of the operator into the contract of the task.
+ *
+ * The builder is the only place where the plain language of the wizard becomes the
+ * machine readable contract, so that the two can never drift apart (addendum, stage 2).
+ *
+ * Standard 1, Stage 3: every value that the operator did not fill in gets a default that
+ * the specification names, and nothing is ever defaulted silently into a result file.
+ */
+object TaskSetupContractBuilder {
+
+    /** The cap of the whole delivery, when the operator did not set one. */
+    const val DEFAULT_TOTAL_BYTES: Long = 10L * 1024L * 1024L
+
+    /**
+     * Builds the contract of the draft.
+     *
+     * @param draft the draft of the operator.
+     * @param executionId the identity of this execution attempt.
+     * @param branch the branch that the task will use.
+     * @param baseRevision the commit the branch will be cut from.
+     */
+    fun build(
+        draft: TaskSetupDraft,
+        executionId: String,
+        branch: String,
+        baseRevision: String,
+    ): BuildTaskContract {
+        val repository = draft.repositoryRef
+        return BuildTaskContract(
+            contract = ContractBlock(),
+            task = TaskBlock(
+                taskId = draft.id,
+                executionId = executionId,
+                attempt = 1,
+                title = draft.title.trim(),
+                objective = draft.objective.trim(),
+                successCriteria = draft.successCriteria.map { it.trim() }.filter { it.isNotEmpty() },
+            ),
+            repository = RepositoryBlock(
+                provider = "github",
+                repository = draft.repository.trim(),
+                branch = branch,
+                baseRevision = baseRevision,
+                templateRevision = TEMPLATE_REVISION,
+            ),
+            inputs = draft.inputs.map { input ->
+                InputBlock(
+                    id = input.id,
+                    path = input.path.trim(),
+                    mediaType = "text/plain",
+                    trust = input.trust,
+                    digest = input.digest ?: digestOf(input.content),
+                )
+            },
+            policy = PolicyBlock(
+                approvedWritePaths = approvedWritePaths(draft),
+                deniedPaths = draft.deniedPaths.ifEmpty { PolicyBlock.DEFAULT_DENIED_PATHS },
+            ),
+            execution = ExecutionBlock(
+                maxDurationSeconds = draft.executionMaxDurationSeconds,
+                maxAttempts = draft.executionMaxAttempts,
+            ),
+            delivery = DeliveryBlock(
+                mode = "outputs_only",
+                transport = transport(draft),
+                requiredArtifacts = draft.deliverables.map { deliverable ->
+                    Deliverable(
+                        path = deliverable.path.trim(),
+                        mediaType = deliverable.mediaType,
+                        required = deliverable.required,
+                        encoding = deliverable.encoding,
+                        validation = listOfNotNull(deliverable.validator),
+                        maxBytes = deliverable.maxBytes,
+                        description = deliverable.description.trim(),
+                    )
+                },
+                limits = LimitsBlock(maxTotalBytes = DEFAULT_TOTAL_BYTES),
+                archiveBeforeCleanup = true,
+            ),
+        )
+    }
+
+    /**
+     * The approved write paths of the task.
+     *
+     * The paths are derived from the declared deliverables and from nothing else, so that
+     * the agent may write the files of the task and nothing more. An approved path that
+     * ends with a separator is a directory, and every other approved path is the one
+     * exact file.
+     */
+    fun approvedWritePaths(draft: TaskSetupDraft): List<String> =
+        if (draft.approvedWritePaths.isNotEmpty()) {
+            draft.approvedWritePaths.map { it.trim() }.filter { it.isNotEmpty() }
+        } else {
+            draft.deliverables
+                .map { it.path.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        }
+
+    /**
+     * The transport that the answer of the operator allows.
+     *
+     * An agent that runs git may push the files itself, and it may also answer with a
+     * structured text envelope. An agent that can only reply with text may only answer
+     * with an envelope. An operator who does not know gets both, and the prompt is written
+     * for the text path, because that is the path that always works (addendum, stage 2).
+     */
+    fun transport(draft: TaskSetupDraft): TransportBlock {
+        if (draft.transportAllowed.isNotEmpty()) {
+            return TransportBlock(
+                allowed = draft.transportAllowed,
+                preferred = draft.transportPreferred.ifEmpty { draft.transportAllowed.first() },
+                fallbackOrder = draft.transportFallbackOrder.ifEmpty { draft.transportAllowed },
+            )
+        }
+        return when (draft.capability) {
+            AgentCapability.RUNS_GIT -> TransportBlock(
+                allowed = listOf(Transport.GIT_PUSH, Transport.STRUCTURED_TEXT_V1),
+                preferred = Transport.GIT_PUSH,
+                fallbackOrder = listOf(Transport.GIT_PUSH, Transport.STRUCTURED_TEXT_V1),
+            )
+
+            AgentCapability.TEXT_ONLY -> TransportBlock(
+                allowed = listOf(Transport.STRUCTURED_TEXT_V1),
+                preferred = Transport.STRUCTURED_TEXT_V1,
+                fallbackOrder = listOf(Transport.STRUCTURED_TEXT_V1),
+            )
+
+            AgentCapability.UNSURE -> TransportBlock(
+                allowed = listOf(Transport.GIT_PUSH, Transport.STRUCTURED_TEXT_V1),
+                preferred = Transport.STRUCTURED_TEXT_V1,
+                fallbackOrder = listOf(Transport.STRUCTURED_TEXT_V1, Transport.GIT_PUSH),
+            )
+
+            AgentCapability.WRITES_FILES -> TransportBlock(
+                allowed = listOf(Transport.STRUCTURED_TEXT_V1),
+                preferred = Transport.STRUCTURED_TEXT_V1,
+                fallbackOrder = listOf(Transport.STRUCTURED_TEXT_V1),
+            )
+        }
+    }
+
+    /** The digest of the content of an input. */
+    fun digestOf(content: String): String = sha256Hex(content.toByteArray(Charsets.UTF_8))
+
+    /** The revision of the layout of the task files that this Gitana writes. */
+    const val TEMPLATE_REVISION: String = "bbranch-task-layout/1.1"
+}

@@ -6,6 +6,13 @@ import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubClient
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.setup.FilePublishedContractStore
+import com.inscopexlabs.gitana.bbranch.setup.FileTaskSetupDraftStore
+import com.inscopexlabs.gitana.bbranch.setup.FileTemplateStore
+import com.inscopexlabs.gitana.bbranch.setup.PublishedContractStore
+import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraftStore
+import com.inscopexlabs.gitana.bbranch.setup.TaskSetupViewModel
+import com.inscopexlabs.gitana.bbranch.setup.TemplateStore
 import com.inscopexlabs.gitana.bbranch.storage.ArtifactStore
 import com.inscopexlabs.gitana.bbranch.storage.FileArtifactStore
 import com.inscopexlabs.gitana.bbranch.storage.FileTaskRecordStore
@@ -65,6 +72,21 @@ class BuildBranchGraph(
         dispatcher = dispatcher,
     )
 
+    private val drafts: TaskSetupDraftStore = FileTaskSetupDraftStore(
+        rootDirectory = File(appContext.filesDir, "bbranch"),
+        dispatcher = dispatcher,
+    )
+
+    private val publishedContracts: PublishedContractStore = FilePublishedContractStore(
+        rootDirectory = File(appContext.filesDir, "bbranch"),
+        dispatcher = dispatcher,
+    )
+
+    private val templates: TemplateStore = FileTemplateStore(
+        rootDirectory = File(appContext.filesDir, "bbranch"),
+        dispatcher = dispatcher,
+    )
+
     /** The coordinator that owns the workflow of the POC. */
     val coordinator: BuildBranchCoordinator = BuildBranchCoordinator(
         gitHub = gitHub,
@@ -87,5 +109,22 @@ class BuildBranchGraph(
         coordinator = coordinator,
         tokenSource = tokenSource,
         clipboard = clipboard,
+        draftStore = drafts,
+    )
+
+    /**
+     * Builds the ViewModel of the guided setup.
+     *
+     * @param savedStateHandle the saved state of the screen, so that the step of the
+     * wizard survives the process death of the app.
+     */
+    fun buildTaskSetupViewModel(savedStateHandle: SavedStateHandle): TaskSetupViewModel = TaskSetupViewModel(
+        savedStateHandle = savedStateHandle,
+        draftStore = drafts,
+        publishedStore = publishedContracts,
+        templateStore = templates,
+        gitHub = gitHub,
+        tokenSource = tokenSource,
+        identity = identity,
     )
 }

@@ -1,0 +1,130 @@
+package com.inscopexlabs.gitana.bbranch.setup
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.SavedStateHandle
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/**
+ * Standard 2, Stage 5: the critical flow of the wizard is covered by a Compose UI test.
+ * The wizard is driven through the screen, the way the operator walks through it.
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+@OptIn(ExperimentalCoroutinesApi::class)
+class TaskSetupScreenTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val provider = FakeGitHubPort()
+    private val drafts = InMemoryTaskSetupDraftStore()
+    private val published = InMemoryPublishedContractStore()
+    private val templates = InMemoryTemplateStore()
+    private val identity = FakeIdentityGenerator()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun viewModel() = TaskSetupViewModel(
+        savedStateHandle = SavedStateHandle(),
+        draftStore = drafts,
+        publishedStore = published,
+        templateStore = templates,
+        gitHub = provider,
+        tokenSource = InMemoryGitHubTokenSource(),
+        identity = identity,
+    )
+
+    @Test
+    fun `the wizard opens on the repository step`() {
+        composeRule.setContent {
+            TaskSetupScreen(viewModel = viewModel())
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_repository_field").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_test_connection").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `the operator walks through the steps to the deliverables`() {
+        val viewModel = viewModel()
+        composeRule.setContent {
+            TaskSetupScreen(viewModel = viewModel)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_repository_field").performScrollTo().performTextInput("acme/widgets")
+        composeRule.onNodeWithTag("bbranch_setup_token_field").performScrollTo().performTextInput("ghp_secret")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_objective_field").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().performTextInput("Add the greeting")
+        composeRule.onNodeWithTag("bbranch_setup_objective_field").performScrollTo().performTextInput("Write the service.")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_issue_NO_DELIVERABLES").performScrollTo().assertIsDisplayed()
+        assertTrue(viewModel.uiState.value.issues.any { it.step == SetupStep.DELIVERABLES })
+    }
+
+    @Test
+    fun `a file that is added is shown in the deliverables step`() {
+        val viewModel = viewModel()
+        composeRule.setContent {
+            TaskSetupScreen(viewModel = viewModel)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_repository_field").performScrollTo().performTextInput("acme/widgets")
+        composeRule.onNodeWithTag("bbranch_setup_token_field").performScrollTo().performTextInput("ghp_secret")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().performTextInput("Add the greeting")
+        composeRule.onNodeWithTag("bbranch_setup_objective_field").performScrollTo().performTextInput("Write the service.")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_new_path_field").performScrollTo().performTextInput("src/main/kotlin/Hello.kt")
+        composeRule.onNodeWithTag("bbranch_setup_add_file_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_deliverable_path_0").performScrollTo().assertIsDisplayed()
+        assertTrue(viewModel.uiState.value.draft.deliverables.size == 1)
+    }
+}

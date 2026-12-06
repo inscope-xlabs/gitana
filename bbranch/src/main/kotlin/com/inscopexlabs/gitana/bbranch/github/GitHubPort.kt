@@ -68,6 +68,15 @@ interface BBranchGitHubPort {
      * Reports whether [branch] still exists.
      */
     suspend fun branchExists(repository: RepositoryRef, branch: String): Boolean
+
+    /**
+     * Checks whether the token of the operator may work in the repository.
+     *
+     * The check answers the questions of the first step of the setup: does the repository
+     * exist, is it private, may the token read it and may the token write its contents
+     * (addendum, stage 2).
+     */
+    suspend fun checkAccess(repository: RepositoryRef): RepositoryAccess
 }
 
 /**
