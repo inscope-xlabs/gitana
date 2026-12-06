@@ -159,6 +159,37 @@ class InMemoryGitHubPort(
         )
     }
 
+    override suspend fun createBlob(repository: RepositoryRef, content: ByteArray): String =
+        "blob-" + shaOf(content)
+
+    override suspend fun createTree(
+        repository: RepositoryRef,
+        baseTreeSha: String,
+        entries: List<TreeEntry>,
+    ): String = "tree-" + entries.joinToString(",") { it.path + ":" + it.sha }
+
+    override suspend fun createCommit(
+        repository: RepositoryRef,
+        message: String,
+        treeSha: String,
+        parents: List<String>,
+    ): String = "commit-" + shaOf(message.toByteArray(Charsets.UTF_8))
+
+    override suspend fun updateRef(repository: RepositoryRef, branch: String, sha: String): Boolean {
+        branches[branch] = sha
+        return true
+    }
+
+    override suspend fun readAuthenticatedUser(): String = "operator"
+
+    override suspend fun readCommitTree(repository: RepositoryRef, sha: String): String = "tree-" + sha
+
+    override suspend fun compareChanges(
+        repository: RepositoryRef,
+        base: String,
+        head: String,
+    ): List<ChangedFile> = emptyList()
+
     private fun requireBranch(branch: String) {
         if (!branches.containsKey(branch)) {
             throw NoSuchElementException("The branch does not exist: " + branch)

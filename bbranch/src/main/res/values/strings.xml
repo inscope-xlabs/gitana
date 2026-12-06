@@ -196,5 +196,22 @@
     <string name="bbranch_delivery_preview">Preview</string>
     <string name="bbranch_delivery_correction">Build the correction prompt</string>
     <string name="bbranch_delivery_commit">Commit to branch</string>
+    <string name="bbranch_state_heading">The state of the task</string>
+    <string name="bbranch_state_execution">Execution</string>
+    <string name="bbranch_state_delivery">Delivery</string>
+    <string name="bbranch_state_repository">Repository</string>
+    <string name="bbranch_attestation_heading">How this arrived</string>
+    <string name="bbranch_attestation_unverified">The agent id is the one the answer declared. It was not verified.</string>
+    <string name="bbranch_attestation_commit">Commit</string>
+    <string name="bbranch_delivery_collect">Collect the files</string>
+    <string name="bbranch_delivery_delete_branch">Delete the task branch</string>
+    <string name="bbranch_delivery_delete_blocked">The branch may only be deleted after the collected files were verified on the device.</string>
+    <string name="bbranch_tier_a_refresh">Check the changes of the agent</string>
+    <string name="bbranch_setup_notice_delivery_committed">The delivery was committed to the branch in one commit.</string>
+    <string name="bbranch_setup_notice_archive_verified">The collected files were verified on the device.</string>
+    <string name="bbranch_setup_notice_archive_not_verified">The collected files could not be verified. The branch stays.</string>
+    <string name="bbranch_setup_notice_branch_deleted">Collected — branch deleted. The files remain on the device.</string>
+    <string name="bbranch_setup_notice_tier_a_accepted">The changes of the agent passed the policy of the task.</string>
+    <string name="bbranch_setup_notice_tier_a_refused">The changes of the agent broke the policy of the task.</string>
 </resources>
 
