@@ -594,6 +594,10 @@ operator. Opening the bare current link consumes nothing.
 > - Two concurrent deliveries of the same capability forward exactly one (`claimDelivery` / `releaseDelivery`).
 > Acceptance checks for E9 are Standard 2, Stage 5 work and are **not** delivered by this pass.
 >
+> **Navigation adapter (5 December 2026): Standard 1 implemented; acceptance pending.** `RelayNavigationPump` and
+> `RelayNavigationAdapter` carry a `nav_command` to the E6, E7 and E8 parts and the request pipeline, and return the
+> `nav_reply`. The operator can start a relay session in the app. See the [design note](relay-adapter-design.md).
+>
 **E9. Verification** *(NOT_STARTED)* (XGN-20 §12, XGN-30). Prove no content or query strings are stored or logged, offline fails fast,
 and two concurrent deliveries forward exactly one. Probe each target chat app's fetch tool for composed query strings
 before enabling agent-written content for it.
@@ -628,6 +632,11 @@ before enabling agent-written content for it.
 > relay never starts (RTB-29). `TransportBinding` holds what one transport is built from; `localBinding` and
 > `relayBinding` come from the same bridge, access gate, policy engine and policy source, and the local listener is
 > built from `localBinding`.
+>
+> **Update 5 December 2026:** the navigation adapter now exists and is wired into `BridgeGraph`
+> ([design note](relay-adapter-design.md)); it also reconciles the two places that issue relay links. The two points
+> below that say otherwise describe the state on 2 December. Open points are IR-008 to IR-012 in the
+> [Issues Register](issues-register.md). It has not run against a deployed relay or a device.
 >
 > Not done, and why:
 > - **F3 and F4 were listed as not started here; both are now Standard 1.** F3 binds the Keystore-backed vault as

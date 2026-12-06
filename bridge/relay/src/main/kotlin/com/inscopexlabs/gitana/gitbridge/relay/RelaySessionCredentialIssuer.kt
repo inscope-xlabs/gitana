@@ -5,7 +5,6 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialIssue
 import com.inscopexlabs.gitana.gitbridge.core.ports.SessionCredential
 import com.inscopexlabs.gitana.gitbridge.core.ports.SessionCredentialIssuer
-import java.net.URI
 
 /**
  * Standard 1 – Stage 1: issues the Path B capability and builds the session URL.
@@ -39,11 +38,8 @@ class RelaySessionCredentialIssuer(
 
     private fun issueChecked(sessionExpiresAtMillis: Long): CredentialIssue {
         val config = configProvider()
-        if (config.validate() !is RelayConfigValidation.Valid) {
-            return CredentialIssue.Failed("The relay is not configured.", retryable = false)
-        }
-        // The connect URL was validated as `wss` with a host and no user information.
-        val authority = URI(config.connectUrl).rawAuthority
+        val linkBase = RelayNavigationLinks.base(config)
+            ?: return CredentialIssue.Failed("The relay is not configured.", retryable = false)
         val lifetime = minOf(
             sessionExpiresAtMillis - clock.nowMillis(),
             RelayClient.DEFAULT_CAPABILITY_LIFETIME_MILLIS,
@@ -55,7 +51,7 @@ class RelaySessionCredentialIssuer(
                 CredentialIssue.Issued(
                     SessionCredential(
                         secret = capability.value,
-                        handover = "https://$authority$NAVIGATION_PATH?t=${capability.value}",
+                        handover = linkBase + capability.value,
                         expiresAtMillis = capability.expiresAtMillis,
                     ),
                 )
@@ -63,10 +59,5 @@ class RelaySessionCredentialIssuer(
             is RelayCapabilityResult.Failed ->
                 CredentialIssue.Failed("The relay did not take the registration.", retryable = true)
         }
-    }
-
-    private companion object {
-        /** The navigation route of the relay service (plan task E1). */
-        const val NAVIGATION_PATH = "/gitana/nav/v1/s"
     }
 }

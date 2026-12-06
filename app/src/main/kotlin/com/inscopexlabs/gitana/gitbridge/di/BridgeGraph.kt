@@ -33,6 +33,7 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.GitHubReadBackPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.RepositoryInfoPort
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRegistry
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRevokeListener
+import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRoutePort
 import com.inscopexlabs.gitana.gitbridge.core.session.ChannelQualificationService
 import com.inscopexlabs.gitana.gitbridge.core.session.DraftCommandService
 import com.inscopexlabs.gitana.gitbridge.core.session.DraftDropListener
@@ -41,6 +42,7 @@ import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemoryTaskRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.LocalBearerIssuer
 import com.inscopexlabs.gitana.gitbridge.core.session.PlanChannel
+import com.inscopexlabs.gitana.gitbridge.core.session.RelayNavigationAdapter
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionAccessGate
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionBootstrapper
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionEndListener
@@ -60,11 +62,15 @@ import com.inscopexlabs.gitana.gitbridge.local.LocalDiagnostics
 import com.inscopexlabs.gitana.gitbridge.local.LocalListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalServer
 import com.inscopexlabs.gitana.gitbridge.local.limits.LocalLimits
+import com.inscopexlabs.gitana.gitbridge.relay.RelayCapabilityResult
 import com.inscopexlabs.gitana.gitbridge.relay.RelayClient
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConfig
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConfigValidation
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConnectionManager
 import com.inscopexlabs.gitana.gitbridge.relay.RelayCredentialSource
+import com.inscopexlabs.gitana.gitbridge.relay.RelayEnvelopeMapper
+import com.inscopexlabs.gitana.gitbridge.relay.RelayNavigationLinks
+import com.inscopexlabs.gitana.gitbridge.relay.RelayNavigationPump
 import com.inscopexlabs.gitana.gitbridge.relay.RelaySessionCredentialIssuer
 import com.inscopexlabs.gitana.gitbridge.relay.SecureRelayRandom
 import com.inscopexlabs.gitana.gitbridge.selftest.SelfTestRunner
@@ -88,6 +94,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -445,6 +452,35 @@ class BridgeGraph(
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
         // S6: when a session ends or is paused, its undispatched requests are cancelled.
         sessionService.addEndListener(UndispatchedRequestCanceller(service, serviceScope))
+    }
+
+    /**
+     * Serves navigation commands from the relay over the same sessions, drafts, gate and request
+     * pipeline as every other path (plan Phase E; `docs/x31/relay-adapter-design.md`). The pump
+     * is the one consumer of the relay's events.
+     */
+    private val relayNavigationAdapter = RelayNavigationAdapter(
+        sessions = sessionService,
+        gate = sessionAccessGate,
+        capabilities = capabilityRegistry,
+        commands = draftCommandService,
+        bridge = bridgeService,
+        routes = CapabilityRoutePort { capability, expiresAtMillis ->
+            relayClient.registerCapabilityValue(capability, expiresAtMillis) is RelayCapabilityResult.Registered
+        },
+        linkBase = { RelayNavigationLinks.base(activeRelayConfig.get()) },
+        clock = clock,
+    )
+
+    init {
+        sessionService.addEndListener(relayNavigationAdapter)
+        val pump = RelayNavigationPump(
+            mapper = RelayEnvelopeMapper(clock = clock),
+            nextOutboundSeq = relayClient::nextOutboundSeq,
+            send = relayClient::send,
+            handle = relayNavigationAdapter::handle,
+        )
+        serviceScope.launch { pump.run(relayConnectionManager.events()) }
     }
 
     /** Builds one transport's view of the shared graph (F1). Nothing here is created per transport. */

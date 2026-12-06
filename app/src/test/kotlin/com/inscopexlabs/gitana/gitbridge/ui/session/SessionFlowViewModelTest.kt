@@ -24,6 +24,7 @@ class SessionFlowViewModelTest {
         var state = SessionStateView("sess-1", "AWAITING_PIN", 9_000L, "123456", false)
         var open: FlowResult<SessionStateView?> = FlowResult.Ok(null)
         val calls = mutableListOf<String>()
+        var draftedOverRelay: Boolean? = null
 
         private val plan = PlanView(
             "task-1", "example-org/sandbox", "main", "agent/task-1", "tasks/task-1",
@@ -31,7 +32,9 @@ class SessionFlowViewModelTest {
         )
 
         override suspend fun submitTask(entry: TaskEntry): FlowResult<String> { calls += "submit"; return submit }
-        override suspend fun draftPlan(taskId: String): FlowResult<PlanView> { calls += "draft"; return FlowResult.Ok(plan) }
+        override suspend fun draftPlan(taskId: String, overRelay: Boolean): FlowResult<PlanView> {
+            calls += "draft"; draftedOverRelay = overRelay; return FlowResult.Ok(plan.copy(overRelay = overRelay))
+        }
         override suspend fun approvePlan(taskId: String, digest: String): FlowResult<PlanView> {
             calls += "approve:$digest"; return FlowResult.Ok(plan)
         }
@@ -76,6 +79,17 @@ class SessionFlowViewModelTest {
         assertEquals("digest-1", state.plan?.digest)
         assertFalse(state.planApproved)
         assertEquals(listOf("submit", "draft"), port.calls)
+    }
+
+    @Test
+    fun `the plan is drafted for the path the operator chose`() {
+        val port = FakePort()
+        val vm = SessionFlowViewModel(port)
+
+        vm.submitTask(entry.copy(overRelay = true))
+
+        assertEquals(true, port.draftedOverRelay)
+        assertTrue(vm.uiState.value.plan?.overRelay == true)
     }
 
     @Test
