@@ -80,6 +80,7 @@ dependencies {
   implementation(project(":bridge:local"))
   implementation(project(":bridge:relay"))
   implementation(project(":task:contract"))
+  implementation(project(":bbranch"))
 
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)

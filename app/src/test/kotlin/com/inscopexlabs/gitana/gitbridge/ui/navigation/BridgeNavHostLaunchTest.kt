@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.inscopexlabs.gitana.bbranch.di.BuildBranchGraph
 import com.inscopexlabs.gitana.gitbridge.R
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalDecider
 import com.inscopexlabs.gitana.gitbridge.approval.PendingApprovalSnapshot
@@ -113,6 +114,8 @@ class BridgeNavHostLaunchTest {
                     serviceHealth = MutableStateFlow(ServiceHealth()),
                     serviceControl = control,
                     clipboardCopier = SensitiveClipboardCopier { _, _ -> true },
+                    // The real graph: with no stored task it reads no network and no vault.
+                    buildBranchGraph = BuildBranchGraph(ApplicationProvider.getApplicationContext<Context>()),
                 )
             }
         }
@@ -155,6 +158,14 @@ class BridgeNavHostLaunchTest {
         composeRule.onNodeWithTag("nav_audit_tab").performClick()
 
         composeRule.onNodeWithTag("audit_clear_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the build branch tab is reachable`() {
+        launch()
+        composeRule.onNodeWithTag("nav_bbranch_tab").performClick()
+
+        composeRule.onNodeWithTag("bbranch_screen").assertIsDisplayed()
     }
 
     @Test

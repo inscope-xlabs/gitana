@@ -37,3 +37,6 @@ include(
 
 // Framework-wide contracts, independent of any bridge component.
 include(":task:contract")
+
+// Build Branch is a module of this application, not an application of its own.
+include(":bbranch")

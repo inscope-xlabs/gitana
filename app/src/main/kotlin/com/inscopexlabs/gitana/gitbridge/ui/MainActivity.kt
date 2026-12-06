@@ -31,11 +31,12 @@ class MainActivity : ComponentActivity() {
         // The manifest declares BridgeApplication, so the graph is present. When
         // it is not, the screen stays empty rather than showing an approvals
         // list that no coordinator would ever resolve.
-        val graph = (application as? BridgeApplication)?.bridgeGraph
+        val host = application as? BridgeApplication
+        val graph = host?.bridgeGraph
         val copier = AndroidSensitiveClipboardCopier(this)
         setContent {
             BridgeTheme {
-                if (graph != null) {
+                if (host != null && graph != null) {
                     BridgeNavHost(
                         approvalDecider = graph.approvalCoordinator,
                         auditPort = GraphAuditPort(graph),
@@ -44,6 +45,7 @@ class MainActivity : ComponentActivity() {
                         serviceHealth = graph.bridgeServiceController.health,
                         serviceControl = AndroidServiceControl(this),
                         clipboardCopier = copier,
+                        buildBranchGraph = host.buildBranchGraph,
                     )
                 }
             }
