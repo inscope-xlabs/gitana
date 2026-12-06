@@ -166,5 +166,22 @@
     <string name="bbranch_setup_notice_template">The template was applied to the task.</string>
     <string name="bbranch_setup_notice_template_saved">The template was saved.</string>
     <string name="bbranch_setup_notice_contract">The contract was published and frozen.</string>
+    <string name="bbranch_setup_provision">Provision the branch</string>
+    <string name="bbranch_setup_provision_help">The branch is created, the contract, the task sheet and the inputs are written onto it, and every file is read back.</string>
+    <string name="bbranch_setup_provisioned_heading">The task branch</string>
+    <string name="bbranch_setup_state_label">Execution</string>
+    <string name="bbranch_setup_base_commit">Base commit</string>
+    <string name="bbranch_setup_template_revision">Task file layout</string>
+    <string name="bbranch_setup_deliverable_checklist">Deliverables</string>
+    <string name="bbranch_setup_copy_instructions">Copy agent instructions</string>
+    <string name="bbranch_setup_share_instructions">Share</string>
+    <string name="bbranch_setup_mark_started">Mark agent started</string>
+    <string name="bbranch_setup_mark_working">The agent is working</string>
+    <string name="bbranch_setup_prompt_preview">Agent instructions</string>
+    <string name="bbranch_setup_branch_link">Open branch on GitHub</string>
+    <string name="bbranch_setup_notice_task_provisioned">The task branch is ready. Copy the agent instructions and give them to the agent.</string>
+    <string name="bbranch_setup_notice_instructions_copied">The agent instructions were copied to the clipboard.</string>
+    <string name="bbranch_setup_notice_instructions_shared">The agent instructions were handed to another application.</string>
+    <string name="bbranch_setup_notice_agent_started">The agent was marked as started.</string>
 </resources>
 

@@ -11,7 +11,12 @@ import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.RepositoryAccess
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
+import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
+import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
+import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
+import com.inscopexlabs.gitana.bbranch.ui.BuildBranchShare
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,6 +44,18 @@ enum class SetupNotice {
 
     /** The contract was published and frozen. */
     CONTRACT_PUBLISHED,
+
+    /** The task branch was provisioned from the frozen contract. */
+    TASK_PROVISIONED,
+
+    /** The agent instructions were copied to the clipboard. */
+    INSTRUCTIONS_COPIED,
+
+    /** The agent instructions were handed to another application. */
+    INSTRUCTIONS_SHARED,
+
+    /** The agent confirmed that it started. */
+    AGENT_STARTED,
 }
 
 /**
@@ -68,6 +85,7 @@ data class SetupFailure(
  * @property failure the last failure, when there was one.
  * @property contractPreview the canonical document of the contract, when it is shown.
  * @property published the contract that was published, when it was published.
+ * @property provisioned the task after the branch was provisioned.
  * @property loaded true when the draft was read.
  */
 data class TaskSetupUiState(
@@ -82,6 +100,7 @@ data class TaskSetupUiState(
     val failure: SetupFailure? = null,
     val contractPreview: String? = null,
     val published: PublishedContract? = null,
+    val provisioned: ProvisionedTask? = null,
     val loaded: Boolean = false,
 )
 
@@ -112,6 +131,9 @@ class TaskSetupViewModel(
     private val tokenSource: GitHubTokenSource,
     private val identity: TaskIdentityGenerator,
     private val validator: ContractValidator = ContractValidator(),
+    private val provisioner: ContractProvisioner? = null,
+    private val clipboard: BuildBranchClipboard? = null,
+    private val share: BuildBranchShare? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
 
@@ -545,6 +567,109 @@ class TaskSetupViewModel(
                     report(SetupFailure("CONTRACT_NOT_PUBLISHED", "The contract could not be published: " + failure.message))
                 }
         }
+    }
+
+    /**
+     * Provisions the task branch from the frozen contract.
+     *
+     * The provisioning creates the branch, writes the contract, the task sheet and the
+     * attached inputs onto it, and reads every file back (addendum, stage 3).
+     */
+    fun provision() {
+        val worker = provisioner ?: return
+        val draft = _state.value.draft
+        val contract = currentContract()
+        val issues = validator.validate(contract)
+        if (issues.isNotEmpty()) {
+            _state.value = _state.value.copy(
+                issues = TaskSetupValidation.issues(draft, _token.value.isNotBlank(), issues),
+            )
+            report(SetupFailure("CONTRACT_INVALID", "The contract still has problems. They are shown on their step."))
+            return
+        }
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, failure = null)
+            val inputs = draft.inputs.associate { input -> input.path to input.content }
+            runCatching { worker.provision(contract, inputs) }
+                .onSuccess { task ->
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        provisioned = task,
+                        notice = SetupNotice.TASK_PROVISIONED,
+                    )
+                }
+                .onFailure { failure ->
+                    _state.value = _state.value.copy(busy = false)
+                    report(
+                        SetupFailure(
+                            "TASK_NOT_PROVISIONED",
+                            "The task branch could not be provisioned: " + failure.message,
+                        ),
+                    )
+                }
+        }
+    }
+
+    /**
+     * Copies the instructions for the agent to the clipboard.
+     *
+     * The instructions are handed over, so the execution stands at `submitted` until the
+     * operator marks the agent as started.
+     */
+    fun copyInstructions() {
+        val task = _state.value.provisioned ?: return
+        val board = clipboard ?: return
+        if (board.copy(task.prompt)) {
+            _state.value = _state.value.copy(
+                provisioned = task.copy(state = ProvisioningState.SUBMITTED),
+                notice = SetupNotice.INSTRUCTIONS_COPIED,
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "INSTRUCTIONS_NOT_COPIED",
+                    "The agent instructions could not be copied to the clipboard.",
+                ),
+            )
+        }
+    }
+
+    /** Hands the instructions for the agent to another application. */
+    fun shareInstructions() {
+        val task = _state.value.provisioned ?: return
+        val board = share ?: return
+        if (board.share(task.title, task.prompt)) {
+            _state.value = _state.value.copy(
+                provisioned = task.copy(state = ProvisioningState.SUBMITTED),
+                notice = SetupNotice.INSTRUCTIONS_SHARED,
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "INSTRUCTIONS_NOT_SHARED",
+                    "The agent instructions could not be handed to another application.",
+                ),
+            )
+        }
+    }
+
+    /**
+     * Marks the agent as started.
+     *
+     * The execution stands at `accepted` after the agent confirmed that it started, and
+     * at `running` after the operator marked it as working.
+     */
+    fun markAgentStarted() {
+        val task = _state.value.provisioned ?: return
+        val next = when (task.state) {
+            ProvisioningState.PROVISIONED, ProvisioningState.SUBMITTED -> ProvisioningState.ACCEPTED
+            ProvisioningState.ACCEPTED -> ProvisioningState.RUNNING
+            else -> task.state
+        }
+        _state.value = _state.value.copy(
+            provisioned = task.copy(state = next),
+            notice = SetupNotice.AGENT_STARTED,
+        )
     }
 
     /** Shows the canonical document of the contract. */

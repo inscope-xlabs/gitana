@@ -1,0 +1,74 @@
+package com.inscopexlabs.gitana.bbranch.provision
+
+import com.inscopexlabs.gitana.bbranch.contract.ContractFixtures
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Standard 2, Stage 5: the instructions for the agent are covered, because the shape of
+ * the envelope is what the intake of the delivery checks later.
+ */
+class AgentHandoffPromptBuilderTest {
+
+    @Test
+    fun `the instructions of an agent that pushes name the branch and the paths`() {
+        val contract = ContractFixtures.valid()
+
+        val prompt = AgentHandoffPromptBuilder.buildForGitAgent(contract)
+
+        assertTrue(prompt.contains("bbranch/task-abc123"))
+        assertTrue(prompt.contains("acme/widgets"))
+        assertTrue(prompt.contains("src/main/kotlin/Hello.kt"))
+        assertTrue(prompt.contains("You may not merge"))
+        assertTrue(prompt.contains("delete the branch"))
+    }
+
+    @Test
+    fun `the instructions of a text agent carry the envelope with the paths of the task`() {
+        val contract = ContractFixtures.withThreeDeliverables()
+
+        val prompt = AgentHandoffPromptBuilder.buildForTextAgent(contract)
+
+        assertTrue(prompt.contains(AgentHandoffPromptBuilder.ENVELOPE_BEGIN))
+        assertTrue(prompt.contains(AgentHandoffPromptBuilder.ENVELOPE_END))
+        assertTrue(prompt.contains("--- FILE src/main/kotlin/Hello.kt ---"))
+        assertTrue(prompt.contains("--- FILE docs/notes.md ---"))
+        assertTrue(prompt.contains("--- FILE config/hello.yaml ---"))
+        assertTrue(prompt.contains("contract_digest: " + contract.digest()))
+        assertTrue(prompt.contains("Reply with the envelope below and with nothing else"))
+    }
+
+    @Test
+    fun `the envelope of the instructions names the task and the manifest`() {
+        val contract = ContractFixtures.valid()
+
+        val skeleton = AgentHandoffPromptBuilder.envelopeSkeleton(contract)
+
+        assertTrue(skeleton.contains("contract: build-task"))
+        assertTrue(skeleton.contains("contract_version: 1.1"))
+        assertTrue(skeleton.contains("task_id: task-abc123"))
+        assertTrue(skeleton.contains("execution_id: exec-def456"))
+        assertTrue(skeleton.contains("\"manifest\"") || skeleton.contains("manifest:"))
+        assertTrue(skeleton.contains("\"path\":\"src/main/kotlin/Hello.kt\""))
+    }
+
+    @Test
+    fun `the instructions of a text agent say that the hashes are optional`() {
+        val contract = ContractFixtures.valid()
+
+        val prompt = AgentHandoffPromptBuilder.buildForTextAgent(contract)
+
+        assertTrue(prompt.contains("optional"))
+        assertTrue(prompt.contains("sha256"))
+    }
+
+    @Test
+    fun `the instructions never carry a token`() {
+        val contract = ContractFixtures.valid()
+
+        val prompt = AgentHandoffPromptBuilder.build(contract, false)
+
+        assertTrue(!prompt.contains("ghp_"))
+        assertTrue(!prompt.contains("token"))
+    }
+}
