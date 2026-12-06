@@ -82,7 +82,8 @@ class BridgeNavHostLaunchTest {
 
     private class IdleSession : SessionFlowPort {
         override suspend fun submitTask(entry: TaskEntry): FlowResult<String> = FlowResult.Failed("unused")
-        override suspend fun draftPlan(taskId: String): FlowResult<PlanView> = FlowResult.Failed("unused")
+        override suspend fun draftPlan(taskId: String, overRelay: Boolean): FlowResult<PlanView> =
+            FlowResult.Failed("unused")
         override suspend fun approvePlan(taskId: String, digest: String): FlowResult<PlanView> = FlowResult.Failed("unused")
         override suspend fun discardPlan(taskId: String): FlowResult<Unit> = FlowResult.Failed("unused")
         override suspend fun bootstrap(taskId: String): FlowResult<BootstrapView> = FlowResult.Failed("unused")

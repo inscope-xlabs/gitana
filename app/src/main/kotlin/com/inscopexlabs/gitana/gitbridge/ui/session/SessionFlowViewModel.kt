@@ -14,6 +14,8 @@ data class TaskEntry(
     val repository: String,
     val title: String,
     val objective: String,
+    /** True when the agent will reach this session through the relay instead of this device. */
+    val overRelay: Boolean = false,
 )
 
 /** The plan the operator reviews. It is a display copy; approval is made against [digest]. */
@@ -27,6 +29,7 @@ data class PlanView(
     val readablePaths: List<String>,
     val lifetimeSeconds: Long,
     val digest: String,
+    val overRelay: Boolean = false,
 )
 
 /** A branch created and a task file committed, shown as bootstrap status. */
@@ -58,7 +61,7 @@ sealed class FlowResult<out T> {
 /** Everything the session screens need from the bridge, behind one seam so it can be faked. */
 interface SessionFlowPort {
     suspend fun submitTask(entry: TaskEntry): FlowResult<String>
-    suspend fun draftPlan(taskId: String): FlowResult<PlanView>
+    suspend fun draftPlan(taskId: String, overRelay: Boolean): FlowResult<PlanView>
     suspend fun approvePlan(taskId: String, digest: String): FlowResult<PlanView>
     suspend fun discardPlan(taskId: String): FlowResult<Unit>
     suspend fun bootstrap(taskId: String): FlowResult<BootstrapView>
@@ -112,7 +115,7 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
         if (showOpenSession()) return@launchBusy
         when (val submitted = port.submitTask(entry)) {
             is FlowResult.Failed -> fail(submitted.message)
-            is FlowResult.Ok -> when (val drafted = port.draftPlan(submitted.value)) {
+            is FlowResult.Ok -> when (val drafted = port.draftPlan(submitted.value, entry.overRelay)) {
                 is FlowResult.Failed -> fail(drafted.message)
                 is FlowResult.Ok -> _uiState.update {
                     it.copy(

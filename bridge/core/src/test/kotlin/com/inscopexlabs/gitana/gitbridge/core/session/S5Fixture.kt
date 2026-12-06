@@ -39,6 +39,7 @@ import com.inscopexlabs.gitana.task.contract.TaskBoundary
 import com.inscopexlabs.gitana.task.contract.TaskCore
 import com.inscopexlabs.gitana.task.contract.TaskDeliverable
 import com.inscopexlabs.gitana.task.contract.Verification
+import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertTrue
 
 internal const val REPO = "example-org/sandbox"
@@ -54,7 +55,11 @@ internal val PlanChannel.transport: TransportKind
  * The real S1, S2, S4 and S5 objects over fakes for the repository, the relay issuer, GitHub and
  * the operator's approval.
  */
-internal class S5Fixture(private val channel: PlanChannel) {
+internal class S5Fixture(
+    private val channel: PlanChannel,
+    private val relaySecret: String = "relay-capability",
+    scope: CoroutineScope? = null,
+) {
     val clock = TestClock(1_000_000L)
 
     var policy: PolicyConfig = PolicyConfig.default().withChanges(
@@ -76,7 +81,12 @@ internal class S5Fixture(private val channel: PlanChannel) {
 
     private val relayIssuer = object : SessionCredentialIssuer {
         override fun issue(sessionExpiresAtMillis: Long): CredentialIssue = CredentialIssue.Issued(
-            SessionCredential("relay-capability", "https://relay.invalid/session", sessionExpiresAtMillis),
+            SessionCredential(
+                relaySecret,
+                "https://relay.invalid/session",
+                // A relay link lapses long before its session does (XGN-29).
+                minOf(sessionExpiresAtMillis, clock.nowMillis() + CapabilityRegistry.DEFAULT_LIFETIME_MILLIS),
+            ),
         )
     }
 
@@ -123,10 +133,11 @@ internal class S5Fixture(private val channel: PlanChannel) {
             clock = clock,
         ),
         clock = clock,
+        scope = scope,
     )
 
     /** A session the operator has approved, bootstrapped (stood in for by its receipt) and paired. */
-    suspend fun open(maxMutations: Int = PlanLimits.MAX_MUTATIONS): OpenSession {
+    suspend fun open(maxMutations: Int = PlanLimits.MAX_MUTATIONS, pair: Boolean = true): OpenSession {
         val task = intake.submit(GeneralTaskContract(taskCore()))
         assertTrue("$task", task is TaskIntakeResult.Accepted)
         val drafted = plans.draft(
@@ -144,8 +155,10 @@ internal class S5Fixture(private val channel: PlanChannel) {
         val created = sessions.create(receipt)
         assertTrue("$created", created is SessionResult.Created)
         created as SessionResult.Created
-        val paired = sessions.confirmPairing(created.session.id)
-        assertTrue("$paired", paired is SessionResult.Updated)
+        if (pair) {
+            val paired = sessions.confirmPairing(created.session.id)
+            assertTrue("$paired", paired is SessionResult.Updated)
+        }
         return OpenSession(created.session.id, created.credential.secret)
     }
 

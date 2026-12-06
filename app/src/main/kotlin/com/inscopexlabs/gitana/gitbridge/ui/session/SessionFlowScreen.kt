@@ -7,21 +7,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,6 +76,7 @@ private fun TaskEntryForm(busy: Boolean, onSubmit: (TaskEntry) -> Unit) {
     var repository by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
     var objective by rememberSaveable { mutableStateOf("") }
+    var overRelay by rememberSaveable { mutableStateOf(false) }
     val complete = taskId.isNotBlank() && repository.isNotBlank() && title.isNotBlank() && objective.isNotBlank()
 
     Text(stringResource(R.string.session_task_entry_help))
@@ -103,8 +108,19 @@ private fun TaskEntryForm(busy: Boolean, onSubmit: (TaskEntry) -> Unit) {
         minLines = 3,
         modifier = Modifier.fillMaxWidth().testTag("task_objective_field"),
     )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = overRelay, role = Role.Switch, onValueChange = { overRelay = it })
+            .testTag("task_relay_switch"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.session_task_over_relay), modifier = Modifier.weight(1f))
+        Switch(checked = overRelay, onCheckedChange = null)
+    }
     Button(
-        onClick = { onSubmit(TaskEntry(taskId, repository, title, objective)) },
+        onClick = { onSubmit(TaskEntry(taskId, repository, title, objective, overRelay)) },
         enabled = complete && !busy,
         modifier = Modifier.fillMaxWidth().testTag("task_submit_button"),
     ) { Text(stringResource(R.string.session_task_submit)) }
@@ -116,6 +132,10 @@ private fun PlanReview(state: SessionFlowUiState, viewModel: SessionFlowViewMode
     Card(modifier = Modifier.fillMaxWidth().testTag("plan_card")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(stringResource(R.string.session_plan_heading), fontWeight = FontWeight.SemiBold)
+            Text(
+                stringResource(if (plan.overRelay) R.string.session_plan_over_relay else R.string.session_plan_on_device),
+                modifier = Modifier.testTag("plan_channel"),
+            )
             Text("Repository: ${plan.repository}")
             Text("Base branch: ${plan.baseBranch}")
             Text("Task branch: ${plan.taskBranch}")

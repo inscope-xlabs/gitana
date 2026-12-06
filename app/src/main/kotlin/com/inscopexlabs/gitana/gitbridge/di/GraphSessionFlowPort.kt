@@ -3,11 +3,14 @@ package com.inscopexlabs.gitana.gitbridge.di
 import com.inscopexlabs.gitana.gitbridge.core.session.BootstrapConflict
 import com.inscopexlabs.gitana.gitbridge.core.session.BootstrapReceipt
 import com.inscopexlabs.gitana.gitbridge.core.session.BootstrapResult
+import com.inscopexlabs.gitana.gitbridge.core.session.PlanChannel
+import com.inscopexlabs.gitana.gitbridge.core.session.PlanOptions
 import com.inscopexlabs.gitana.gitbridge.core.session.Session
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlan
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionPlanResult
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionResult
 import com.inscopexlabs.gitana.gitbridge.core.session.TaskIntakeResult
+import com.inscopexlabs.gitana.gitbridge.relay.RelayConnectionState
 import com.inscopexlabs.gitana.gitbridge.ui.session.BootstrapView
 import com.inscopexlabs.gitana.gitbridge.ui.session.FlowResult
 import com.inscopexlabs.gitana.gitbridge.ui.session.HandoverView
@@ -70,8 +73,15 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
         }
     }
 
-    override suspend fun draftPlan(taskId: String): FlowResult<PlanView> =
-        planResult(graph.sessionPlanService.draft(taskId))
+    override suspend fun draftPlan(taskId: String, overRelay: Boolean): FlowResult<PlanView> {
+        // Checked before anything is planned: a relay session cannot be started without the
+        // connection, and by then the task branch would already have been created.
+        if (overRelay && graph.relayConnectionManager.state.value !is RelayConnectionState.Connected) {
+            return FlowResult.Failed("The relay is not connected. Check Setup, start the bridge and try again.")
+        }
+        val options = PlanOptions(channel = if (overRelay) PlanChannel.RELAY else PlanChannel.LOCAL)
+        return planResult(graph.sessionPlanService.draft(taskId, options))
+    }
 
     override suspend fun approvePlan(taskId: String, digest: String): FlowResult<PlanView> =
         planResult(graph.sessionPlanService.approve(taskId, digest))
@@ -168,6 +178,7 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
         readablePaths = plan.readablePaths,
         lifetimeSeconds = plan.lifetimeSeconds,
         digest = plan.digest,
+        overRelay = plan.channel == PlanChannel.RELAY,
     )
 
     private fun view(session: Session) = SessionStateView(

@@ -27,6 +27,9 @@
     <string name="session_task_repository">Repository (owner/name)</string>
     <string name="session_task_title">Title</string>
     <string name="session_task_objective">Objective</string>
+    <string name="session_task_over_relay">The agent connects over the relay</string>
+    <string name="session_plan_over_relay">Agent connects: over the relay</string>
+    <string name="session_plan_on_device">Agent connects: on this device</string>
     <string name="session_task_submit">Review plan</string>
     <string name="session_plan_heading">Session plan</string>
     <string name="session_plan_approve">Approve and start</string>

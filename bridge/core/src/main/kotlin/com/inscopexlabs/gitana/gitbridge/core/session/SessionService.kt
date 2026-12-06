@@ -47,6 +47,9 @@ data class PairingAlert(
 )
 
 /** Whether a presented credential may act. Only [Active] permits anything. */
+/** A session found by the credential it was issued with. */
+internal data class IssuedLink(val session: Session, val expiresAtMillis: Long)
+
 sealed class SessionAccess {
     data class Active(val session: Session) : SessionAccess()
     data class Refused(val errorCode: ErrorCode) : SessionAccess()
@@ -455,6 +458,22 @@ class SessionService(
         } catch (e: Exception) {
             SessionAccess.Refused(ErrorCode.INTERNAL)
         }
+
+    /** The session whose stored credential is [secret], with the time that credential lapses. */
+    internal fun relayLink(secret: String): IssuedLink? {
+        if (secret.isEmpty()) return null
+        val presented = sha256(secret)
+        val match = sessions.all().firstOrNull {
+            it.session.grant.channel == PlanChannel.RELAY &&
+                it.credentialHash?.let { hash -> MessageDigest.isEqual(hash, presented) } == true
+        } ?: return null
+        val record = live(match.session.id) ?: return null
+        val lapsed = record.session.state.terminal || clock.nowMillis() >= record.credentialExpiresAtMillis
+        return if (lapsed) null else IssuedLink(record.session, record.credentialExpiresAtMillis)
+    }
+
+    /** The record of a session as it stands now, in any state, for the navigation adapter. */
+    internal fun snapshot(sessionId: String): SessionRecord? = live(sessionId)
 
     private fun access(secret: String, channel: PlanChannel): SessionAccess {
         if (secret.isEmpty()) return SessionAccess.Refused(ErrorCode.AUTH_FAILED)

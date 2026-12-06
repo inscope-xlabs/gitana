@@ -22,6 +22,13 @@ this register records what is known to be missing, deviating or unfinished.
 | [IR-005](#ir-005-a-live-session-outlives-a-voided-plan-approval) | A live session outlives a voided plan approval | S2, S4, S5 | Outstanding work | Open | 4 December 2026 |
 | [IR-006](#ir-006-the-plan-review-screen-omits-fields-the-approval-covers) | The plan review screen omits fields the approval covers | S2, F5 | Outstanding work | Open | 4 December 2026 |
 | [IR-007](#ir-007-formal-acceptance-testing-for-phase-s-is-pending) | Formal acceptance testing for Phase S is pending | S1 to S6 | Outstanding work | Open | 4 December 2026 |
+| [IR-008](#ir-008-the-relay-refuses-the-identical-retry-before-the-phone-sees-it) | The relay refuses the identical retry before the phone sees it | E2, E8 | Defect | Open | 5 December 2026 |
+| [IR-009](#ir-009-agent-written-content-cannot-be-enabled-in-the-app) | Agent-written content cannot be enabled in the app | E7, E9 | Outstanding work | Open | 5 December 2026 |
+| [IR-010](#ir-010-a-moved-head-or-file-is-not-checked-for-relay-writes) | A moved head or file is not checked for relay writes | E7 | Deviation | Open | 5 December 2026 |
+| [IR-011](#ir-011-limits-of-the-relay-navigation-adapter) | Limits of the relay navigation adapter | E, G1, G2 | Outstanding work | Open | 5 December 2026 |
+| [IR-012](#ir-012-the-approval-of-o5-and-o6-is-recorded-inconsistently) | The approval of O5 and O6 is recorded inconsistently | A11, E | Outstanding work | Open | 5 December 2026 |
+| [IR-013](#ir-013-saved-resource-limits-are-not-applied) | Saved resource limits are not applied | F1 | Defect | Open | 5 December 2026 |
+| [IR-014](#ir-014-phase-f-work-still-open) | Phase F work still open | F3, F4, F5 | Outstanding work | Open | 5 December 2026 |
 
 ## Entries
 
@@ -75,7 +82,7 @@ this register records what is known to be missing, deviating or unfinished.
 - **Requirement:** plan task S5: one test per rule on both paths, with the same gate on the Phase D local routes.
 - **Current state:** the rule and lifecycle tests of [pull request #58](https://github.com/inscope-xlabs/gitana/pull/58) run the real gate and bridge service with the local and relay channels.
   The local HTTP route tests use `FakeAgentAuthenticator`, so no test sends an HTTP request through the real gate. No
-  code consumes relay request frames yet, so there is no relay route to test.
+  code consumes relay request frames. The relay navigation route (5 December 2026) uses the real gate in its tests.
 - **Impact:** a wiring mistake between a transport and the gate would not be caught by the S5 tests.
 - **Proposed path:** first, a `bridge:local` test that builds a real session and calls the routes with its bearer,
   covering a permitted read, an out-of-scope request and a revoked session. It can be done now. Then, when relay
@@ -104,10 +111,11 @@ this register records what is known to be missing, deviating or unfinished.
 - **Requirement:** v2 §8.5 (`RTB-D19`): the operator approves the plan on the device; approval is bound to a digest of
   the whole plan.
 - **Current state:** the review screen shows repository, branches, task directory, operations, readable paths and
-  lifetime. It does not show the task revision, channel, steps or limits, which the digest also covers.
-- **Impact:** the operator approves values they were not shown. The app currently drafts with default options, so they
-  are the defaults.
-- **Proposed path:** add the four fields to `PlanView` and the review card, with a screen test.
+  lifetime, and since 5 December 2026 the channel. It does not show the task revision, steps or limits, which the digest
+  also covers.
+- **Impact:** the operator approves values they were not shown. The app drafts steps and limits with default options, so
+  those are the defaults.
+- **Proposed path:** add the remaining three fields to `PlanView` and the review card, with a screen test.
 - **Decision needed:** none.
 - **Closes when:** every digested field is shown or derivable from what is shown, and tested.
 
@@ -124,3 +132,83 @@ this register records what is known to be missing, deviating or unfinished.
   run them, and record the outcome in the plan. S5 and S2 can start once their pull requests are merged.
 - **Decision needed:** who performs and records acceptance, and which checks must be made on a device.
 - **Closes when:** an acceptance outcome is recorded for each of S1 to S6.
+
+### IR-008: The relay refuses the identical retry before the phone sees it
+
+- **Requirement:** plan task E8: a byte-identical retry within 90 seconds returns the reply cached on the phone.
+- **Current state:** the phone caches the reply. The Worker keeps one active capability hash per device, so registering
+  the next link removes the used one, and the relay refuses the retry itself.
+- **Impact:** an agent whose fetch tool repeats a request, or loses a reply, cannot recover the new link. The operator
+  has to start again.
+- **Proposed path:** the Worker keeps the previous hash for 90 seconds, forwards a request on it to the phone, and
+  drops it after that. The phone already decides between a retry and reuse. Tests in `relay/worker`.
+- **Decision needed:** approval to change the Worker, and to deploy it.
+- **Closes when:** an identical retry returns the cached reply through a deployed relay.
+
+### IR-009: Agent-written content cannot be enabled in the app
+
+- **Requirement:** plan tasks E7 and E9: agent-written content is off by default and opted in per session, only for chat
+  apps that pass E9; the sample task session opts in.
+- **Current state:** the gate is fail-closed. `ChannelQualificationService` records probe results, but no screen records
+  them or binds a session to a chat app. So `write_file` and `create_pull_request` are refused on relay sessions.
+- **Impact:** the relay path can read and list, but cannot complete the write-to-pull-request task of G2.
+- **Proposed path:** either (a) an app screen where the operator records the probe results for a named chat app and
+  binds a session to it, keeping the gate as specified; or (b) a per-session operator override for the proof of
+  concept, clearly marked on the approval screen. (a) follows the plan; (b) departs from it.
+- **Decision needed:** (a) or (b). (b) needs the owner's explicit approval.
+- **Closes when:** the decided route is implemented and tested.
+
+### IR-010: A moved head or file is not checked for relay writes
+
+- **Requirement:** plan task E7: `preview` records the current file and branch head; a moved head or file fails the write.
+- **Current state:** `DraftCommandService` accepts a target-state port, but the app supplies none, and the relay adapter
+  refuses `expected_file_sha`.
+- **Impact:** a change made on the task branch between preview and dispatch is not detected by this check.
+- **Proposed path:** supply the port from the GitHub adapter, and carry the recorded file SHA into the write request.
+- **Decision needed:** none.
+- **Closes when:** a test shows a moved head and a changed file each fail a relay write.
+
+### IR-011: Limits of the relay navigation adapter
+
+- **Requirement:** plan Phase E and tasks G1 and G2.
+- **Current state:** long file content is cut off with no paging; a link lives 10 minutes and `status` does not renew it;
+  ending a session does not tell the relay to drop its link (the phone refuses it); suspension after reuse raises no
+  notification of its own; the adapter has not run against a deployed relay or a device.
+- **Impact:** large files cannot be read in full, and a slow agent can lose its link.
+- **Proposed path:** run G1 first and order the other points by what it shows.
+- **Decision needed:** Cloudflare deployment and device operations for G1.
+- **Closes when:** G1 has run and each point is fixed or accepted.
+
+### IR-012: The approval of O5 and O6 is recorded inconsistently
+
+- **Requirement:** plan task A11.
+- **Current state:** [`merged-plan.md`](merged-plan.md) records O5 and O6 as approved on 29 November 2026. The header of
+  [`proposals-o5-o6.md`](proposals-o5-o6.md) says "draft, not approved", and
+  [`owner-decisions-2026-11-29.md`](owner-decisions-2026-11-29.md) says the fields are to be drafted for approval. The
+  code on both sides follows the proposal.
+- **Impact:** the relay frame fields may not be approved.
+- **Proposed path:** the owner confirms the proposal, and the header is updated; or corrects the plan.
+- **Decision needed:** whether O5 and O6 are approved as proposed.
+- **Closes when:** the three documents agree.
+
+### IR-013: Saved resource limits are not applied
+
+- **Requirement:** plan task F1; resource limits are part of the operator's policy.
+- **Current state:** `BridgeGraph` reads `resourceLimits` when it is constructed, before `loadPolicyConfig` has loaded the
+  saved policy, so the parts built from it use the defaults.
+- **Impact:** limits the operator saved have no effect on those parts, also after a restart.
+- **Proposed path:** have those parts read the active limits when they need them, or load the policy before building them.
+- **Decision needed:** whether a saved change must apply at once or after a restart.
+- **Closes when:** a saved limit takes effect as decided, with a test.
+
+### IR-014: Phase F work still open
+
+- **Requirement:** plan tasks F3, F4 and F5.
+- **Current state:** the F3 encryption fix has not been confirmed on a device or emulator, because JVM tests cannot use
+  Android Keystore. The audit screen's port is synchronous and the database allows main-thread queries, to be assessed under
+  Standard 2 with formal acceptance of F4. The F5 approval preview shows the new content, size and digest, not a line difference from the current file.
+- **Impact:** F3 to F5 cannot be accepted yet.
+- **Proposed path:** store and read a token on a device; make the audit port suspending in the Standard 2 pass; add the
+  line difference with the file read used for IR-010.
+- **Decision needed:** who runs the device check.
+- **Closes when:** each point is done and recorded in the plan.

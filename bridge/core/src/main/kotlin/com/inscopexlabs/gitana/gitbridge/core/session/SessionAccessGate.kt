@@ -44,6 +44,18 @@ class SessionAccessGate(
                 AgentAccess.Granted(SessionGuard(access.session.id, sessions, policy))
             is SessionAccess.Refused -> AgentAccess.Refused(access.errorCode)
         }
+
+    /**
+     * The guard for a relay session that the navigation adapter has identified by one of its
+     * rolling links. The adapter validates the link against the phone's capability registry first;
+     * the guard still checks the session's state, grant and budget on every use.
+     */
+    internal fun navigationGuard(sessionId: String): RequestGuard? =
+        if (sessions.snapshot(sessionId)?.session?.grant?.channel == PlanChannel.RELAY) {
+            SessionGuard(sessionId, sessions, policy)
+        } else {
+            null
+        }
 }
 
 /**
