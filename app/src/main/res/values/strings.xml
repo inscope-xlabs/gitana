@@ -42,6 +42,7 @@
     <string name="session_new_task">New task</string>
     <string name="nav_setup">Setup</string>
     <string name="nav_audit">Audit</string>
+    <string name="nav_bbranch">Build Branch</string>
 
     <!-- Approvals -->
     <string name="approvals_title">Pending Approvals</string>
