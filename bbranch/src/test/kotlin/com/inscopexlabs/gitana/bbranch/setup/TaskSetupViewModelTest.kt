@@ -320,6 +320,47 @@ class TaskSetupViewModelTest {
     }
 
     @Test
+    fun `the delivery is checked against the frozen contract`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Add the greeting")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+        val contract = viewModel.currentContract()
+
+        viewModel.onDeliveryTextChanged(envelopeOf(contract))
+        viewModel.validateDelivery()
+
+        val outcome = viewModel.uiState.value.deliveryOutcome
+        assertNotNull(outcome)
+        assertTrue(outcome!!.accepted)
+        assertEquals(1, outcome.files.size)
+    }
+
+    @Test
+    fun `a refused delivery offers a correction prompt`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Add the greeting")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+        val contract = viewModel.currentContract()
+
+        viewModel.onDeliveryTextChanged(envelopeOf(contract).replace("hello", "hello {"))
+        viewModel.validateDelivery()
+        viewModel.buildCorrectionPrompt()
+
+        val outcome = viewModel.uiState.value.deliveryOutcome
+        assertNotNull(outcome)
+        assertTrue(!outcome!!.accepted)
+        assertNotNull(viewModel.uiState.value.correctionPrompt)
+    }
+
+    @Test
     fun `a template that the operator saves comes back`() = runTest {
         val viewModel = viewModel()
         viewModel.start(null)
@@ -331,6 +372,27 @@ class TaskSetupViewModelTest {
         assertEquals("My greeting", templates.list()[0].name)
         assertEquals("Add the greeting", templates.list()[0].title)
     }
+}
+
+/**
+ * The envelope of a delivery that matches the contract.
+ */
+private fun envelopeOf(contract: com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract): String {
+    val path = contract.delivery.requiredArtifacts[0].path
+    val manifest = "{\"files\":[{\"path\":\"" + path + "\",\"media_type\":\"text/plain\"}]}"
+    return listOf(
+        "--- BEGIN GITANA DELIVERY v1 ---",
+        "contract: " + contract.contract.name,
+        "contract_version: " + contract.contract.version,
+        "contract_digest: " + contract.digest(),
+        "task_id: " + contract.task.taskId,
+        "execution_id: " + contract.task.executionId,
+        "manifest: " + manifest,
+        "--- FILE " + path + " ---",
+        "hello",
+        "--- END FILE " + path + " ---",
+        "--- END GITANA DELIVERY v1 ---",
+    ).joinToString("\n")
 }
 
 /**

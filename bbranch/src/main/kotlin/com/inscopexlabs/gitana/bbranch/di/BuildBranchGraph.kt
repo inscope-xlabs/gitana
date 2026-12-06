@@ -24,8 +24,10 @@ import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
 import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.ui.AndroidBuildBranchClipboard
+import com.inscopexlabs.gitana.bbranch.ui.AndroidBuildBranchClipboardReader
 import com.inscopexlabs.gitana.bbranch.ui.AndroidBuildBranchShare
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
+import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboardReader
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchShare
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
@@ -48,6 +50,7 @@ class BuildBranchGraph(
     context: Context,
     private val clipboard: BuildBranchClipboard = AndroidBuildBranchClipboard(context),
     private val share: BuildBranchShare = AndroidBuildBranchShare(context),
+    private val clipboardReader: BuildBranchClipboardReader = AndroidBuildBranchClipboardReader(context),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
@@ -146,5 +149,6 @@ class BuildBranchGraph(
         provisioner = provisioner,
         clipboard = clipboard,
         share = share,
+        clipboardReader = clipboardReader,
     )
 }
