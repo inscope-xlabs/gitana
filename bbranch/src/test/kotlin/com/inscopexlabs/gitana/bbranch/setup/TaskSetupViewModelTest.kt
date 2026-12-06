@@ -8,6 +8,9 @@ import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.RepositoryAccess
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
+import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,6 +58,13 @@ class TaskSetupViewModelTest {
         gitHub = provider,
         tokenSource = tokenSource,
         identity = identity,
+        provisioner = ContractProvisioner(
+            gitHub = provider,
+            journal = InMemoryOperationJournal(),
+            identity = identity,
+        ),
+        clipboard = { true },
+        share = { _, _ -> true },
     )
 
     @Test
@@ -251,6 +261,62 @@ class TaskSetupViewModelTest {
         assertEquals("Add the greeting", copy.uiState.value.draft.title)
         assertEquals(1, copy.uiState.value.draft.deliverables.size)
         assertTrue(copy.uiState.value.draft.id != "task-1")
+    }
+
+    @Test
+    fun `the task branch is provisioned from the frozen contract`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Add the greeting")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+
+        viewModel.provision()
+
+        val provisioned = viewModel.uiState.value.provisioned
+        assertNotNull(provisioned)
+        assertEquals("bbranch/task-1", provisioned!!.branch)
+        assertEquals(ProvisioningState.PROVISIONED, provisioned.state)
+        assertEquals(64, provisioned.contractDigest.length)
+        assertTrue(provider.branches.containsKey("bbranch/task-1"))
+        assertTrue(provider.files.keys.any { it.endsWith("/TASK.md") })
+    }
+
+    @Test
+    fun `the instructions are copied and the execution stands at submitted`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Add the greeting")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+        viewModel.provision()
+
+        viewModel.copyInstructions()
+
+        assertEquals(ProvisioningState.SUBMITTED, viewModel.uiState.value.provisioned?.state)
+        assertEquals(SetupNotice.INSTRUCTIONS_COPIED, viewModel.uiState.value.notice)
+    }
+
+    @Test
+    fun `the agent is marked as started and then as working`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Add the greeting")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+        viewModel.provision()
+
+        viewModel.markAgentStarted()
+        assertEquals(ProvisioningState.ACCEPTED, viewModel.uiState.value.provisioned?.state)
+
+        viewModel.markAgentStarted()
+        assertEquals(ProvisioningState.RUNNING, viewModel.uiState.value.provisioned?.state)
     }
 
     @Test

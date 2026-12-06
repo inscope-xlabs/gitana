@@ -6,6 +6,9 @@ import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubClient
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
+import com.inscopexlabs.gitana.bbranch.provision.FileOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
 import com.inscopexlabs.gitana.bbranch.setup.FilePublishedContractStore
 import com.inscopexlabs.gitana.bbranch.setup.FileTaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.setup.FileTemplateStore
@@ -21,7 +24,9 @@ import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
 import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.ui.AndroidBuildBranchClipboard
+import com.inscopexlabs.gitana.bbranch.ui.AndroidBuildBranchShare
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
+import com.inscopexlabs.gitana.bbranch.ui.BuildBranchShare
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchRecovery
@@ -42,6 +47,7 @@ import java.io.File
 class BuildBranchGraph(
     context: Context,
     private val clipboard: BuildBranchClipboard = AndroidBuildBranchClipboard(context),
+    private val share: BuildBranchShare = AndroidBuildBranchShare(context),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
@@ -87,6 +93,17 @@ class BuildBranchGraph(
         dispatcher = dispatcher,
     )
 
+    private val journal: OperationJournal = FileOperationJournal(
+        rootDirectory = File(appContext.filesDir, "bbranch"),
+        dispatcher = dispatcher,
+    )
+
+    private val provisioner: ContractProvisioner = ContractProvisioner(
+        gitHub = gitHub,
+        journal = journal,
+        identity = identity,
+    )
+
     /** The coordinator that owns the workflow of the POC. */
     val coordinator: BuildBranchCoordinator = BuildBranchCoordinator(
         gitHub = gitHub,
@@ -126,5 +143,8 @@ class BuildBranchGraph(
         gitHub = gitHub,
         tokenSource = tokenSource,
         identity = identity,
+        provisioner = provisioner,
+        clipboard = clipboard,
+        share = share,
     )
 }

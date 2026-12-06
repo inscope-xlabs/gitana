@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,6 +19,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.inscopexlabs.gitana.bbranch.R
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
+import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
+import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTaskSection
 import com.inscopexlabs.gitana.bbranch.setup.PublishedContract
 import com.inscopexlabs.gitana.bbranch.setup.SetupIssue
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraft
@@ -37,9 +40,15 @@ fun ReviewStep(
     published: PublishedContract?,
     contractPreview: String?,
     busy: Boolean,
+    provisioned: ProvisionedTask?,
     onViewContract: () -> Unit,
     onHideContract: () -> Unit,
     onPublish: () -> Unit,
+    onProvision: () -> Unit,
+    onCopyInstructions: () -> Unit,
+    onShareInstructions: () -> Unit,
+    onMarkAgentStarted: () -> Unit,
+    onOpenBranch: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -110,6 +119,28 @@ fun ReviewStep(
             ) {
                 Text(stringResource(R.string.bbranch_setup_publish))
             }
+            Text(
+                text = stringResource(R.string.bbranch_setup_provision_help),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = onProvision,
+                enabled = !busy,
+                modifier = Modifier.testTag("bbranch_setup_provision_button"),
+            ) {
+                Text(stringResource(R.string.bbranch_setup_provision))
+            }
+        }
+
+        provisioned?.let { task ->
+            ProvisionedTaskSection(
+                task = task,
+                onCopyInstructions = onCopyInstructions,
+                onShareInstructions = onShareInstructions,
+                onMarkAgentStarted = onMarkAgentStarted,
+                onOpenBranch = onOpenBranch,
+            )
         }
 
         published?.let { frozen ->

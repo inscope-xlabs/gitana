@@ -1,5 +1,8 @@
 package com.inscopexlabs.gitana.bbranch.setup
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -49,6 +53,7 @@ fun TaskSetupScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val token by viewModel.token.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     LaunchedEffect(draftId) {
         viewModel.start(draftId)
@@ -181,9 +186,15 @@ fun TaskSetupScreen(
                 published = state.published,
                 contractPreview = state.contractPreview,
                 busy = state.busy,
+                provisioned = state.provisioned,
                 onViewContract = viewModel::viewContract,
                 onHideContract = viewModel::hideContract,
                 onPublish = viewModel::publish,
+                onProvision = viewModel::provision,
+                onCopyInstructions = viewModel::copyInstructions,
+                onShareInstructions = viewModel::shareInstructions,
+                onMarkAgentStarted = viewModel::markAgentStarted,
+                onOpenBranch = { url -> openUrl(context, url) },
             )
         }
 
@@ -245,4 +256,15 @@ private fun noticeText(notice: SetupNotice): String = when (notice) {
     SetupNotice.TEMPLATE_APPLIED -> stringResource(R.string.bbranch_setup_notice_template)
     SetupNotice.TEMPLATE_SAVED -> stringResource(R.string.bbranch_setup_notice_template_saved)
     SetupNotice.CONTRACT_PUBLISHED -> stringResource(R.string.bbranch_setup_notice_contract)
+    SetupNotice.TASK_PROVISIONED -> stringResource(R.string.bbranch_setup_notice_task_provisioned)
+    SetupNotice.INSTRUCTIONS_COPIED -> stringResource(R.string.bbranch_setup_notice_instructions_copied)
+    SetupNotice.INSTRUCTIONS_SHARED -> stringResource(R.string.bbranch_setup_notice_instructions_shared)
+    SetupNotice.AGENT_STARTED -> stringResource(R.string.bbranch_setup_notice_agent_started)
+}
+
+/** Opens the address of the branch on the provider. */
+private fun openUrl(context: Context, url: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
 }

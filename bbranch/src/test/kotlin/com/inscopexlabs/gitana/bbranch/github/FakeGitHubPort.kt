@@ -36,6 +36,9 @@ class FakeGitHubPort : BBranchGitHubPort {
     /** The bytes that the next download answers with. */
     var downloadAnswer: ByteArray = ByteArray(0)
 
+    /** When this is true, every download answers with bytes that are not the stored ones. */
+    var corruptDownloads: Boolean = false
+
     /** When this is greater than zero, every call waits that long. */
     var delayMillis: Long = 0L
 
@@ -116,7 +119,10 @@ class FakeGitHubPort : BBranchGitHubPort {
     ): ByteArray {
         calls += "downloadFile"
         failure?.let { throw it }
-        return downloadAnswer
+        if (corruptDownloads) {
+            return "corrupted".toByteArray()
+        }
+        return files[key(branch, path)] ?: downloadAnswer
     }
 
     override suspend fun deleteBranch(repository: RepositoryRef, branch: String): Boolean {
