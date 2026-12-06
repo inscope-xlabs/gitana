@@ -1,0 +1,35 @@
+{
+  "contract": {
+    "name": "build-task",
+    "version": "1.0"
+  },
+  "task": {
+    "task_id": "task-7qln0petws",
+    "execution_id": "exec-jy457bs1j8",
+    "title": "Hello World",
+    "objective": "provide a detail summary of the Hello World convention",
+    "success_criteria": [
+      "The expected output file exists under the task output directory."
+    ]
+  },
+  "repository": {
+    "provider": "github",
+    "repository": "inscope-xlabs/gitana",
+    "branch": "bbranch/task-7qln0petws",
+    "base_revision": "216be66a12fd77f9a617219a16c2dba13d72219d"
+  },
+  "policy": {
+    "approved_write_paths": [".bbranch/tasks/task-7qln0petws/outputs/"],
+    "denied_paths": [".bbranch/tasks/task-7qln0petws/task.json", ".bbranch/tasks/task-7qln0petws/TASK.md"],
+    "protected_actions": ["merge", "delete_branch", "bypass_checks"]
+  },
+  "execution": {
+    "max_duration_seconds": 7200,
+    "max_attempts": 1
+  },
+  "delivery": {
+    "mode": "outputs_only",
+    "required_artifacts": [".bbranch/tasks/task-7qln0petws/outputs/result.md"],
+    "archive_before_cleanup": true
+  }
+}
