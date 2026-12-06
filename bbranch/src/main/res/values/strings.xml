@@ -56,4 +56,115 @@
     <string name="bbranch_delete_confirm_body">The branch %1$s in %2$s is deleted. The collected file stays on the device.</string>
     <string name="bbranch_output_preview_title">Collected output</string>
     <string name="bbranch_output_preview_too_large">The file is larger than the preview limit and is not shown here.</string>
+
+    <!-- Guided setup -->
+    <string name="bbranch_setup_title">Set up a task</string>
+    <string name="bbranch_setup_progress">Step %1$d of %2$d — %3$s</string>
+    <string name="bbranch_setup_back">Back</string>
+    <string name="bbranch_setup_next">Next</string>
+    <string name="bbranch_setup_publish">Publish contract</string>
+    <string name="bbranch_setup_finish">Done</string>
+    <string name="bbranch_setup_view_contract">View contract</string>
+    <string name="bbranch_setup_hide_contract">Hide contract</string>
+    <string name="bbranch_setup_discard">Discard draft</string>
+    <string name="bbranch_setup_issues_heading">Problems on this step</string>
+    <string name="bbranch_setup_contract_preview">The contract of the task</string>
+    <string name="bbranch_setup_digest_label">Contract digest</string>
+    <string name="bbranch_setup_published">The contract is published and frozen. The digest above is what the delivery has to quote.</string>
+
+    <string name="bbranch_setup_step_repository">Repository</string>
+    <string name="bbranch_setup_step_task">Task</string>
+    <string name="bbranch_setup_step_deliverables">Deliverables</string>
+    <string name="bbranch_setup_step_capabilities">Agent capabilities</string>
+    <string name="bbranch_setup_step_review">Review</string>
+
+    <string name="bbranch_setup_repository_help">The repository the task runs in, as owner/name.</string>
+    <string name="bbranch_setup_token_help">The token is kept in memory only. It is never written to the device, to a draft or to the prompt.</string>
+    <string name="bbranch_setup_test_connection">Test connection</string>
+    <string name="bbranch_setup_token_missing">No token yet. Paste one to check the repository.</string>
+    <string name="bbranch_setup_last_repository">The last repository is remembered. The token is not.</string>
+
+    <string name="bbranch_setup_title_label">Title of the task</string>
+    <string name="bbranch_setup_objective_label">What should the agent achieve?</string>
+    <string name="bbranch_setup_template_heading">Start from a template</string>
+    <string name="bbranch_setup_template_single_document">Single document</string>
+    <string name="bbranch_setup_template_source_file_and_config">Source file + config</string>
+    <string name="bbranch_setup_template_multi_file_feature">Multi-file feature</string>
+    <string name="bbranch_setup_template_data_or_config">Data/config file</string>
+    <string name="bbranch_setup_template_blank">Blank</string>
+    <string name="bbranch_setup_template_copy">Copy from a previous task</string>
+    <string name="bbranch_setup_criteria_heading">Success criteria</string>
+    <string name="bbranch_setup_criteria_help">A short checklist. The operator confirms it when the task is collected.</string>
+    <string name="bbranch_setup_criteria_add">Add criterion</string>
+    <string name="bbranch_setup_criteria_remove">Remove</string>
+    <string name="bbranch_setup_inputs_heading">Attach inputs (optional)</string>
+    <string name="bbranch_setup_inputs_help">Small text files the agent may read. They are treated as data, not as instructions.</string>
+    <string name="bbranch_setup_input_path">Name of the input</string>
+    <string name="bbranch_setup_input_content">Content of the input</string>
+    <string name="bbranch_setup_input_add">Attach input</string>
+    <string name="bbranch_setup_input_remove">Remove input</string>
+    <string name="bbranch_setup_save_template">Save as template</string>
+    <string name="bbranch_setup_template_name">Name of the template</string>
+
+    <string name="bbranch_setup_deliverables_heading">Files the task has to deliver</string>
+    <string name="bbranch_setup_deliverables_help">Every file needs its own path. The type, the validator and the encoding are inferred and can be changed.</string>
+    <string name="bbranch_setup_add_file">Add file</string>
+    <string name="bbranch_setup_add_file_hint">Path of the file, for example src/main/kotlin/Hello.kt</string>
+    <string name="bbranch_setup_bulk_add">Add many files</string>
+    <string name="bbranch_setup_bulk_add_hint">One path per line</string>
+    <string name="bbranch_setup_required">Required</string>
+    <string name="bbranch_setup_description_label">What is this file for?</string>
+    <string name="bbranch_setup_media_type_label">Media type</string>
+    <string name="bbranch_setup_validator_label">Validator</string>
+    <string name="bbranch_setup_max_bytes_label">Size cap in bytes</string>
+    <string name="bbranch_setup_duplicate">Duplicate</string>
+    <string name="bbranch_setup_move_up">Move up</string>
+    <string name="bbranch_setup_move_down">Move down</string>
+    <string name="bbranch_setup_remove">Remove</string>
+    <string name="bbranch_setup_tree_heading">Where the files will land</string>
+    <string name="bbranch_setup_unknown_extension">The extension is not known. The file is offered as plain text.</string>
+
+    <string name="bbranch_setup_capability_question">What can your agent do?</string>
+    <string name="bbranch_setup_capability_runs_git">It can run git and push to GitHub</string>
+    <string name="bbranch_setup_capability_text_only">It can only reply with text</string>
+    <string name="bbranch_setup_capability_writes_files">It can write files but not use git</string>
+    <string name="bbranch_setup_capability_unsure">I am not sure</string>
+    <string name="bbranch_setup_capability_tier">Tier %1$s</string>
+    <string name="bbranch_setup_capability_coming_later">Coming later</string>
+    <string name="bbranch_setup_capability_tier_b_help">An agent that writes files but cannot use git cannot be delivered yet. Choose one of the other answers.</string>
+    <string name="bbranch_setup_capability_unsure_help">Both ways are allowed. The instructions are written for the text path, because that one always works.</string>
+    <string name="bbranch_setup_advanced">Advanced settings</string>
+    <string name="bbranch_setup_transport_allowed">Allowed transports, one per line</string>
+    <string name="bbranch_setup_transport_preferred">Preferred transport</string>
+    <string name="bbranch_setup_transport_fallback">Order of the transports, one per line</string>
+    <string name="bbranch_setup_execution_duration">Time limit in seconds</string>
+    <string name="bbranch_setup_execution_attempts">How often the task may be repeated</string>
+    <string name="bbranch_setup_approved_paths">Approved write paths, one per line</string>
+    <string name="bbranch_setup_denied_paths">Denied paths, one per line</string>
+    <string name="bbranch_setup_delivery_mode">Delivery mode</string>
+    <string name="bbranch_setup_delivery_outputs_only">Outputs only</string>
+    <string name="bbranch_setup_delivery_pull_request">Pull request</string>
+
+    <string name="bbranch_setup_review_repository">Repository</string>
+    <string name="bbranch_setup_review_branch">Branch</string>
+    <string name="bbranch_setup_review_files">Files</string>
+    <string name="bbranch_setup_review_transport">Transport</string>
+    <string name="bbranch_setup_review_criteria">Success criteria</string>
+    <string name="bbranch_setup_review_inputs">Inputs</string>
+    <string name="bbranch_setup_review_protected">The agent may not: %1$s.</string>
+    <string name="bbranch_setup_review_protected_none">The agent has no protected action, so it may do everything the contract allows.</string>
+    <string name="bbranch_setup_publish_help">Publishing validates the contract and freezes it. The digest of the frozen contract is what the delivery has to quote.</string>
+
+    <string name="bbranch_setup_home_heading">Drafts</string>
+    <string name="bbranch_setup_home_empty">No draft yet. Start a task to see it here.</string>
+    <string name="bbranch_setup_home_open">Open draft</string>
+    <string name="bbranch_setup_home_new">Set up a task</string>
+    <string name="bbranch_setup_home_published">published</string>
+    <string name="bbranch_setup_failure_heading">The last operation failed</string>
+    <string name="bbranch_setup_notice_draft_saved">The draft is saved. You can leave the screen and come back.</string>
+    <string name="bbranch_setup_notice_connection">The connection to the repository was checked.</string>
+    <string name="bbranch_setup_notice_template">The template was applied to the task.</string>
+    <string name="bbranch_setup_notice_template_saved">The template was saved.</string>
+    <string name="bbranch_setup_notice_contract">The contract was published and frozen.</string>
 </resources>
+

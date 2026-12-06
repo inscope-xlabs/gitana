@@ -25,6 +25,10 @@ class InMemoryGitHubPort(
     private val simulatedOutputContent: String =
         "# Simulated agent output\n\nThis file was written by the in-memory provider stand-in, " +
             "not by a real agent.\n",
+    private val repositoryExists: Boolean = true,
+    private val isPrivate: Boolean = true,
+    private val canRead: Boolean = true,
+    private val canWrite: Boolean = true,
 ) : BBranchGitHubPort {
 
     private val branches = linkedMapOf<String, String>()
@@ -113,6 +117,47 @@ class InMemoryGitHubPort(
 
     override suspend fun branchExists(repository: RepositoryRef, branch: String): Boolean =
         branches.containsKey(branch)
+
+    override suspend fun checkAccess(repository: RepositoryRef): RepositoryAccess {
+        if (!repositoryExists) {
+            return RepositoryAccess(
+                repository = repository,
+                exists = false,
+                isPrivate = false,
+                canRead = false,
+                canWrite = false,
+                defaultBranch = "",
+                headSha = "",
+                message = "The repository " + repository.fullName +
+                    " was not found. Check the owner and the name.",
+            )
+        }
+        val message = when {
+            !canRead -> "The token cannot read the repository. Give the token the permission " +
+                "Metadata: read and try again."
+
+            !canWrite -> "The token cannot write the contents of the repository. Give the token the " +
+                "permission Contents: read and write and try again."
+
+            else -> "The repository is ready. The default branch is " + defaultBranch +
+                " and the base commit is " + headSha.take(12) + "."
+        }
+        return RepositoryAccess(
+            repository = repository,
+            exists = true,
+            isPrivate = isPrivate,
+            canRead = canRead,
+            canWrite = canWrite,
+            defaultBranch = defaultBranch,
+            headSha = headSha,
+            message = message,
+            missingPermission = when {
+                !canRead -> "Metadata: read"
+                !canWrite -> "Contents: read and write"
+                else -> null
+            },
+        )
+    }
 
     private fun requireBranch(branch: String) {
         if (!branches.containsKey(branch)) {

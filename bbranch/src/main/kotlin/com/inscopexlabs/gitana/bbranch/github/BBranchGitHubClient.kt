@@ -155,6 +155,78 @@ class BBranchGitHubClient(
             }
         }
 
+    override suspend fun checkAccess(repository: RepositoryRef): RepositoryAccess = withContext(dispatcher) {
+        val answer = try {
+            JSONObject(get("/repos/" + repository.owner + "/" + repository.name))
+        } catch (failure: GitHubProviderException) {
+            return@withContext when (failure.statusCode) {
+                404 -> RepositoryAccess(
+                    repository = repository,
+                    exists = false,
+                    isPrivate = false,
+                    canRead = false,
+                    canWrite = false,
+                    defaultBranch = "",
+                    headSha = "",
+                    message = "The repository " + repository.fullName +
+                        " was not found. Check the owner and the name.",
+                )
+
+                403 -> RepositoryAccess(
+                    repository = repository,
+                    exists = true,
+                    isPrivate = false,
+                    canRead = false,
+                    canWrite = false,
+                    defaultBranch = "",
+                    headSha = "",
+                    message = "The token cannot read the repository. Give the token the permission " +
+                        "Metadata: read and try again.",
+                    missingPermission = "Metadata: read",
+                )
+
+                else -> throw failure
+            }
+        }
+        val permissions = answer.optJSONObject("permissions")
+        val canRead = permissions?.optBoolean("pull", false) ?: false
+        val canWrite = permissions?.optBoolean("push", false) ?: false
+        val isPrivate = answer.optBoolean("private", false)
+        val defaultBranch = answer.optString("default_branch", "")
+        val headSha = try {
+            JSONObject(
+                get("/repos/" + repository.owner + "/" + repository.name + "/git/ref/heads/" + encodePath(defaultBranch)),
+            ).getJSONObject("object").getString("sha")
+        } catch (failure: GitHubProviderException) {
+            ""
+        }
+        val message = when {
+            !canRead -> "The token cannot read the repository. Give the token the permission " +
+                "Metadata: read and try again."
+
+            !canWrite -> "The token cannot write the contents of the repository. Give the token the " +
+                "permission Contents: read and write and try again."
+
+            else -> "The repository is ready. The default branch is " + defaultBranch +
+                " and the base commit is " + headSha.take(12) + "."
+        }
+        RepositoryAccess(
+            repository = repository,
+            exists = true,
+            isPrivate = isPrivate,
+            canRead = canRead,
+            canWrite = canWrite,
+            defaultBranch = defaultBranch,
+            headSha = headSha,
+            message = message,
+            missingPermission = when {
+                !canRead -> "Metadata: read"
+                !canWrite -> "Contents: read and write"
+                else -> null
+            },
+        )
+    }
+
     private fun get(path: String): String = execute(
         Request.Builder().url(baseUrl + path).get().build(),
     )

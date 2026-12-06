@@ -94,6 +94,13 @@ class PathPolicyTest {
     }
 
     @Test
+    fun `an approved path without a separator is the one exact file`() {
+        assertTrue(PathPolicy.isWithinApproved("src/main.kt", listOf("src/main.kt")))
+        assertFalse(PathPolicy.isWithinApproved("src/other.kt", listOf("src/main.kt")))
+        assertFalse(PathPolicy.isWithinApproved("src/main.kt.bak", listOf("src/main.kt")))
+    }
+
+    @Test
     fun `a denied path refuses everything below it`() {
         assertTrue(PathPolicy.isDenied(".github/workflows/ci.yml", listOf(".github/workflows/")))
         assertTrue(PathPolicy.isDenied("src/.git/config", listOf(".git/")))

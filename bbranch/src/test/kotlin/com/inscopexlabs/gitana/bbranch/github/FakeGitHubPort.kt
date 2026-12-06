@@ -42,6 +42,9 @@ class FakeGitHubPort : BBranchGitHubPort {
     /** When this is true, the deletion of the branch fails. */
     var deleteFails: Boolean = false
 
+    /** The access the fake reports for the repository. */
+    var access: RepositoryAccess? = null
+
     /** The names of the calls, in the order they happened. */
     val calls = mutableListOf<String>()
 
@@ -130,6 +133,21 @@ class FakeGitHubPort : BBranchGitHubPort {
         calls += "branchExists"
         failure?.let { throw it }
         return branches.containsKey(branch)
+    }
+
+    override suspend fun checkAccess(repository: RepositoryRef): RepositoryAccess {
+        calls += "checkAccess"
+        failure?.let { throw it }
+        return access ?: RepositoryAccess(
+            repository = repository,
+            exists = true,
+            isPrivate = true,
+            canRead = true,
+            canWrite = true,
+            defaultBranch = repositoryInfo.defaultBranch,
+            headSha = repositoryInfo.headSha,
+            message = "The repository is ready.",
+        )
     }
 
     /** Stores [content] under [path] of [branch], as if an agent had committed it. */

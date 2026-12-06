@@ -12,6 +12,9 @@ import com.inscopexlabs.gitana.bbranch.model.BuildBranchUiState
 import com.inscopexlabs.gitana.bbranch.model.DiscoveredOutput
 import com.inscopexlabs.gitana.bbranch.model.RejectedOutput
 import com.inscopexlabs.gitana.bbranch.model.StoredArtifact
+import com.inscopexlabs.gitana.bbranch.setup.DraftSummary
+import com.inscopexlabs.gitana.bbranch.setup.InMemoryTaskSetupDraftStore
+import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +48,7 @@ class BuildBranchViewModel(
     private val coordinator: BuildBranchCoordinator,
     private val tokenSource: GitHubTokenSource,
     private val clipboard: BuildBranchClipboard,
+    private val draftStore: TaskSetupDraftStore = InMemoryTaskSetupDraftStore(),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<BuildBranchUiState>(BuildBranchUiState.Loading)
@@ -101,6 +105,16 @@ class BuildBranchViewModel(
     private val _token = MutableStateFlow("")
     val token: StateFlow<String> = _token.asStateFlow()
 
+    private val _drafts = MutableStateFlow<List<DraftSummary>>(emptyList())
+
+    /**
+     * The drafts of the guided setup, for the list on the screen.
+     *
+     * A draft is written by the setup wizard on every change, and it is listed here so
+     * that the operator can go back into a task that was not finished (addendum, stage 2).
+     */
+    val drafts: StateFlow<List<DraftSummary>> = _drafts.asStateFlow()
+
     private var view: BuildBranchTaskView? = null
     private var lastAction: (suspend () -> Unit)? = null
     private var running = false
@@ -108,6 +122,14 @@ class BuildBranchViewModel(
     init {
         // The screen opens with the stored task, reconciled with the provider.
         viewModelScope.launch { restoreTask() }
+        viewModelScope.launch { refreshDrafts() }
+    }
+
+    /** Reads the drafts of the guided setup again, so that the list is up to date. */
+    fun refreshDrafts() {
+        viewModelScope.launch {
+            _drafts.value = runCatching { draftStore.list() }.getOrDefault(emptyList())
+        }
     }
 
     /** Records the repository the operator typed, in the owner/name form. */
