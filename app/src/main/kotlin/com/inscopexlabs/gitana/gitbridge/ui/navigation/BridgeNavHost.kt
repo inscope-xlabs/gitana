@@ -22,9 +22,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.inscopexlabs.gitana.bbranch.di.BuildBranchGraph
+import com.inscopexlabs.gitana.bbranch.ui.BuildBranchScreen
+import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
 import com.inscopexlabs.gitana.gitbridge.R
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalDecider
 import com.inscopexlabs.gitana.gitbridge.ui.approvals.ApprovalsScreen
@@ -51,6 +55,7 @@ private enum class BridgeDestination {
     APPROVALS,
     AUDIT,
     SETUP,
+    BBRANCH,
 }
 
 /**
@@ -75,6 +80,7 @@ fun BridgeNavHost(
     serviceHealth: StateFlow<ServiceHealth>,
     serviceControl: ServiceControl,
     clipboardCopier: SensitiveClipboardCopier,
+    buildBranchGraph: BuildBranchGraph,
 ) {
     val approvalsViewModel: ApprovalsViewModel = viewModel(
         factory = viewModelFactory {
@@ -172,6 +178,18 @@ fun BridgeNavHost(
                     label = { Text(stringResource(R.string.nav_setup)) },
                     modifier = Modifier.testTag("nav_setup_tab"),
                 )
+                NavigationBarItem(
+                    selected = destination == BridgeDestination.BBRANCH,
+                    onClick = { destination = BridgeDestination.BBRANCH },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_approval_notification),
+                            contentDescription = stringResource(R.string.nav_bbranch),
+                        )
+                    },
+                    label = { Text(stringResource(R.string.nav_bbranch)) },
+                    modifier = Modifier.testTag("nav_bbranch_tab"),
+                )
             }
         },
     ) { innerPadding ->
@@ -190,6 +208,16 @@ fun BridgeNavHost(
                     viewModel = setupViewModel,
                     clipboardCopier = clipboardCopier,
                 )
+                BridgeDestination.BBRANCH -> {
+                    // Created on the first visit, so that starting the app reads no Build Branch
+                    // task. The ViewModel store keeps it after that.
+                    val buildBranchViewModel: BuildBranchViewModel = viewModel(
+                        factory = viewModelFactory {
+                            initializer { buildBranchGraph.buildViewModel(createSavedStateHandle()) }
+                        },
+                    )
+                    BuildBranchScreen(viewModel = buildBranchViewModel)
+                }
             }
         }
     }

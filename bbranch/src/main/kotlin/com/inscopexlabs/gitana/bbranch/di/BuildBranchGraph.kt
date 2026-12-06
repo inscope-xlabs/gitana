@@ -8,12 +8,16 @@ import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.storage.ArtifactStore
 import com.inscopexlabs.gitana.bbranch.storage.FileArtifactStore
+import com.inscopexlabs.gitana.bbranch.storage.FileTaskRecordStore
+import com.inscopexlabs.gitana.bbranch.storage.TaskRecordStore
 import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
 import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
+import com.inscopexlabs.gitana.bbranch.ui.AndroidBuildBranchClipboard
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
+import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchRecovery
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import java.io.File
@@ -30,7 +34,7 @@ import java.io.File
  */
 class BuildBranchGraph(
     context: Context,
-    private val clipboard: BuildBranchClipboard,
+    private val clipboard: BuildBranchClipboard = AndroidBuildBranchClipboard(context),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
@@ -51,6 +55,16 @@ class BuildBranchGraph(
 
     private val identity: TaskIdentityGenerator = DefaultTaskIdentityGenerator()
 
+    private val records: TaskRecordStore = FileTaskRecordStore(
+        rootDirectory = File(appContext.filesDir, "bbranch"),
+        dispatcher = dispatcher,
+    )
+
+    private val recovery: BuildBranchRecovery = BuildBranchRecovery(
+        gitHub = gitHub,
+        dispatcher = dispatcher,
+    )
+
     /** The coordinator that owns the workflow of the POC. */
     val coordinator: BuildBranchCoordinator = BuildBranchCoordinator(
         gitHub = gitHub,
@@ -58,6 +72,8 @@ class BuildBranchGraph(
         identity = identity,
         promptBuilder = AgentPromptBuilder(),
         dispatcher = dispatcher,
+        records = records,
+        recovery = recovery,
     )
 
     /**

@@ -219,6 +219,37 @@ class BuildBranchCoordinatorTest {
     }
 
     @Test
+    fun `a failed deletion is reported and the task stays incomplete`() = runTest {
+        val task = createTask()
+        provider.downloadAnswer = "hello".toByteArray()
+        val collected = coordinator()
+            .collectOutput(task, DiscoveredOutput(task.outputPath, 5L, "sha"))
+            .getOrThrow()
+        provider.deleteFails = true
+
+        val result = coordinator().deleteTaskBranch(collected.task)
+
+        val failure = (result.exceptionOrNull() as BuildBranchException).failure
+        assertEquals(BuildBranchErrorCode.PROVIDER_ERROR, failure.code)
+        assertTrue(provider.branches.containsKey(task.branch))
+    }
+
+    @Test
+    fun `the collected output stays available after the branch was deleted`() = runTest {
+        val task = createTask()
+        provider.downloadAnswer = "hello".toByteArray()
+        val collected = coordinator()
+            .collectOutput(task, DiscoveredOutput(task.outputPath, 5L, "sha"))
+            .getOrThrow()
+
+        coordinator().deleteTaskBranch(collected.task).getOrThrow()
+
+        assertTrue(provider.branches.isEmpty())
+        assertEquals(1, artifacts.list(task.taskId).size)
+        assertEquals("hello", String(coordinator().readCollected(task.taskId, "result.md")!!))
+    }
+
+    @Test
     fun `the handoff prompt names the branch of the task`() = runTest {
         val task = createTask()
 

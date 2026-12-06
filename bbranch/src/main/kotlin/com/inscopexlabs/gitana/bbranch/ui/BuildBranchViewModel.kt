@@ -47,7 +47,7 @@ class BuildBranchViewModel(
     private val clipboard: BuildBranchClipboard,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow<BuildBranchUiState>(BuildBranchUiState.Empty)
+    private val _uiState = MutableStateFlow<BuildBranchUiState>(BuildBranchUiState.Loading)
 
     /**
      * The state the screen renders.
@@ -104,6 +104,11 @@ class BuildBranchViewModel(
     private var view: BuildBranchTaskView? = null
     private var lastAction: (suspend () -> Unit)? = null
     private var running = false
+
+    init {
+        // The screen opens with the stored task, reconciled with the provider.
+        viewModelScope.launch { restoreTask() }
+    }
 
     /** Records the repository the operator typed, in the owner/name form. */
     fun onRepositoryChanged(value: String) {
@@ -228,6 +233,31 @@ class BuildBranchViewModel(
                 running = false
             }
         }
+    }
+
+    /**
+     * Reads the stored task and shows it.
+     *
+     * The task survives the process death of the app, and the reconciliation makes sure that
+     * the state that the screen shows is the state that the provider agrees with
+     * (spec v3, section 12.3).
+     */
+    private suspend fun restoreTask() {
+        coordinator.resumeTask().fold(
+            onSuccess = { task ->
+                if (task == null) {
+                    publish()
+                } else {
+                    view = BuildBranchTaskView(
+                        task = task,
+                        prompt = coordinator.handoffPrompt(task),
+                        artifacts = coordinator.collectedArtifacts(task.taskId),
+                    )
+                    publish()
+                }
+            },
+            onFailure = { throwable -> fail(throwable) },
+        )
     }
 
     private suspend fun createTaskNow() {

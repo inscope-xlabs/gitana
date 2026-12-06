@@ -12,6 +12,8 @@ import com.inscopexlabs.gitana.bbranch.model.RepositoryState
 import com.inscopexlabs.gitana.bbranch.model.RejectedOutput
 import com.inscopexlabs.gitana.bbranch.model.StoredArtifact
 import com.inscopexlabs.gitana.bbranch.storage.ArtifactStore
+import com.inscopexlabs.gitana.bbranch.storage.InMemoryTaskRecordStore
+import com.inscopexlabs.gitana.bbranch.storage.TaskRecordStore
 import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 import kotlinx.coroutines.CoroutineDispatcher
@@ -72,6 +74,8 @@ class BuildBranchCoordinator(
     private val identity: TaskIdentityGenerator,
     private val promptBuilder: AgentPromptBuilder,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val records: TaskRecordStore = InMemoryTaskRecordStore(),
+    private val recovery: BuildBranchRecovery = BuildBranchRecovery(gitHub, dispatcher),
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val newCorrelationId: () -> String = { UUID.randomUUID().toString().take(8) },
 ) {
@@ -140,10 +144,12 @@ class BuildBranchCoordinator(
                     )
                 }
 
-                task.copy(
+                val created = task.copy(
                     lifecycle = BuildBranchLifecycle.READY_FOR_AGENT,
                     contractDigest = promptBuilder.digestOf(contract),
                 )
+                records.saveTask(created)
+                created
             }
         }.recoverCatching { throwable -> throw toFailure(throwable, operation, correlationId) }
     }
@@ -234,6 +240,8 @@ class BuildBranchCoordinator(
                     lifecycle = BuildBranchLifecycle.COLLECTED,
                     deliveryState = DeliveryState.DELIVERED,
                 )
+                records.saveArtifact(artifact)
+                records.saveTask(updated)
                 CollectedOutput(updated, artifact)
             }
         }.recoverCatching { throwable -> throw toFailure(throwable, operation, correlationId) }
@@ -272,13 +280,40 @@ class BuildBranchCoordinator(
                         ),
                     )
                 }
-                task.copy(
+                val completed = task.copy(
                     lifecycle = BuildBranchLifecycle.COMPLETE,
                     repositoryState = RepositoryState.BRANCH_DELETED,
                 )
+                records.saveTask(completed)
+                completed
             }
         }.recoverCatching { throwable -> throw toFailure(throwable, operation, correlationId) }
     }
+
+    /**
+     * Reads the stored task and reconciles it with the provider.
+     *
+     * The app calls this when the screen opens, so that a task that survived the process
+     * death of the app is found again (spec v3, section 12.3).
+     *
+     * @return the stored task, or null when no task was stored.
+     */
+    suspend fun resumeTask(): Result<BuildBranchTask?> {
+        val operation = "resumeTask"
+        val correlationId = newCorrelationId()
+        return runCatchingCancellable {
+            withContext(dispatcher) {
+                val stored = records.loadTask() ?: return@withContext null
+                recovery.reconcile(stored).getOrThrow()
+            }
+        }.recoverCatching { throwable -> throw toFailure(throwable, operation, correlationId) }
+    }
+
+    /**
+     * Lists the artifacts that were collected for [taskId].
+     */
+    suspend fun collectedArtifacts(taskId: String): List<StoredArtifact> =
+        runCatchingCancellable { records.listArtifacts(taskId) }.getOrDefault(emptyList())
 
     /**
      * Reads back an artifact that was collected for [taskId].
