@@ -1,9 +1,14 @@
 package com.inscopexlabs.gitana.gitbridge.ui
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.inscopexlabs.gitana.bbranch.delivery.SharedDeliveryText
 import com.inscopexlabs.gitana.gitbridge.BridgeApplication
 import com.inscopexlabs.gitana.gitbridge.di.GraphAuditPort
 import com.inscopexlabs.gitana.gitbridge.di.GraphSessionFlowPort
@@ -25,9 +30,23 @@ import com.inscopexlabs.gitana.gitbridge.ui.theme.BridgeTheme
  *                       nothing is constructed behind a screen's back.
  */
 class MainActivity : ComponentActivity() {
+
+    /**
+     * A text that another app shared into Gitana, waiting for the Build Branch wizard.
+     *
+     * The text is data: the shell only puts it into the delivery intake, where it is
+     * checked against the contract and never executed.
+     */
+    private var sharedDeliveryText by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // A recreated activity (rotation) still holds the intent that started it. Only a
+        // fresh start reads it, so the same share is not delivered a second time.
+        if (savedInstanceState == null) {
+            sharedDeliveryText = SharedDeliveryText.readFrom(intent)
+        }
         // The manifest declares BridgeApplication, so the graph is present. When
         // it is not, the screen stays empty rather than showing an approvals
         // list that no coordinator would ever resolve.
@@ -46,9 +65,18 @@ class MainActivity : ComponentActivity() {
                         serviceControl = AndroidServiceControl(this),
                         clipboardCopier = copier,
                         buildBranchGraph = host.buildBranchGraph,
+                        sharedDeliveryText = sharedDeliveryText,
+                        onSharedDeliveryTextConsumed = { sharedDeliveryText = null },
                     )
                 }
             }
         }
+    }
+
+    /** A share that arrives while the app is already open. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        SharedDeliveryText.readFrom(intent)?.let { text -> sharedDeliveryText = text }
     }
 }

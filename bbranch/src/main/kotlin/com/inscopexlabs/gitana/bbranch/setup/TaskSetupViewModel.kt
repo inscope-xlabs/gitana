@@ -240,15 +240,49 @@ class TaskSetupViewModel(
      */
     fun start(draftId: String?) {
         viewModelScope.launch {
+            val current = _state.value
+            if (draftId != null && current.loaded && current.draft.id == draftId) {
+                // The wizard is already showing this draft. Coming back to it (from the
+                // share target, or from another tab) must keep the task that is live in
+                // it: the provisioned branch, the delivery, the attestation, the archive.
+                return@launch
+            }
             val existing = draftId?.let { id -> draftStore.load(id) }
             val draft = existing ?: newDraft()
             val published = publishedStore.load(draft.id)
-            _state.value = _state.value.copy(
-                draft = draft,
-                step = savedStateHandle.get<String>(KEY_STEP)?.let { name ->
+            // The saved step belongs to the draft it was saved for. A new draft starts at
+            // the first step, whatever step the previous task ended on.
+            val resumed = savedStateHandle.get<String>(KEY_DRAFT) == draft.id
+            val savedStep = if (resumed) {
+                savedStateHandle.get<String>(KEY_STEP)?.let { name ->
                     SetupStep.entries.firstOrNull { it.wireName == name }
-                } ?: draft.step,
+                }
+            } else {
+                null
+            }
+            val step = savedStep ?: draft.step
+            savedStateHandle[KEY_DRAFT] = draft.id
+            savedStateHandle[KEY_STEP] = step.wireName
+            // Everything that belongs to the task that was open before is dropped, so a new
+            // draft never shows the branch, the delivery or the state of another task.
+            _state.value = current.copy(
+                draft = draft,
+                step = step,
+                issues = emptyList(),
+                access = null,
+                busy = false,
+                contractPreview = null,
                 published = published,
+                provisioned = null,
+                deliveryText = "",
+                deliveryOutcome = null,
+                correctionPrompt = null,
+                taskState = TaskState(),
+                attestation = null,
+                archive = null,
+                archiveVerification = null,
+                commitSha = "",
+                uploadedBy = "",
                 loaded = true,
                 notice = SetupNotice.DRAFT_SAVED,
                 failure = null,
@@ -1155,5 +1189,8 @@ class TaskSetupViewModel(
     companion object {
         /** The key of the step in the saved state of the screen. */
         const val KEY_STEP: String = "bbranch_setup_step"
+
+        /** The key of the draft that the saved step belongs to. */
+        const val KEY_DRAFT: String = "bbranch_setup_draft"
     }
 }

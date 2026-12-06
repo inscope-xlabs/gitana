@@ -49,17 +49,35 @@ Add the filter to the activity that hosts the Build Branch screen:
 
 ### `app/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/ui/MainActivity.kt`
 
-Hand the shared text to the module when the screen opens:
+The activity reads the shared text and hands it to the navigation shell. The delivery
+intake lives in the **guided setup ViewModel** (`TaskSetupViewModel.onDeliveryTextChanged`),
+not in `BuildBranchViewModel`, so the shell, not the activity, delivers the text to it:
 
 ```kotlin
 import com.inscopexlabs.gitana.bbranch.delivery.SharedDeliveryText
 
-// inside onCreate, before setContent:
-val sharedText = SharedDeliveryText.readFrom(intent)
+private var sharedDeliveryText by mutableStateOf<String?>(null)
 
-// inside setContent, after the view model was built:
-sharedText?.let { text -> buildBranchViewModel.onDeliveryTextChanged(text) }
+// inside onCreate (a recreated activity must not deliver the same share twice):
+if (savedInstanceState == null) {
+    sharedDeliveryText = SharedDeliveryText.readFrom(intent)
+}
+
+// inside setContent, on BridgeNavHost:
+sharedDeliveryText = sharedDeliveryText,
+onSharedDeliveryTextConsumed = { sharedDeliveryText = null },
+
+// a share that arrives while the app is open:
+override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    SharedDeliveryText.readFrom(intent)?.let { sharedDeliveryText = it }
+}
 ```
+
+The activity also needs `android:launchMode="singleTop"` so that `onNewIntent` is called.
+`BridgeNavHost` then opens the wizard on the draft that is already open (so the live task
+is kept) and puts the text into the delivery intake.
 
 > The text is **data and never an instruction**. The module never executes it and never
 > treats it as a command.

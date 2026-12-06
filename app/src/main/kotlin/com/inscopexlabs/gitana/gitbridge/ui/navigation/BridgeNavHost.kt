@@ -13,6 +13,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.inscopexlabs.gitana.bbranch.di.BuildBranchGraph
+import com.inscopexlabs.gitana.bbranch.setup.TaskSetupScreen
+import com.inscopexlabs.gitana.bbranch.setup.TaskSetupViewModel
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchScreen
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
 import com.inscopexlabs.gitana.gitbridge.R
@@ -56,6 +59,7 @@ private enum class BridgeDestination {
     AUDIT,
     SETUP,
     BBRANCH,
+    BBRANCH_SETUP,
 }
 
 /**
@@ -81,6 +85,8 @@ fun BridgeNavHost(
     serviceControl: ServiceControl,
     clipboardCopier: SensitiveClipboardCopier,
     buildBranchGraph: BuildBranchGraph,
+    sharedDeliveryText: String? = null,
+    onSharedDeliveryTextConsumed: () -> Unit = {},
 ) {
     val approvalsViewModel: ApprovalsViewModel = viewModel(
         factory = viewModelFactory {
@@ -99,11 +105,46 @@ fun BridgeNavHost(
     val setupViewModel: SetupViewModel = viewModel(
         factory = viewModelFactory { initializer { SetupViewModel(setupPort) } },
     )
+    // The guided setup is a screen of its own. Its ViewModel is created with the shell, not
+    // on the first visit, because a text shared into the app has to reach it from anywhere.
+    // Creating it reads nothing: the wizard loads its draft only when it opens.
+    val taskSetupViewModel: TaskSetupViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer { buildBranchGraph.buildTaskSetupViewModel(createSavedStateHandle()) }
+        },
+    )
+    val setupState by taskSetupViewModel.uiState.collectAsStateWithLifecycle()
     val pending by approvalsViewModel.pendingApprovals.collectAsStateWithLifecycle()
     var destination by remember { mutableStateOf(BridgeDestination.STATUS) }
+    // The draft the wizard opens: null starts a new task, an id resumes that draft.
+    var setupDraftId by remember { mutableStateOf<String?>(null) }
+    // A text shared into the app, waiting until the wizard is open to receive it.
+    var pendingSharedText by remember { mutableStateOf<String?>(null) }
+
+    // A shared text goes to the task that is open in the wizard. The shell takes the wizard
+    // to that same draft, so the live task (branch, state, delivery) is kept.
+    LaunchedEffect(sharedDeliveryText) {
+        val text = sharedDeliveryText ?: return@LaunchedEffect
+        pendingSharedText = text
+        setupDraftId = taskSetupViewModel.uiState.value.draft.id.takeIf { it.isNotBlank() }
+        destination = BridgeDestination.BBRANCH_SETUP
+        onSharedDeliveryTextConsumed()
+    }
+    LaunchedEffect(pendingSharedText, setupState.loaded, destination) {
+        val text = pendingSharedText ?: return@LaunchedEffect
+        if (destination == BridgeDestination.BBRANCH_SETUP && setupState.loaded) {
+            taskSetupViewModel.onDeliveryTextChanged(text)
+            pendingSharedText = null
+        }
+    }
 
     BackHandler(enabled = destination != BridgeDestination.STATUS) {
-        destination = BridgeDestination.STATUS
+        // Back from the wizard returns to the Build Branch screen, not to the status tab.
+        destination = if (destination == BridgeDestination.BBRANCH_SETUP) {
+            BridgeDestination.BBRANCH
+        } else {
+            BridgeDestination.STATUS
+        }
     }
 
     Scaffold(
@@ -179,7 +220,8 @@ fun BridgeNavHost(
                     modifier = Modifier.testTag("nav_setup_tab"),
                 )
                 NavigationBarItem(
-                    selected = destination == BridgeDestination.BBRANCH,
+                    selected = destination == BridgeDestination.BBRANCH ||
+                        destination == BridgeDestination.BBRANCH_SETUP,
                     onClick = { destination = BridgeDestination.BBRANCH },
                     icon = {
                         Icon(
@@ -216,8 +258,23 @@ fun BridgeNavHost(
                             initializer { buildBranchGraph.buildViewModel(createSavedStateHandle()) }
                         },
                     )
-                    BuildBranchScreen(viewModel = buildBranchViewModel)
+                    BuildBranchScreen(
+                        viewModel = buildBranchViewModel,
+                        onStartSetup = {
+                            setupDraftId = null
+                            destination = BridgeDestination.BBRANCH_SETUP
+                        },
+                        onOpenDraft = { draftId ->
+                            setupDraftId = draftId
+                            destination = BridgeDestination.BBRANCH_SETUP
+                        },
+                    )
                 }
+                BridgeDestination.BBRANCH_SETUP -> TaskSetupScreen(
+                    viewModel = taskSetupViewModel,
+                    draftId = setupDraftId,
+                    onFinished = { destination = BridgeDestination.BBRANCH },
+                )
             }
         }
     }
