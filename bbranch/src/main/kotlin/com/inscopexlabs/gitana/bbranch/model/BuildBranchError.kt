@@ -39,13 +39,23 @@ data class BuildBranchFailure(
                 message,
             )
 
-        /** The provider answered with a failure status. */
-        fun providerError(operation: String, message: String, correlationId: String): BuildBranchFailure =
+        /**
+         * The provider answered with a failure status.
+         *
+         * @param retryable true when repeating the request can succeed, which is the case for
+         * a server fault and for a rate limit, but not for a rejected request.
+         */
+        fun providerError(
+            operation: String,
+            message: String,
+            correlationId: String,
+            retryable: Boolean = true,
+        ): BuildBranchFailure =
             BuildBranchFailure(
                 BuildBranchErrorCode.PROVIDER_ERROR,
                 COMPONENT,
                 operation,
-                true,
+                retryable,
                 correlationId,
                 message,
             )

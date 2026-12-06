@@ -44,6 +44,9 @@ dependencies {
 
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  // The provider adapter parses the answers of the provider with org.json, which the
+  // Android platform provides at runtime and the unit test needs on the classpath.
+  testImplementation(libs.org.json)
   testImplementation(libs.robolectric)
   testImplementation(libs.androidx.test.ext.junit)
   testImplementation(platform(libs.androidx.compose.bom))
