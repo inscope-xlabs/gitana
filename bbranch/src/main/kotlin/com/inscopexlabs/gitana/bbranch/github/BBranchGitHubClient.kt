@@ -227,6 +227,93 @@ class BBranchGitHubClient(
         )
     }
 
+    override suspend fun createBlob(repository: RepositoryRef, content: ByteArray): String = withContext(dispatcher) {
+        val body = JSONObject()
+            .put("content", Base64.getEncoder().encodeToString(content))
+            .put("encoding", "base64")
+        JSONObject(
+            post("/repos/" + repository.owner + "/" + repository.name + "/git/blobs", body),
+        ).getString("sha")
+    }
+
+    override suspend fun createTree(
+        repository: RepositoryRef,
+        baseTreeSha: String,
+        entries: List<TreeEntry>,
+    ): String = withContext(dispatcher) {
+        val body = JSONObject()
+            .put("base_tree", baseTreeSha)
+            .put(
+                "tree",
+                org.json.JSONArray().apply {
+                    entries.forEach { entry ->
+                        put(
+                            JSONObject()
+                                .put("path", entry.path)
+                                .put("mode", entry.mode)
+                                .put("type", entry.type)
+                                .put("sha", entry.sha),
+                        )
+                    }
+                },
+            )
+        JSONObject(
+            post("/repos/" + repository.owner + "/" + repository.name + "/git/trees", body),
+        ).getString("sha")
+    }
+
+    override suspend fun createCommit(
+        repository: RepositoryRef,
+        message: String,
+        treeSha: String,
+        parents: List<String>,
+    ): String = withContext(dispatcher) {
+        val body = JSONObject()
+            .put("message", message)
+            .put("tree", treeSha)
+            .put("parents", org.json.JSONArray(parents))
+        JSONObject(
+            post("/repos/" + repository.name.let { "/repos/" + repository.owner + "/" + it + "/git/commits" }, body),
+        ).getString("sha")
+    }
+
+    override suspend fun updateRef(repository: RepositoryRef, branch: String, sha: String): Boolean =
+        withContext(dispatcher) {
+            val body = JSONObject().put("sha", sha).put("force", false)
+            put("/repos/" + repository.owner + "/" + repository.name + "/git/refs/heads/" + encodePath(branch), body)
+            true
+        }
+
+    override suspend fun readAuthenticatedUser(): String = withContext(dispatcher) {
+        JSONObject(get("/user")).getString("login")
+    }
+
+    override suspend fun readCommitTree(repository: RepositoryRef, sha: String): String = withContext(dispatcher) {
+        JSONObject(
+            get("/repos/" + repository.owner + "/" + repository.name + "/git/commits/" + sha),
+        ).getJSONObject("tree").getString("sha")
+    }
+
+    override suspend fun compareChanges(
+        repository: RepositoryRef,
+        base: String,
+        head: String,
+    ): List<ChangedFile> = withContext(dispatcher) {
+        val answer = JSONObject(
+            get("/repos/" + repository.owner + "/" + repository.name + "/compare/" + base + "..." + head),
+        )
+        val files = answer.optJSONArray("files") ?: return@withContext emptyList()
+        (0 until files.length()).map { index ->
+            val item = files.getJSONObject(index)
+            ChangedFile(
+                path = item.getString("filename"),
+                status = item.optString("status", "modified"),
+                previousPath = item.optString("previous_filename", "").takeIf { it.isNotEmpty() },
+                mode = item.optString("mode", "100644"),
+            )
+        }
+    }
+
     private fun get(path: String): String = execute(
         Request.Builder().url(baseUrl + path).get().build(),
     )

@@ -201,6 +201,10 @@ fun TaskSetupScreen(
                 contractPreview = state.contractPreview,
                 busy = state.busy,
                 provisioned = state.provisioned,
+                taskState = state.taskState,
+                attestation = state.attestation,
+                commitSha = state.commitSha,
+                archiveVerification = state.archiveVerification,
                 deliveryText = state.deliveryText,
                 deliveryOutcome = state.deliveryOutcome,
                 correctionPrompt = state.correctionPrompt,
@@ -219,6 +223,9 @@ fun TaskSetupScreen(
                 onBuildCorrectionPrompt = viewModel::buildCorrectionPrompt,
                 onClearDelivery = viewModel::clearDelivery,
                 onCommitDelivery = viewModel::commitDelivery,
+                onCollectDelivery = viewModel::collectDelivery,
+                onDeleteBranch = viewModel::deleteTaskBranch,
+                onRefreshTierA = viewModel::refreshTierA,
             )
         }
 
@@ -284,6 +291,12 @@ private fun noticeText(notice: SetupNotice): String = when (notice) {
     SetupNotice.INSTRUCTIONS_COPIED -> stringResource(R.string.bbranch_setup_notice_instructions_copied)
     SetupNotice.INSTRUCTIONS_SHARED -> stringResource(R.string.bbranch_setup_notice_instructions_shared)
     SetupNotice.AGENT_STARTED -> stringResource(R.string.bbranch_setup_notice_agent_started)
+    SetupNotice.DELIVERY_COMMITTED -> stringResource(R.string.bbranch_setup_notice_delivery_committed)
+    SetupNotice.ARCHIVE_VERIFIED -> stringResource(R.string.bbranch_setup_notice_archive_verified)
+    SetupNotice.ARCHIVE_NOT_VERIFIED -> stringResource(R.string.bbranch_setup_notice_archive_not_verified)
+    SetupNotice.BRANCH_DELETED -> stringResource(R.string.bbranch_setup_notice_branch_deleted)
+    SetupNotice.TIER_A_ACCEPTED -> stringResource(R.string.bbranch_setup_notice_tier_a_accepted)
+    SetupNotice.TIER_A_REFUSED -> stringResource(R.string.bbranch_setup_notice_tier_a_refused)
 }
 
 /** Opens the address of the branch on the provider. */

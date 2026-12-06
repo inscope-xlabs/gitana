@@ -2,6 +2,7 @@ package com.inscopexlabs.gitana.bbranch.setup.steps
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -19,6 +20,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.inscopexlabs.gitana.bbranch.R
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
+import com.inscopexlabs.gitana.bbranch.delivery.Attestation
+import com.inscopexlabs.gitana.bbranch.delivery.AttestationPanel
+import com.inscopexlabs.gitana.bbranch.delivery.ArchiveVerification
 import com.inscopexlabs.gitana.bbranch.delivery.DeliveryIntakeSection
 import com.inscopexlabs.gitana.bbranch.delivery.DeliveryOutcome
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
@@ -26,6 +30,8 @@ import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTaskSection
 import com.inscopexlabs.gitana.bbranch.setup.PublishedContract
 import com.inscopexlabs.gitana.bbranch.setup.SetupIssue
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraft
+import com.inscopexlabs.gitana.bbranch.state.TaskState
+import com.inscopexlabs.gitana.bbranch.state.TaskStatePanel
 
 /**
  * The fifth step of the wizard: the summary of the task and the publication.
@@ -43,6 +49,10 @@ fun ReviewStep(
     contractPreview: String?,
     busy: Boolean,
     provisioned: ProvisionedTask?,
+    taskState: TaskState,
+    attestation: Attestation?,
+    commitSha: String,
+    archiveVerification: ArchiveVerification?,
     deliveryText: String,
     deliveryOutcome: DeliveryOutcome?,
     correctionPrompt: String?,
@@ -61,6 +71,9 @@ fun ReviewStep(
     onBuildCorrectionPrompt: () -> Unit,
     onClearDelivery: () -> Unit,
     onCommitDelivery: () -> Unit,
+    onCollectDelivery: () -> Unit,
+    onDeleteBranch: () -> Unit,
+    onRefreshTierA: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -152,6 +165,45 @@ fun ReviewStep(
                 onShareInstructions = onShareInstructions,
                 onMarkAgentStarted = onMarkAgentStarted,
                 onOpenBranch = onOpenBranch,
+            )
+        }
+
+        TaskStatePanel(state = taskState)
+
+        attestation?.let { frozen ->
+            AttestationPanel(attestation = frozen, commitSha = commitSha)
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = onCollectDelivery,
+                modifier = Modifier.testTag("bbranch_delivery_collect"),
+            ) {
+                Text(stringResource(R.string.bbranch_delivery_collect))
+            }
+            OutlinedButton(
+                onClick = onRefreshTierA,
+                modifier = Modifier.testTag("bbranch_tier_a_refresh"),
+            ) {
+                Text(stringResource(R.string.bbranch_tier_a_refresh))
+            }
+            OutlinedButton(
+                onClick = onDeleteBranch,
+                enabled = archiveVerification?.verified == true,
+                modifier = Modifier.testTag("bbranch_delete_branch"),
+            ) {
+                Text(stringResource(R.string.bbranch_delivery_delete_branch))
+            }
+        }
+        if (archiveVerification?.verified != true) {
+            Text(
+                text = stringResource(R.string.bbranch_delivery_delete_blocked),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("bbranch_delete_blocked_hint"),
             )
         }
 

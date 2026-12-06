@@ -1,8 +1,12 @@
 # Build Branch — POC runbook
 
-This runbook is required by the POC plan (section 11, deliverable 7). It describes how the
-proof of concept is set up and how it is demonstrated, and it is the document that the
-operator follows on the device.
+This runbook is required by the POC plan (section 11, deliverable 7) and by the addendum
+(stage 5). It describes how the proof of concept is set up and how it is demonstrated,
+and it is the document that the operator follows on the device.
+
+The addendum changes the demonstration: the task is set up in the guided wizard, the
+deliverables are declared one by one, and the delivery may arrive either as a push of a
+git capable agent or as a text envelope of a text only agent.
 
 ---
 
@@ -25,68 +29,108 @@ Use a **fine-grained personal access token** that is limited to that one reposit
 | Permission | Why |
 |---|---|
 | Metadata: read | the app reads the default branch and its head commit |
-| Contents: read and write | the app creates the branch, writes the task files, lists the output directory and downloads the output |
+| Contents: read and write | the app creates the branch, writes the task files, commits the delivery and deletes the branch |
 | Administration: none | the app never changes the settings of the repository |
 
-The token is pasted into the token field of the Build Branch screen. It is kept in memory
-only: it is never written to a file, never written into a task file, never part of the agent
-prompt and never logged.
+The token is pasted into the token field of the wizard. It is kept in memory only: it is
+never written to a file, never written into a draft, never written into a task file, never
+part of the agent instructions and never logged. **A draft never holds the token.**
 
-The **external agent uses its own GitHub credentials**. The agent never receives the token of
-the app.
+The **external agent uses its own GitHub credentials**. The agent never receives the token
+of the app.
 
-## 3. The demonstration
+## 3. The demonstration of the addendum
 
-1. Open Gitana and enter **Build Branch**.
-2. Enter `owner/name` of the private test repository, a task title, the objective and the
-   name of the expected output file (the default is `result.md`).
-3. Paste the fine-grained token.
-4. Press **Create task**.
-   - The app creates the branch `bbranch/<taskId>` from the head commit of the default branch.
-   - The app writes `.bbranch/tasks/<taskId>/task.json`, `.bbranch/tasks/<taskId>/TASK.md` and
-     `.bbranch/tasks/<taskId>/outputs/.gitkeep` into the branch and reads them back.
-   - The screen shows the branch name, the task id, the output path and the digest of the contract.
-5. Confirm on GitHub that the branch exists and that the three task files are in it.
-6. Press **Copy agent instructions** and paste the prompt into the external AI agent.
-7. Let the agent commit and push `outputs/result.md` to the task branch. The agent must not
-   merge, must not delete the branch and must not write outside the output directory.
-8. Return to Gitana and press **Refresh task**.
-   - The screen lists the files under the task output directory.
-   - A file that is outside the directory, that traverses to a parent or that is larger than
-     1 MiB is listed as **rejected**, with the reason.
-9. Press **Collect output**.
-   - The app downloads the file, compares the number of bytes with the size the provider
-     reported, computes the SHA-256 and writes the file into the private storage of the app.
-   - The screen shows the file name, the size, the digest and the path on the device.
-10. Press **Open collected output** to inspect the collected file inside the app.
-11. Press **Delete task branch**. A dialog names the repository and the branch before
-    anything is deleted.
-    - The button is disabled while the collection did not succeed.
-    - The app deletes the branch and verifies that it is gone.
-    - The collected file stays on the device.
-12. Confirm on GitHub that the branch is gone and that the collected file is still available in
-    the app.
+This is the acceptance demonstration of the addendum (stage 5). It is the gate of the
+whole plan.
+
+1. **Set up a three file task from a template in the wizard.**
+   - Open Gitana, enter **Build Branch** and press **Set up a task**.
+   - Step 1: write `owner/name`, paste the token and press **Test connection**. The
+     screen answers that the repository is ready, with the default branch and the base
+     commit.
+   - Step 2: press the template **Multi-file feature**, write the title and the objective.
+   - Step 3: keep the three files of the template, or add your own with **Add file**. The
+     media type, the validator and the size cap are inferred from the extension.
+   - Step 4: answer **It can only reply with text** (tier C).
+   - Step 5: press **Publish contract** and read the digest.
+   - *Target: under two minutes, without seeing or editing JSON.*
+2. **Publish the contract; confirm the branch, the contract copy and the recorded digest.**
+   - Press **Provision the branch**.
+   - Confirm on GitHub that the branch `bbranch/<taskId>` exists and that it holds
+     `.bbranch/tasks/<taskId>/contract.json`, `.bbranch/tasks/<taskId>/task.json` and
+     `.bbranch/tasks/<taskId>/TASK.md`.
+3. **Copy the tier C prompt and give it to a text only agent; mark the agent started.**
+   - Press **Copy agent instructions** and give the text to an agent that has **no shell,
+     no filesystem and no git**.
+   - Press **Mark agent started**. The execution stands at `accepted` and then at
+     `running`.
+4. **Paste the agent's reply into Gitana; review the per-file results and the preview.**
+   - Paste the answer of the agent into the intake field, or press **Paste from
+     clipboard**.
+   - Press **Check the delivery**.
+   - The checklist shows one row per file with the state, the reason and the line of a
+     problem. Press **Preview** to see the file tree and the contents. **Nothing was
+     written yet.**
+5. **Fix at least one deliberate error through the correction prompt.**
+   - Let the agent write `outputs/result.md` instead of one of the declared files.
+   - The check refuses the delivery with `REJECTED_CONTRACT_MISMATCH`.
+   - Press **Build the correction prompt**, copy it and give it to the agent.
+   - The agent answers again, and this time the check passes.
+6. **Commit; confirm three files at the declared paths and the attestation trailer.**
+   - Press **Commit to branch**. The files are written in **one** atomic commit.
+   - Confirm on GitHub that the three files stand at the declared paths and that the
+     commit message carries the trailers of the attestation:
+     `delivery-transport`, `agent-id`, `envelope-digest`, `contract-digest`,
+     `uploaded-by` and `capability-reason`.
+7. **Re-paste the same envelope; confirm `ACCEPTED_NOOP`.**
+   - Paste the same answer and check it again, then press **Commit to branch** once more.
+   - The commit is idempotent: the operation id carries the digest of the delivery, and
+     the second commit writes nothing and reports that it was already there.
+8. **Collect, verify the archive, delete the branch, confirm it is gone, and confirm the
+   files remain on the device.**
+   - Press **Collect the files**. The app writes the files into the private storage of the
+     app, writes the manifest of the artifacts and verifies the archive against it.
+   - Press **Delete the task branch**. The button is only enabled after the archive was
+     verified.
+   - Confirm on GitHub that the branch is gone, and that the files are still in the app.
+9. **Repeat once with a tier A agent that pushes directly, including one out-of-policy
+   change that must be flagged.**
+   - Set up a second task and answer **It can run git and push to GitHub**.
+   - Let the agent push the files itself, and let it write **one file outside the approved
+     write paths**.
+   - Press **Check the changes of the agent**. The change that breaks the policy is shown
+     as a violation and blocks the collection.
 
 ## 4. What the demonstration proves
 
-**Android app → GitHub task branch → external AI agent → GitHub output commit → Android app
-collection → branch cleanup.**
+**Android app → guided contract → GitHub task branch → agent without git → text envelope →
+six checks → one atomic commit → verified archive → branch cleanup.**
+
+And the second run: **the same bar for an agent that pushes itself**, because the
+effective changes are checked against the same frozen policy.
 
 ## 5. Failure cases to try
 
 | Case | What must happen |
 |---|---|
-| an empty repository, title or objective | the app refuses the input and shows the reason, nothing is sent to the provider |
-| a token without the contents permission | the app shows the provider failure with the code `PROVIDER_ERROR` and offers a retry |
-| no network | the app shows `NETWORK_ERROR` and offers a retry |
-| the agent writes outside the output directory | the file is listed as rejected and can never be collected |
-| the agent writes a file that is larger than 1 MiB | the file is listed as rejected with the reason |
-| the app is killed while the task is open | the task is found again when the screen opens, and the state is reconciled with the provider |
-| the branch is deleted by hand before the collection | the reconciliation reports `BRANCH_MISSING` instead of showing a state that the provider contradicts |
+| an empty repository, title or objective | the step cannot be left, and the reason is shown on the step that owns the field |
+| a token without the contents permission | **Test connection** says that the token cannot write the contents and names the permission to add |
+| no network | the failure is shown with a stable code and a retry is offered |
+| a duplicate deliverable path | the path is refused, the comparison ignores the case |
+| a deliverable in a denied location | the path is refused before the task can be published |
+| an answer without the markers | the answer is refused with `REJECTED_MALFORMED` and the correction prompt asks for the exact shape |
+| an answer that quotes another digest | the answer is refused with `REJECTED_CONTRACT_MISMATCH` |
+| an answer with a file that was not declared | the answer is refused, and the correction prompt says what to remove |
+| an answer whose file is too large | the answer is refused with `REJECTED_TOO_LARGE` |
+| an answer whose content does not pass the validator | the answer is refused with the validator message and the line |
+| the app is killed while the wizard is open | the draft is found again and the wizard continues on the step it was left on |
+| the branch is deleted by hand before the collection | the reconciliation reports the branch as missing instead of showing a state that the provider contradicts |
+| the archive cannot be verified | the branch stays, and the button **Delete the task branch** stays disabled |
 
 ## 6. The manual test record
 
 The evidence of a successful run is written down in
-[bbranch/docs/manual-test-record.md](manual-test-record.md). Fill it in with the branch name,
-the commit of the agent, the digest of the collected file and the moment the branch was
-deleted.
+[bbranch/docs/manual-test-record.md](manual-test-record.md). Fill it in with the branch
+name, the commit of the agent, the digest of the collected files and the moment the
+branch was deleted.

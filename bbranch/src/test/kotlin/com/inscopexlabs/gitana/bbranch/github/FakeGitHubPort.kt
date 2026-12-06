@@ -51,6 +51,19 @@ class FakeGitHubPort : BBranchGitHubPort {
     /** The names of the calls, in the order they happened. */
     val calls = mutableListOf<String>()
 
+    /** The messages of the commits that were written. */
+    val commitMessages = mutableListOf<String>()
+
+    /** The changes that the next comparison answers with. */
+    var changesAnswer: List<ChangedFile> = emptyList()
+
+    /** The login that the fake reports for the operator. */
+    var authenticatedUser: String = "operator"
+
+    private fun shaOf(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { byte -> "%02x".format(byte) }
+
     /** The files that were written, in the order they happened. */
     val writtenFiles = mutableListOf<String>()
 
@@ -154,6 +167,82 @@ class FakeGitHubPort : BBranchGitHubPort {
             headSha = repositoryInfo.headSha,
             message = "The repository is ready.",
         )
+    }
+
+    /** The blobs that were written, by their identifier. */
+    private val blobs = linkedMapOf<String, ByteArray>()
+
+    /** The trees that were written, by their identifier. */
+    private val trees = linkedMapOf<String, List<TreeEntry>>()
+
+    /** The tree of every commit that was written. */
+    private val commitTrees = linkedMapOf<String, String>()
+
+    override suspend fun createBlob(repository: RepositoryRef, content: ByteArray): String {
+        calls += "createBlob"
+        failure?.let { throw it }
+        val sha = "blob-" + shaOf(content)
+        blobs[sha] = content
+        return sha
+    }
+
+    override suspend fun createTree(
+        repository: RepositoryRef,
+        baseTreeSha: String,
+        entries: List<TreeEntry>,
+    ): String {
+        calls += "createTree"
+        failure?.let { throw it }
+        val sha = "tree-" + entries.joinToString(",") { it.path + ":" + it.sha }
+        trees[sha] = entries
+        return sha
+    }
+
+    override suspend fun createCommit(
+        repository: RepositoryRef,
+        message: String,
+        treeSha: String,
+        parents: List<String>,
+    ): String {
+        calls += "createCommit"
+        failure?.let { throw it }
+        commitMessages += message
+        val sha = "commit-" + shaOf(message.toByteArray(Charsets.UTF_8))
+        commitTrees[sha] = treeSha
+        return sha
+    }
+
+    override suspend fun updateRef(repository: RepositoryRef, branch: String, sha: String): Boolean {
+        calls += "updateRef"
+        failure?.let { throw it }
+        val tree = commitTrees[sha] ?: sha
+        trees[tree]?.forEach { entry ->
+            blobs[entry.sha]?.let { bytes -> files[key(branch, entry.path)] = bytes }
+        }
+        branches[branch] = sha
+        return true
+    }
+
+    override suspend fun readAuthenticatedUser(): String {
+        calls += "readAuthenticatedUser"
+        failure?.let { throw it }
+        return authenticatedUser
+    }
+
+    override suspend fun readCommitTree(repository: RepositoryRef, sha: String): String {
+        calls += "readCommitTree"
+        failure?.let { throw it }
+        return "tree-" + sha
+    }
+
+    override suspend fun compareChanges(
+        repository: RepositoryRef,
+        base: String,
+        head: String,
+    ): List<ChangedFile> {
+        calls += "compareChanges"
+        failure?.let { throw it }
+        return changesAnswer
     }
 
     /** Stores [content] under [path] of [branch], as if an agent had committed it. */

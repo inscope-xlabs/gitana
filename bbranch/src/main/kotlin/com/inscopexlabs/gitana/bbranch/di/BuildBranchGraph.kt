@@ -6,6 +6,9 @@ import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubClient
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.delivery.EffectiveDiffChecker
+import com.inscopexlabs.gitana.bbranch.delivery.GitDataCommitter
+import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
 import com.inscopexlabs.gitana.bbranch.provision.FileOperationJournal
 import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
@@ -107,6 +110,18 @@ class BuildBranchGraph(
         identity = identity,
     )
 
+    private val committer: GitDataCommitter = GitDataCommitter(
+        gitHub = gitHub,
+        journal = journal,
+    )
+
+    private val archive: VerifiedArchive = VerifiedArchive(
+        rootDirectory = File(appContext.filesDir, "bbranch"),
+        dispatcher = dispatcher,
+    )
+
+    private val diffChecker: EffectiveDiffChecker = EffectiveDiffChecker(gitHub = gitHub)
+
     /** The coordinator that owns the workflow of the POC. */
     val coordinator: BuildBranchCoordinator = BuildBranchCoordinator(
         gitHub = gitHub,
@@ -150,5 +165,8 @@ class BuildBranchGraph(
         clipboard = clipboard,
         share = share,
         clipboardReader = clipboardReader,
+        committer = committer,
+        archive = archive,
+        diffChecker = diffChecker,
     )
 }

@@ -7,9 +7,15 @@ import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.ContractIssue
 import com.inscopexlabs.gitana.bbranch.contract.ContractValidator
 import com.inscopexlabs.gitana.bbranch.contract.MediaTypeInference
+import com.inscopexlabs.gitana.bbranch.delivery.Attestation
+import com.inscopexlabs.gitana.bbranch.delivery.ArchiveResult
+import com.inscopexlabs.gitana.bbranch.delivery.ArchiveVerification
 import com.inscopexlabs.gitana.bbranch.delivery.CorrectionPromptBuilder
 import com.inscopexlabs.gitana.bbranch.delivery.DeliveryOutcome
 import com.inscopexlabs.gitana.bbranch.delivery.DeliveryPipeline
+import com.inscopexlabs.gitana.bbranch.delivery.EffectiveDiffChecker
+import com.inscopexlabs.gitana.bbranch.delivery.GitDataCommitter
+import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.RepositoryAccess
@@ -17,6 +23,10 @@ import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
+import com.inscopexlabs.gitana.bbranch.state.DeliveryState
+import com.inscopexlabs.gitana.bbranch.state.ExecutionState
+import com.inscopexlabs.gitana.bbranch.state.RepositoryState
+import com.inscopexlabs.gitana.bbranch.state.TaskState
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboardReader
@@ -60,6 +70,24 @@ enum class SetupNotice {
 
     /** The agent confirmed that it started. */
     AGENT_STARTED,
+
+    /** The delivery was committed to the branch. */
+    DELIVERY_COMMITTED,
+
+    /** The collected files were verified on the device. */
+    ARCHIVE_VERIFIED,
+
+    /** The collected files could not be verified. */
+    ARCHIVE_NOT_VERIFIED,
+
+    /** The task branch was deleted and the files stay on the device. */
+    BRANCH_DELETED,
+
+    /** The changes of a tier A agent passed the policy. */
+    TIER_A_ACCEPTED,
+
+    /** The changes of a tier A agent broke the policy. */
+    TIER_A_REFUSED,
 }
 
 /**
@@ -93,6 +121,12 @@ data class SetupFailure(
  * @property deliveryText the answer of the agent, as the operator pasted it.
  * @property deliveryOutcome the result of the check of the delivery.
  * @property correctionPrompt the message that fixes the refusals of the delivery.
+ * @property taskState the state of the task in the three dimensions.
+ * @property attestation how the delivery arrived.
+ * @property archive the archive of the collected files.
+ * @property archiveVerification the result of the verification of the archive.
+ * @property commitSha the identifier of the commit of the delivery.
+ * @property uploadedBy the identity of the operator, as the token of the operator sees it.
  * @property loaded true when the draft was read.
  */
 data class TaskSetupUiState(
@@ -111,6 +145,12 @@ data class TaskSetupUiState(
     val deliveryText: String = "",
     val deliveryOutcome: DeliveryOutcome? = null,
     val correctionPrompt: String? = null,
+    val taskState: TaskState = TaskState(),
+    val attestation: Attestation? = null,
+    val archive: ArchiveResult? = null,
+    val archiveVerification: ArchiveVerification? = null,
+    val commitSha: String = "",
+    val uploadedBy: String = "",
     val loaded: Boolean = false,
 )
 
@@ -146,6 +186,9 @@ class TaskSetupViewModel(
     private val share: BuildBranchShare? = null,
     private val clipboardReader: BuildBranchClipboardReader? = null,
     private val deliveryPipeline: DeliveryPipeline = DeliveryPipeline(),
+    private val committer: GitDataCommitter? = null,
+    private val archive: VerifiedArchive? = null,
+    private val diffChecker: EffectiveDiffChecker? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
 
@@ -525,8 +568,10 @@ class TaskSetupViewModel(
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, failure = null)
             val access = runCatching { gitHub.checkAccess(RepositoryRef(reference.first, reference.second)) }
+            val identity = runCatching { gitHub.readAuthenticatedUser() }.getOrDefault("")
             _state.value = _state.value.copy(
                 busy = false,
+                uploadedBy = identity,
                 access = access.getOrNull(),
                 notice = if (access.isSuccess) SetupNotice.CONNECTION_CHECKED else null,
                 failure = access.exceptionOrNull()?.let { failure ->
@@ -740,11 +785,12 @@ class TaskSetupViewModel(
     /**
      * The commit of the delivery.
      *
-     * The commit itself arrives with the last stage of the addendum, which writes the
-     * files in one atomic commit. Until then the action says so, instead of pretending
-     * that the branch was written.
+     * The files of the delivery are written in one atomic commit: a blob per file, one
+     * tree, one commit and one update of the branch. The commit carries the attestation
+     * in its trailers, and every file is read back afterwards.
      */
     fun commitDelivery() {
+        val worker = committer ?: return
         val outcome = _state.value.deliveryOutcome
         if (outcome == null) {
             report(SetupFailure("DELIVERY_NOT_CHECKED", "Check the delivery first."))
@@ -754,12 +800,230 @@ class TaskSetupViewModel(
             report(SetupFailure("DELIVERY_REFUSED", "The delivery still has problems. Fix them first."))
             return
         }
-        report(
-            SetupFailure(
-                "COMMIT_NOT_AVAILABLE",
-                "The delivery passed the check. The commit arrives with the last stage of the addendum.",
-            ),
+        val task = _state.value.provisioned ?: return
+        val contract = currentContract()
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, failure = null)
+            val files = outcome.files.associate { file ->
+                file.path to file.content.toByteArray(Charsets.UTF_8)
+            }
+            val attestation = buildAttestation(contract)
+            val message = attestation.commitMessage(
+                "Build Branch delivery of " + contract.task.taskId + " (" + files.size + " files)",
+            )
+            val repository = contract.repository.repository.split("/")
+            runCatching {
+                worker.commit(
+                    repository = RepositoryRef(repository[0], repository[1]),
+                    branch = task.branch,
+                    files = files,
+                    message = message,
+                    parentSha = task.baseCommitSha,
+                    operationId = "commit-" + contract.task.taskId + "-" + deliveryDigest(),
+                )
+            }.onSuccess { result ->
+                _state.value = _state.value.copy(
+                    busy = false,
+                    commitSha = result.sha,
+                    attestation = attestation,
+                    taskState = _state.value.taskState.copy(
+                        execution = ExecutionState.COMPLETION_REPORTED,
+                        delivery = DeliveryState.DELIVERED,
+                        repository = RepositoryState.BRANCH_UPDATED,
+                    ),
+                    notice = SetupNotice.DELIVERY_COMMITTED,
+                )
+            }.onFailure { failure ->
+                _state.value = _state.value.copy(busy = false)
+                report(
+                    SetupFailure(
+                        "DELIVERY_NOT_COMMITTED",
+                        "The delivery could not be committed: " + failure.message,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Collects the delivered files into the archive of the app and verifies it.
+     *
+     * The archive holds the manifest of the artifacts, and the branch may only be deleted
+     * after the archive was verified against it.
+     */
+    fun collectDelivery() {
+        val worker = archive ?: return
+        val outcome = _state.value.deliveryOutcome ?: return
+        val task = _state.value.provisioned ?: return
+        if (!outcome.accepted) {
+            report(SetupFailure("DELIVERY_REFUSED", "Only a delivery that passed every check can be collected."))
+            return
+        }
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, failure = null)
+            val files = outcome.files.associate { file ->
+                file.path to file.content.toByteArray(Charsets.UTF_8)
+            }
+            val mediaTypes = currentContract().delivery.requiredArtifacts.associate { it.path to it.mediaType.orEmpty() }
+            val validation = outcome.files.associate { it.path to it.state.name.lowercase() }
+            runCatching {
+                worker.archive(task.taskId, task.executionId, files, mediaTypes, validation)
+            }.onSuccess { result ->
+                val verification = worker.verify(task.taskId)
+                _state.value = _state.value.copy(
+                    busy = false,
+                    archive = result,
+                    archiveVerification = verification,
+                    taskState = _state.value.taskState.copy(execution = ExecutionState.VALIDATING),
+                    notice = if (verification.verified) {
+                        SetupNotice.ARCHIVE_VERIFIED
+                    } else {
+                        SetupNotice.ARCHIVE_NOT_VERIFIED
+                    },
+                )
+            }.onFailure { failure ->
+                _state.value = _state.value.copy(busy = false)
+                report(
+                    SetupFailure(
+                        "ARCHIVE_NOT_WRITTEN",
+                        "The files could not be collected: " + failure.message,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Deletes the branch of the task.
+     *
+     * The deletion is only allowed after the archive was verified, because the archive is
+     * the only copy that stays.
+     */
+    fun deleteTaskBranch() {
+        val verification = _state.value.archiveVerification
+        if (verification == null || !verification.verified) {
+            report(
+                SetupFailure(
+                    "ARCHIVE_NOT_VERIFIED",
+                    "The branch may only be deleted after the collected files were verified on the device.",
+                ),
+            )
+            return
+        }
+        val task = _state.value.provisioned ?: return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, failure = null)
+            val repository = task.repository.split("/")
+            runCatching {
+                gitHub.deleteBranch(RepositoryRef(repository[0], repository[1]), task.branch)
+            }.onSuccess {
+                _state.value = _state.value.copy(
+                    busy = false,
+                    taskState = _state.value.taskState.copy(repository = RepositoryState.BRANCH_DELETED),
+                    notice = SetupNotice.BRANCH_DELETED,
+                )
+            }.onFailure { failure ->
+                _state.value = _state.value.copy(busy = false)
+                report(
+                    SetupFailure(
+                        "BRANCH_NOT_DELETED",
+                        "The task branch could not be deleted: " + failure.message,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Checks the changes that a tier A agent pushed itself.
+     *
+     * The changes are compared against the commit the branch was cut from, and every
+     * change is checked against the frozen policy (addendum, stage 5).
+     */
+    fun refreshTierA() {
+        val checker = diffChecker ?: return
+        val task = _state.value.provisioned ?: return
+        val contract = currentContract()
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, failure = null)
+            val repository = task.repository.split("/")
+            runCatching {
+                checker.check(
+                    repository = RepositoryRef(repository[0], repository[1]),
+                    branch = task.branch,
+                    baseSha = task.baseCommitSha,
+                    headSha = task.baseCommitSha,
+                    contract = contract,
+                )
+            }.onSuccess { result ->
+                _state.value = _state.value.copy(
+                    busy = false,
+                    taskState = _state.value.taskState.copy(
+                        delivery = if (result.accepted) {
+                            DeliveryState.CHECKS_PASSED
+                        } else {
+                            DeliveryState.CHECKS_FAILED
+                        },
+                    ),
+                    notice = if (result.accepted) {
+                        SetupNotice.TIER_A_ACCEPTED
+                    } else {
+                        SetupNotice.TIER_A_REFUSED
+                    },
+                )
+                if (!result.accepted) {
+                    report(
+                        SetupFailure(
+                            "TIER_A_VIOLATION",
+                            result.violations.joinToString(" ") { it.message },
+                        ),
+                    )
+                }
+            }.onFailure { failure ->
+                _state.value = _state.value.copy(busy = false)
+                report(
+                    SetupFailure(
+                        "TIER_A_NOT_CHECKED",
+                        "The changes of the agent could not be checked: " + failure.message,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * The attestation of the delivery.
+     *
+     * The agent id is the one the envelope declared, and it is unverified: the report of
+     * an agent is not a fact (decision D2).
+     */
+    private fun buildAttestation(contract: BuildTaskContract): Attestation {
+        val transport = contract.delivery.transport.preferred.ifEmpty { "structured_text_v1" }
+        val reason = if (contract.delivery.transport.allowed.size == 1) {
+            "The operator answered that the agent can only reply with text."
+        } else {
+            "The operator answered that the agent can run git and push to GitHub."
+        }
+        return Attestation(
+            transport = transport,
+            agentId = agentIdOfDelivery(),
+            envelopeDigest = deliveryDigest(),
+            contractDigest = contract.digest(),
+            uploadedBy = _state.value.uploadedBy,
+            capabilityReason = reason,
         )
+    }
+
+    /** The digest of the answer of the agent. */
+    private fun deliveryDigest(): String =
+        com.inscopexlabs.gitana.bbranch.contract.sha256Hex(
+            _state.value.deliveryText.toByteArray(Charsets.UTF_8),
+        )
+
+    /** The identity that the envelope declared, or "unknown". */
+    private fun agentIdOfDelivery(): String {
+        val line = _state.value.deliveryText.lines().firstOrNull { it.trim().startsWith("agent_id:") }
+        return line?.substringAfter(":")?.trim()?.takeIf { it.isNotEmpty() } ?: "unknown"
     }
 
     /** Shows the canonical document of the contract. */

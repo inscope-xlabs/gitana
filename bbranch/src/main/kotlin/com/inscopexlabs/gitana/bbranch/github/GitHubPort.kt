@@ -77,6 +77,69 @@ interface BBranchGitHubPort {
      * (addendum, stage 2).
      */
     suspend fun checkAccess(repository: RepositoryRef): RepositoryAccess
+
+    /**
+     * Writes a blob and returns its identifier.
+     *
+     * The blob is the raw content of a file. It is the first step of the atomic commit
+     * through the Git Data API (addendum, stage 5).
+     */
+    suspend fun createBlob(repository: RepositoryRef, content: ByteArray): String
+
+    /**
+     * Writes a tree and returns its identifier.
+     *
+     * @param baseTreeSha the tree that the new tree is built on.
+     * @param entries the entries of the new tree.
+     */
+    suspend fun createTree(
+        repository: RepositoryRef,
+        baseTreeSha: String,
+        entries: List<TreeEntry>,
+    ): String
+
+    /**
+     * Writes a commit and returns its identifier.
+     *
+     * @param parents the commits that the new commit stands on.
+     */
+    suspend fun createCommit(
+        repository: RepositoryRef,
+        message: String,
+        treeSha: String,
+        parents: List<String>,
+    ): String
+
+    /**
+     * Moves the branch to the given commit.
+     */
+    suspend fun updateRef(repository: RepositoryRef, branch: String, sha: String): Boolean
+
+    /**
+     * The login of the operator, as the token of the operator sees it.
+     *
+     * The identity is the uploader that the attestation records (decision D2).
+     */
+    suspend fun readAuthenticatedUser(): String
+
+    /**
+     * The tree of a commit.
+     *
+     * The tree is the base of the new tree of the atomic commit (addendum, stage 5).
+     */
+    suspend fun readCommitTree(repository: RepositoryRef, sha: String): String
+
+    /**
+     * The files that changed between two commits.
+     *
+     * The comparison is the effective diff of a tier A agent, which pushed its work
+     * itself (addendum, stage 5).
+     */
+    suspend fun compareChanges(
+        repository: RepositoryRef,
+        base: String,
+        head: String,
+    ): List<ChangedFile>
 }
 
 /**
