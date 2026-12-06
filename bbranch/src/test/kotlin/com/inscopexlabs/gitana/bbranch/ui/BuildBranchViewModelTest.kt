@@ -1,5 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.ui
 
+import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchRecovery
+import com.inscopexlabs.gitana.bbranch.storage.InMemoryTaskRecordStore
 import androidx.lifecycle.SavedStateHandle
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubFileEntry
@@ -49,6 +51,8 @@ class BuildBranchViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private val records = InMemoryTaskRecordStore()
+
     private fun TestScope.newViewModel(clipboard: (String) -> Boolean = { true }): BuildBranchViewModel {
         val coordinator = BuildBranchCoordinator(
             gitHub = provider,
@@ -56,6 +60,8 @@ class BuildBranchViewModelTest {
             identity = DefaultTaskIdentityGenerator(),
             promptBuilder = AgentPromptBuilder(),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
+            records = records,
+            recovery = BuildBranchRecovery(provider, UnconfinedTestDispatcher(testScheduler)),
             clock = { 1_000L },
             newCorrelationId = { "cid" },
         )
@@ -71,6 +77,32 @@ class BuildBranchViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect { }
         }
+    }
+
+    @Test
+    fun `after a restart without a token the stored task is shown and stays reachable`() = runTest {
+        val first = newViewModel()
+        collectStates(first)
+        fillForm(first)
+        first.createTask()
+        advanceUntilIdle()
+        // A new process: no token, so every provider call fails the way the real client fails.
+        provider.failure = IllegalStateException("No GitHub token was set for the Build Branch task.")
+
+        val restarted = newViewModel()
+        collectStates(restarted)
+        advanceUntilIdle()
+
+        val restored = restarted.uiState.value as BuildBranchUiState.Success
+        assertEquals(BuildBranchNotice.RESTORED, restored.view.notice)
+
+        restarted.refreshTask()
+        advanceUntilIdle()
+        assertTrue(restarted.uiState.value is BuildBranchUiState.Error)
+
+        restarted.onTokenChanged("ghp_again")
+        advanceUntilIdle()
+        assertTrue(restarted.uiState.value is BuildBranchUiState.Success)
     }
 
     private fun fillForm(viewModel: BuildBranchViewModel) {

@@ -66,6 +66,19 @@ class BuildBranchCoordinatorTest {
     }
 
     @Test
+    fun `the directory placeholder is neither listed as an output nor collectable`() = runTest {
+        val task = createTask()
+
+        val discovery = coordinator().discoverOutputs(task).getOrThrow()
+
+        assertTrue(discovery.accepted.isEmpty())
+        assertTrue(discovery.rejected.isEmpty())
+        assertEquals(BuildBranchLifecycle.WAITING_FOR_AGENT, discovery.task.lifecycle)
+        val collected = coordinator().collectOutput(task, DiscoveredOutput(task.outputDirectory + "/.gitkeep", 0L, "sha"))
+        assertTrue(collected.isFailure)
+    }
+
+    @Test
     fun `a failed provisioning leaves no branch behind`() = runTest {
         provider.failure = IOException("the network is down")
 

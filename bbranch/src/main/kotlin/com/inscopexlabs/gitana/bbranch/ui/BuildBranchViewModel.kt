@@ -139,6 +139,11 @@ class BuildBranchViewModel(
     fun onTokenChanged(value: String) {
         _token.value = value
         tokenSource.setToken(value)
+        // A failure from before the token was entered must not keep the task off the screen.
+        if (_uiState.value is BuildBranchUiState.Error && view != null) {
+            view = view?.copy(busy = false, notice = null)
+            publish()
+        }
     }
 
     /** Creates the task: provisions the branch and writes the task files. */
@@ -252,6 +257,7 @@ class BuildBranchViewModel(
                         task = task,
                         prompt = coordinator.handoffPrompt(task),
                         artifacts = coordinator.collectedArtifacts(task.taskId),
+                        notice = BuildBranchNotice.RESTORED.takeIf { tokenSource.currentToken() == null },
                     )
                     publish()
                 }
