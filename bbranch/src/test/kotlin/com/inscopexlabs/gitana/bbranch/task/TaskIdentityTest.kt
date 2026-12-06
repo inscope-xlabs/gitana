@@ -82,12 +82,21 @@ class TaskIdentityTest {
     }
 
     @Test
-    fun `a path with a backslash separator is rejected`() {
+    fun `a path with a backslash separator is normalised`() {
         val taskId = identity.newTaskId()
 
         val reason = identity.rejectionReason(taskId, identity.outputDirectory(taskId) + "\\result.md")
 
-        assertTrue(reason != null && reason.contains("backslash"))
+        assertNull(reason)
+    }
+
+    @Test
+    fun `a traversal with a backslash separator is rejected`() {
+        val taskId = identity.newTaskId()
+
+        val reason = identity.rejectionReason(taskId, identity.outputDirectory(taskId) + "\\..\\..\\secret.md")
+
+        assertTrue(reason != null && reason.contains("parent"))
     }
 
     @Test

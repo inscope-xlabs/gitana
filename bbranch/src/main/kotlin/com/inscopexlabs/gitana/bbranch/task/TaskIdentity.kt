@@ -1,5 +1,6 @@
 package com.inscopexlabs.gitana.bbranch.task
 
+import com.inscopexlabs.gitana.bbranch.contract.PathPolicy
 import java.security.SecureRandom
 
 /**
@@ -68,35 +69,18 @@ class DefaultTaskIdentityGenerator(
         outputDirectory(taskId) + "/" + fileName
 
     override fun rejectionReason(taskId: String, path: String): String? {
-        if (path.isBlank()) {
-            return "The path is empty."
-        }
-        if (path.indexOf('\u0000') >= 0) {
-            return "The path contains a null character."
-        }
-        if (path.startsWith("/")) {
-            return "The path is absolute."
-        }
-        if (path.contains("\\")) {
-            return "The path contains a backslash separator."
-        }
-        val segments = path.split("/")
-        if (segments.any { it == ".." }) {
-            return "The path traverses to a parent directory."
-        }
-        if (segments.any { it == "." || it.isBlank() }) {
-            return "The path is not canonical."
+        val canonical = PathPolicy.canonical(path)
+        val unsafe = PathPolicy.rejectionReason(canonical)
+        if (unsafe != null) {
+            return unsafe
         }
         val expectedPrefix = outputDirectory(taskId) + "/"
-        if (!path.startsWith(expectedPrefix)) {
+        if (!canonical.startsWith(expectedPrefix)) {
             return "The path is outside the task output directory."
         }
-        val name = path.substring(expectedPrefix.length)
+        val name = canonical.substring(expectedPrefix.length)
         if (name.isBlank() || name.contains("/")) {
             return "The path does not name a file directly inside the output directory."
-        }
-        if (name == "." || name == "..") {
-            return "The path is not canonical."
         }
         return null
     }
@@ -107,17 +91,12 @@ class DefaultTaskIdentityGenerator(
      * @return null when the name is permitted, otherwise the reason why it is not.
      */
     override fun rejectionReasonForFileName(fileName: String): String? {
-        if (fileName.isBlank()) {
-            return "The file name is empty."
+        val unsafe = PathPolicy.rejectionReason(fileName)
+        if (unsafe != null) {
+            return unsafe
         }
-        if (fileName.contains("/")) {
+        if (PathPolicy.canonical(fileName).contains("/")) {
             return "The file name must not contain a path separator."
-        }
-        if (fileName.contains("\\")) {
-            return "The file name must not contain a backslash."
-        }
-        if (fileName == "." || fileName == "..") {
-            return "The file name is not canonical."
         }
         if (fileName.trim() != fileName) {
             return "The file name must not start or end with a space."
