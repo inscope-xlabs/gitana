@@ -1,5 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.setup
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -18,6 +20,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +57,17 @@ fun TaskSetupScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val token by viewModel.token.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) {
+            return@rememberLauncherForActivityResult
+        }
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()
+        if (text != null) {
+            viewModel.onDeliveryTextChanged(text)
+        }
+    }
 
     LaunchedEffect(draftId) {
         viewModel.start(draftId)
@@ -187,6 +201,9 @@ fun TaskSetupScreen(
                 contractPreview = state.contractPreview,
                 busy = state.busy,
                 provisioned = state.provisioned,
+                deliveryText = state.deliveryText,
+                deliveryOutcome = state.deliveryOutcome,
+                correctionPrompt = state.correctionPrompt,
                 onViewContract = viewModel::viewContract,
                 onHideContract = viewModel::hideContract,
                 onPublish = viewModel::publish,
@@ -195,6 +212,13 @@ fun TaskSetupScreen(
                 onShareInstructions = viewModel::shareInstructions,
                 onMarkAgentStarted = viewModel::markAgentStarted,
                 onOpenBranch = { url -> openUrl(context, url) },
+                onDeliveryTextChanged = viewModel::onDeliveryTextChanged,
+                onPasteFromClipboard = viewModel::pasteFromClipboard,
+                onChooseFile = { filePicker.launch("text/*") },
+                onValidateDelivery = viewModel::validateDelivery,
+                onBuildCorrectionPrompt = viewModel::buildCorrectionPrompt,
+                onClearDelivery = viewModel::clearDelivery,
+                onCommitDelivery = viewModel::commitDelivery,
             )
         }
 

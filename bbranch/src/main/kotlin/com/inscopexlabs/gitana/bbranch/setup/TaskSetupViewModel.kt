@@ -7,6 +7,9 @@ import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.ContractIssue
 import com.inscopexlabs.gitana.bbranch.contract.ContractValidator
 import com.inscopexlabs.gitana.bbranch.contract.MediaTypeInference
+import com.inscopexlabs.gitana.bbranch.delivery.CorrectionPromptBuilder
+import com.inscopexlabs.gitana.bbranch.delivery.DeliveryOutcome
+import com.inscopexlabs.gitana.bbranch.delivery.DeliveryPipeline
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.RepositoryAccess
@@ -16,6 +19,7 @@ import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
+import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboardReader
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchShare
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,6 +90,9 @@ data class SetupFailure(
  * @property contractPreview the canonical document of the contract, when it is shown.
  * @property published the contract that was published, when it was published.
  * @property provisioned the task after the branch was provisioned.
+ * @property deliveryText the answer of the agent, as the operator pasted it.
+ * @property deliveryOutcome the result of the check of the delivery.
+ * @property correctionPrompt the message that fixes the refusals of the delivery.
  * @property loaded true when the draft was read.
  */
 data class TaskSetupUiState(
@@ -101,6 +108,9 @@ data class TaskSetupUiState(
     val contractPreview: String? = null,
     val published: PublishedContract? = null,
     val provisioned: ProvisionedTask? = null,
+    val deliveryText: String = "",
+    val deliveryOutcome: DeliveryOutcome? = null,
+    val correctionPrompt: String? = null,
     val loaded: Boolean = false,
 )
 
@@ -134,6 +144,8 @@ class TaskSetupViewModel(
     private val provisioner: ContractProvisioner? = null,
     private val clipboard: BuildBranchClipboard? = null,
     private val share: BuildBranchShare? = null,
+    private val clipboardReader: BuildBranchClipboardReader? = null,
+    private val deliveryPipeline: DeliveryPipeline = DeliveryPipeline(),
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
 
@@ -669,6 +681,84 @@ class TaskSetupViewModel(
         _state.value = _state.value.copy(
             provisioned = task.copy(state = next),
             notice = SetupNotice.AGENT_STARTED,
+        )
+    }
+
+    /**
+     * Records the answer of the agent, as the operator pasted it.
+     */
+    fun onDeliveryTextChanged(value: String) {
+        _state.value = _state.value.copy(deliveryText = value, deliveryOutcome = null, correctionPrompt = null)
+    }
+
+    /**
+     * Puts the text of the clipboard into the intake.
+     */
+    fun pasteFromClipboard() {
+        val reader = clipboardReader ?: return
+        val text = reader.read()
+        if (text.isNullOrBlank()) {
+            report(SetupFailure("CLIPBOARD_EMPTY", "The clipboard holds no text."))
+            return
+        }
+        onDeliveryTextChanged(text)
+    }
+
+    /**
+     * Checks the delivery against the contract.
+     *
+     * The check writes nothing: it is a dry run, and the operator still has to press
+     * **Commit to branch** (addendum, stage 4).
+     */
+    fun validateDelivery() {
+        val text = _state.value.deliveryText
+        if (text.isBlank()) {
+            report(SetupFailure("DELIVERY_EMPTY", "Paste the answer of the agent first."))
+            return
+        }
+        val outcome = deliveryPipeline.run(text, currentContract())
+        _state.value = _state.value.copy(deliveryOutcome = outcome, correctionPrompt = null)
+    }
+
+    /**
+     * Builds the message that fixes the refusals of the delivery.
+     */
+    fun buildCorrectionPrompt() {
+        val outcome = _state.value.deliveryOutcome ?: return
+        _state.value = _state.value.copy(
+            correctionPrompt = CorrectionPromptBuilder.build(outcome, currentContract()),
+        )
+    }
+
+    /**
+     * Throws the checked delivery away.
+     */
+    fun clearDelivery() {
+        _state.value = _state.value.copy(deliveryText = "", deliveryOutcome = null, correctionPrompt = null)
+    }
+
+    /**
+     * The commit of the delivery.
+     *
+     * The commit itself arrives with the last stage of the addendum, which writes the
+     * files in one atomic commit. Until then the action says so, instead of pretending
+     * that the branch was written.
+     */
+    fun commitDelivery() {
+        val outcome = _state.value.deliveryOutcome
+        if (outcome == null) {
+            report(SetupFailure("DELIVERY_NOT_CHECKED", "Check the delivery first."))
+            return
+        }
+        if (!outcome.accepted) {
+            report(SetupFailure("DELIVERY_REFUSED", "The delivery still has problems. Fix them first."))
+            return
+        }
+        report(
+            SetupFailure(
+                "COMMIT_NOT_AVAILABLE",
+                "The delivery passed the check. The commit arrives with the last stage of the addendum.",
+            ),
         )
     }
 

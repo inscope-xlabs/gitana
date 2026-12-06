@@ -182,5 +182,18 @@
     <string name="bbranch_setup_notice_instructions_copied">The agent instructions were copied to the clipboard.</string>
     <string name="bbranch_setup_notice_instructions_shared">The agent instructions were handed to another application.</string>
     <string name="bbranch_setup_notice_agent_started">The agent was marked as started.</string>
+    <string name="bbranch_delivery_heading">Hand the delivery in</string>
+    <string name="bbranch_delivery_help">Paste the answer of the agent, choose a file, or share the text into Gitana. The check writes nothing.</string>
+    <string name="bbranch_delivery_text_label">The answer of the agent</string>
+    <string name="bbranch_delivery_length">%1$d characters</string>
+    <string name="bbranch_delivery_truncated">The answer is very long. It may have been cut off. Check the end marker before you go on.</string>
+    <string name="bbranch_delivery_paste">Paste from clipboard</string>
+    <string name="bbranch_delivery_choose_file">Choose file</string>
+    <string name="bbranch_delivery_validate">Check the delivery</string>
+    <string name="bbranch_delivery_accepted">The delivery passed every check. It can be committed to the branch.</string>
+    <string name="bbranch_delivery_refused">The delivery was refused. The reasons are below.</string>
+    <string name="bbranch_delivery_preview">Preview</string>
+    <string name="bbranch_delivery_correction">Build the correction prompt</string>
+    <string name="bbranch_delivery_commit">Commit to branch</string>
 </resources>
 

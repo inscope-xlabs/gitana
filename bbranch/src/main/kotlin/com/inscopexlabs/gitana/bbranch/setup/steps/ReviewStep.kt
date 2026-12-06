@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.inscopexlabs.gitana.bbranch.R
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
+import com.inscopexlabs.gitana.bbranch.delivery.DeliveryIntakeSection
+import com.inscopexlabs.gitana.bbranch.delivery.DeliveryOutcome
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTaskSection
 import com.inscopexlabs.gitana.bbranch.setup.PublishedContract
@@ -41,6 +43,9 @@ fun ReviewStep(
     contractPreview: String?,
     busy: Boolean,
     provisioned: ProvisionedTask?,
+    deliveryText: String,
+    deliveryOutcome: DeliveryOutcome?,
+    correctionPrompt: String?,
     onViewContract: () -> Unit,
     onHideContract: () -> Unit,
     onPublish: () -> Unit,
@@ -49,6 +54,13 @@ fun ReviewStep(
     onShareInstructions: () -> Unit,
     onMarkAgentStarted: () -> Unit,
     onOpenBranch: (String) -> Unit,
+    onDeliveryTextChanged: (String) -> Unit,
+    onPasteFromClipboard: () -> Unit,
+    onChooseFile: () -> Unit,
+    onValidateDelivery: () -> Unit,
+    onBuildCorrectionPrompt: () -> Unit,
+    onClearDelivery: () -> Unit,
+    onCommitDelivery: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -142,6 +154,20 @@ fun ReviewStep(
                 onOpenBranch = onOpenBranch,
             )
         }
+
+        DeliveryIntakeSection(
+            text = deliveryText,
+            outcome = deliveryOutcome,
+            correctionPrompt = correctionPrompt,
+            busy = busy,
+            onTextChanged = onDeliveryTextChanged,
+            onPasteFromClipboard = onPasteFromClipboard,
+            onChooseFile = onChooseFile,
+            onValidate = onValidateDelivery,
+            onBuildCorrectionPrompt = onBuildCorrectionPrompt,
+            onClear = onClearDelivery,
+            onCommit = onCommitDelivery,
+        )
 
         published?.let { frozen ->
             SetupSection(title = stringResource(R.string.bbranch_setup_step_review)) {
