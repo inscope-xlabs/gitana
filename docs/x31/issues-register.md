@@ -22,7 +22,7 @@ this register records what is known to be missing, deviating or unfinished.
 | [IR-005](#ir-005-a-live-session-outlives-a-voided-plan-approval) | A live session outlives a voided plan approval | S2, S4, S5 | Outstanding work | Open | 4 December 2026 |
 | [IR-006](#ir-006-the-plan-review-screen-omits-fields-the-approval-covers) | The plan review screen omits fields the approval covers | S2, F5 | Outstanding work | Open | 4 December 2026 |
 | [IR-007](#ir-007-formal-acceptance-testing-for-phase-s-is-pending) | Formal acceptance testing for Phase S is pending | S1 to S6 | Outstanding work | Open | 4 December 2026 |
-| [IR-008](#ir-008-the-relay-refuses-the-identical-retry-before-the-phone-sees-it) | The relay refuses the identical retry before the phone sees it (fix implemented 7 December 2026; awaiting CI and a deployed-relay check) | E2, E8 | Defect | Open | 5 December 2026 |
+| [IR-008](#ir-008-the-relay-refuses-the-identical-retry-before-the-phone-sees-it) | The relay refuses the identical retry before the phone sees it (fix merged 7 December 2026, CI green; awaiting a deployed-relay check) | E2, E8 | Defect | Open | 5 December 2026 |
 | [IR-009](#ir-009-agent-written-content-cannot-be-enabled-in-the-app) | Agent-written content cannot be enabled in the app | E7, E9 | Outstanding work | Closed | 5 December 2026 |
 | [IR-010](#ir-010-a-moved-head-or-file-is-not-checked-for-relay-writes) | A moved head or file is not checked for relay writes | E7 | Deviation | Open | 5 December 2026 |
 | [IR-011](#ir-011-limits-of-the-relay-navigation-adapter) | Limits of the relay navigation adapter | E, G1, G2 | Outstanding work | Open | 5 December 2026 |
@@ -142,13 +142,14 @@ this register records what is known to be missing, deviating or unfinished.
   has to start again.
 - **Proposed path:** the Worker keeps the previous hash for 90 seconds, forwards a request on it to the phone, and
   drops it after that. The phone already decides between a retry and reuse. Tests in `relay/worker`.
-- **Fix implemented (7 December 2026, not yet run):** `DeviceSession` keeps the replaced hash for
+- **Fix merged (7 December 2026, pull request #76, CI green):** `DeviceSession` keeps the replaced hash for
   `LIMITS.RETRY_GRACE_SECONDS` (90) through `gracePreviousCapability`, capped at the link's own expiry; one replaced link
   at a time (an older one is revoked at once); session end and `capability_revoke` remove both. Tests are in
-  `relay/worker/test/registry-lifecycle.test.ts`. The Worker tests could not run in the session that wrote the change
-  (no network); CI must confirm.
-- **Decision needed:** approval of the change (Q-E8-1 in the
-  [approval pack](remediation/E8-standard-2-approval-pack.md)), and approval to deploy it (Q-E8-6).
+  `relay/worker/test/registry-lifecycle.test.ts`. The Worker tests passed in CI (`Relay Worker Tests`, run
+  47899168229).
+- **Decision needed:** none left on the change itself. The owner approved it and its deployment on 7 December 2026
+  (Q-E8-1 and Q-E8-6 in the [approval pack](remediation/E8-standard-2-approval-pack.md)); the deployment waits for the
+  owner's account and secret (O7).
 - **Closes when:** an identical retry returns the cached reply through a deployed relay.
 
 ### IR-009: Agent-written content cannot be enabled in the app
