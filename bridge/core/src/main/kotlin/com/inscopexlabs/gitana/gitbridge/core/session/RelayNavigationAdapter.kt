@@ -76,6 +76,8 @@ class RelayNavigationAdapter(
     private val linkBase: () -> String?,
     private val clock: ClockPort,
     private val readWaitMillis: Long = DEFAULT_READ_WAIT_MILLIS,
+    private val alerts: OperatorAlertPort = OperatorAlertPort {},
+    private val logger: (String) -> Unit = {},
 ) : SessionEndListener {
 
     private class Pending(
@@ -125,6 +127,13 @@ class RelayNavigationAdapter(
             val code = if (session.state == SessionState.EXPIRED) ErrorCode.EXPIRED else ErrorCode.AUTH_FAILED
             return plain(code, "The session has ended.")
         }
+        if (session.state == SessionState.SUSPENDED) {
+            return NavAnswer(
+                status(ErrorCode.SESSION_SUSPENDED),
+                "STATE     SUSPENDED\nLAST      Wait for the operator to resume, then open this link with &cmd=status.",
+                ErrorCode.SESSION_SUSPENDED,
+            )
+        }
 
         val track = tracks.getOrPut(session.id) { Track() }
         settle(session.id, track)
@@ -139,17 +148,27 @@ class RelayNavigationAdapter(
         val before = surface(session, track)
         val seq = delivery.commandSeq?.let { if (it in 1..Int.MAX_VALUE.toLong()) it.toInt() else -1 }
         val fingerprint = fingerprint(delivery)
-        return when (val decision = capabilities.present(link, session.id, command, seq, before.node.name, fingerprint)) {
-            is CapabilityDecision.BareRead -> panel(record, track, link)
-            is CapabilityDecision.ExactRetry ->
-                NavAnswer(decision.status, decision.body.toString(Charsets.UTF_8))
-            is CapabilityDecision.Refuse -> refused(record, track, link, decision)
-            is CapabilityDecision.Accept ->
-                if (command == null || command == STATUS) {
-                    panel(record, track, link)
-                } else {
-                    apply(record, track, delivery, command, seq, fingerprint)
-                }
+        val result = capabilities.presentAndExecuteSuspend(
+            capabilityValue = link,
+            sessionId = session.id,
+            command = command,
+            seq = seq,
+            node = before.node.name,
+            requestFingerprint = fingerprint,
+            expectedGrantDigest = session.grant.planDigest,
+        ) {
+            if (command == null || command == STATUS) {
+                CapabilityActionOutcome(panel(record, track, link), consume = false)
+            } else {
+                applyAtomic(record, track, delivery, command, seq)
+            }
+        }
+        return when (result) {
+            is CapabilityExecuteResult.BareRead -> panel(record, track, link)
+            is CapabilityExecuteResult.ExactRetry ->
+                NavAnswer(result.decision.status, result.decision.body.toString(Charsets.UTF_8))
+            is CapabilityExecuteResult.Refused -> refused(record, track, link, result.decision)
+            is CapabilityExecuteResult.Executed -> result.value
         }
     }
 
@@ -177,6 +196,14 @@ class RelayNavigationAdapter(
     ): NavAnswer {
         if (decision.suspendSession) {
             sessions.pause(record.session.id)
+            alerts.notifyLinkReuse(
+                CapabilityReuseAlert(
+                    sessionId = record.session.id,
+                    message = "Session suspended after navigation link reuse.",
+                    atMillis = clock.nowMillis(),
+                ),
+            )
+            logger("link_reuse_session_suspended")
             return plain(ErrorCode.LINK_CONSUMED, "A used link was reused. The session is suspended.")
         }
         return when (decision.kind) {
@@ -191,21 +218,26 @@ class RelayNavigationAdapter(
         }
     }
 
-    private suspend fun apply(
+    private suspend fun applyAtomic(
         record: SessionRecord,
         track: Track,
         delivery: NavDelivery,
         command: String,
         seq: Int?,
-        fingerprint: String,
-    ): NavAnswer {
+    ): CapabilityActionOutcome<NavAnswer> {
         val session = record.session
         val link = delivery.capability
         val query = query(delivery, command, seq)
-            ?: return panel(record, track, link, ErrorCode.VALIDATION_FAILED, "A parameter is not well formed.")
+            ?: return CapabilityActionOutcome(
+                panel(record, track, link, ErrorCode.VALIDATION_FAILED, "A parameter is not well formed."),
+                consume = false,
+            )
 
         if (command == NEW && delivery.params.any { it.name == "op" && it.value in OPERATIONS_NO_AGENT_MAY_USE }) {
-            return panel(record, track, link, ErrorCode.POLICY_DENIED, "An agent may not use that operation.")
+            return CapabilityActionOutcome(
+                panel(record, track, link, ErrorCode.POLICY_DENIED, "An agent may not use that operation."),
+                consume = false,
+            )
         }
         // A commit is built before it is accepted, so a draft that cannot become a request stays editable.
         var request: Pair<ToolOperation, ToolArguments>? = null
@@ -213,9 +245,12 @@ class RelayNavigationAdapter(
             val draft = commands.currentDraft(session.id)
             if (draft != null && draft.state == DraftState.PREVIEWED) {
                 val arguments = arguments(session, draft.operation, draft.snapshotFields())
-                    ?: return panel(
-                        record, track, link, ErrorCode.VALIDATION_FAILED,
-                        "The draft is incomplete or not valid text. Edit it and preview again.",
+                    ?: return CapabilityActionOutcome(
+                        panel(
+                            record, track, link, ErrorCode.VALIDATION_FAILED,
+                            "The draft is incomplete or not valid text. Edit it and preview again.",
+                        ),
+                        consume = false,
                     )
                 request = draft.operation to arguments
             }
@@ -223,7 +258,10 @@ class RelayNavigationAdapter(
 
         val seqBefore = commands.nextSeq(session.id)
         return when (val result = commands.handleUrl(session, query)) {
-            is CommandResult.Refused -> panel(record, track, link, result.errorCode, result.reason)
+            is CommandResult.Refused -> CapabilityActionOutcome(
+                panel(record, track, link, result.errorCode, result.reason),
+                consume = false,
+            )
             is CommandResult.Accepted -> {
                 if (command == NEW) track.outcome = null
                 val digest = result.previewDigest
@@ -232,22 +270,21 @@ class RelayNavigationAdapter(
                 }
                 val note = note(command, result)
                 if (commands.nextSeq(session.id) == seqBefore) {
-                    panel(record, track, link, note = note)
+                    CapabilityActionOutcome(panel(record, track, link, note = note), consume = false)
                 } else {
-                    roll(record, track, link, fingerprint, note)
+                    rollAtomic(record, track, link, note)
                 }
             }
         }
     }
 
-    /** Answers an accepted change of state with a new link, and uses up [link]. */
-    private suspend fun roll(
+    /** Answers an accepted change of state with a new link, and returns consume metadata. */
+    private suspend fun rollAtomic(
         record: SessionRecord,
         track: Track,
         link: String,
-        fingerprint: String,
         note: String,
-    ): NavAnswer {
+    ): CapabilityActionOutcome<NavAnswer> {
         val session = record.session
         val surface = surface(session, track)
         val next = capabilities.issue(
@@ -261,11 +298,15 @@ class RelayNavigationAdapter(
         }
         if (!registered) {
             capabilities.withdraw(next, link)
-            return panel(record, track, link, note = note)
+            return CapabilityActionOutcome(panel(record, track, link, note = note), consume = false)
         }
         val answer = render(record, track, next, null, note)
-        capabilities.consume(link, fingerprint, answer.httpStatus, answer.body.toByteArray(Charsets.UTF_8))
-        return answer
+        return CapabilityActionOutcome(
+            value = answer,
+            consume = true,
+            status = answer.httpStatus,
+            replyBody = answer.body.toByteArray(Charsets.UTF_8),
+        )
     }
 
     private suspend fun submit(
@@ -561,12 +602,14 @@ class RelayNavigationAdapter(
         null
     }
 
-    private fun fingerprint(delivery: NavDelivery): String = sha256Hex(
-        buildString {
-            append(delivery.command).append('\n').append(delivery.commandSeq).append('\n')
-            delivery.params.forEach { append(it.name).append('=').append(it.value).append('\n') }
-        },
-    )
+    private fun fingerprint(delivery: NavDelivery): String {
+        val params = buildList {
+            delivery.command?.let { add("cmd" to it) }
+            delivery.commandSeq?.let { add("seq" to it.toString()) }
+            delivery.params.forEach { add(it.name to it.value) }
+        }
+        return CapabilityRegistry.canonicalFingerprint("GET", "/gitana/nav/v1/s", params)
+    }
 
     private fun sha256Hex(value: String): String =
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))

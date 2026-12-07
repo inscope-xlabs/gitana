@@ -112,6 +112,39 @@ class AndroidApprovalNotifier(
         }
     }
 
+    fun showSecurityAlert(alertId: String, title: String, message: String): NotificationPostResult {
+        if (!hasNotificationPermission()) {
+            return NotificationPostResult.PermissionUnavailable
+        }
+        return try {
+            ensureAlertChannel()
+            val openAppIntent = Intent(appContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val openAppPendingIntent = PendingIntent.getActivity(
+                appContext,
+                requestCodeFor(alertId, "security_alert"),
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(appContext, ALERTS_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_approval_notification)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ERROR)
+                .setContentIntent(openAppPendingIntent)
+                .setAutoCancel(true)
+                .build()
+            notificationManager.notify(notificationIdFor(alertId), notification)
+            NotificationPostResult.Posted
+        } catch (_: SecurityException) {
+            NotificationPostResult.PermissionUnavailable
+        } catch (e: Exception) {
+            NotificationPostResult.Failed(e.message ?: e::class.simpleName ?: "Alert notification failed")
+        }
+    }
+
     private fun hasNotificationPermission(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -137,6 +170,20 @@ class AndroidApprovalNotifier(
         manager.createNotificationChannel(channel)
     }
 
+    private fun ensureAlertChannel() {
+        val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
+        val existing = manager.getNotificationChannel(ALERTS_CHANNEL_ID)
+        if (existing != null) return
+        val channel = NotificationChannel(
+            ALERTS_CHANNEL_ID,
+            "Security Alerts",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Alerts when a session is suspended due to capability reuse or security anomalies."
+        }
+        manager.createNotificationChannel(channel)
+    }
+
     private fun actionPendingIntent(
         action: String,
         summary: ApprovalSummary,
@@ -156,6 +203,7 @@ class AndroidApprovalNotifier(
 
     companion object {
         const val APPROVALS_CHANNEL_ID = "gitbridge_approvals"
+        const val ALERTS_CHANNEL_ID = "gitbridge_security_alerts"
 
         internal fun notificationIdFor(requestId: String): Int =
             0x4A00_0000 or (requestId.hashCode() and 0x00FF_FFFF)

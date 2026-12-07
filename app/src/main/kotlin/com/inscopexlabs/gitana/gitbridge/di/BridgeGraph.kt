@@ -32,6 +32,7 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.CredentialStorePort
 import com.inscopexlabs.gitana.gitbridge.core.ports.GitHubReadBackPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.RepositoryInfoPort
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRegistry
+import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityReuseAlert
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRevokeListener
 import com.inscopexlabs.gitana.gitbridge.core.session.CapabilityRoutePort
 import com.inscopexlabs.gitana.gitbridge.core.session.ChannelQualificationService
@@ -41,6 +42,7 @@ import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionPlanReposit
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemorySessionRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.InMemoryTaskRepository
 import com.inscopexlabs.gitana.gitbridge.core.session.LocalBearerIssuer
+import com.inscopexlabs.gitana.gitbridge.core.session.OperatorAlertPort
 import com.inscopexlabs.gitana.gitbridge.core.session.PlanChannel
 import com.inscopexlabs.gitana.gitbridge.core.session.RelayNavigationAdapter
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionAccessGate
@@ -95,6 +97,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -408,8 +414,20 @@ class BridgeGraph(
     )
     val capabilityRegistry: CapabilityRegistry = CapabilityRegistry(clock = clock)
 
+    private val _linkReuseAlerts = MutableStateFlow<List<CapabilityReuseAlert>>(emptyList())
+    val linkReuseAlerts: StateFlow<List<CapabilityReuseAlert>> = _linkReuseAlerts.asStateFlow()
+
+    val operatorAlertPort: OperatorAlertPort = OperatorAlertPort { alert ->
+        _linkReuseAlerts.update { it + alert }
+        (approvalNotifier as? AndroidApprovalNotifier)?.showSecurityAlert(
+            alertId = "reuse_${alert.sessionId}_${alert.atMillis}",
+            title = "Session suspended",
+            message = alert.message,
+        )
+    }
+
     init {
-        // S6: ending a session drops its draft and revokes its relay links.
+        // S6 & E8: ending a session or changing its grant drops drafts and revokes relay links immediately.
         sessionService.addEndListener(DraftDropListener(draftCommandService))
         sessionService.addEndListener(CapabilityRevokeListener(capabilityRegistry))
         sessionService.addEndListener(SessionEndListener { ended ->
@@ -417,6 +435,11 @@ class BridgeGraph(
                 sessionChannelQualifications.remove(ended.id)
             }
         })
+        sessionPlanService.addPlanChangeListener { _, invalidatedDigest ->
+            if (invalidatedDigest != null) {
+                capabilityRegistry.invalidateGrant(invalidatedDigest)
+            }
+        }
     }
 
     /** The access gate every agent transport uses (S5). */
@@ -459,7 +482,7 @@ class BridgeGraph(
      * pipeline as every other path (plan Phase E; `docs/x31/relay-adapter-design.md`). The pump
      * is the one consumer of the relay's events.
      */
-    private val relayNavigationAdapter = RelayNavigationAdapter(
+    val relayNavigationAdapter = RelayNavigationAdapter(
         sessions = sessionService,
         gate = sessionAccessGate,
         capabilities = capabilityRegistry,
@@ -470,6 +493,7 @@ class BridgeGraph(
         },
         linkBase = { RelayNavigationLinks.base(activeRelayConfig.get()) },
         clock = clock,
+        alerts = operatorAlertPort,
     )
 
     init {

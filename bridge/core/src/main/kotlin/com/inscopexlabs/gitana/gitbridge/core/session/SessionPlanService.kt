@@ -9,6 +9,7 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.RepositoryInfoResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Result of a [SessionPlanService] call. Only [Approved] authorizes anything. */
 sealed class SessionPlanResult {
@@ -69,6 +70,25 @@ class SessionPlanService(
     private val builder: SessionPlanBuilder = SessionPlanBuilder(),
 ) {
 
+    private val planChangeListeners = CopyOnWriteArrayList<(taskId: String, invalidatedDigest: String?) -> Unit>()
+
+    /** Registers [listener] to be notified when a held plan changes, loses approval, or is discarded. */
+    fun addPlanChangeListener(listener: (taskId: String, invalidatedDigest: String?) -> Unit) {
+        planChangeListeners.add(listener)
+    }
+
+    private fun notifyPlanChanged(taskId: String, invalidatedDigest: String?) {
+        planChangeListeners.forEach { listener ->
+            try {
+                listener(taskId, invalidatedDigest)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep listener isolation consistent with SessionService.
+            }
+        }
+    }
+
     /**
      * Drafts the plan for [taskId]. A plan that differs from the held one replaces it and drops
      * its approval. A refused draft leaves the held plan as it was.
@@ -78,8 +98,14 @@ class SessionPlanService(
             is Attempt.Stopped -> built.result
             is Attempt.Built -> {
                 currentCoroutineContext().ensureActive()
+                val previousDigest = plans.find(taskId)?.plan?.digest
                 when (val saved = plans.saveDraft(built.plan)) {
-                    is DraftSaveResult.Saved -> SessionPlanResult.Drafted(saved.record.plan)
+                    is DraftSaveResult.Saved -> {
+                        if (previousDigest != null && previousDigest != saved.record.plan.digest) {
+                            notifyPlanChanged(taskId, previousDigest)
+                        }
+                        SessionPlanResult.Drafted(saved.record.plan)
+                    }
                     is DraftSaveResult.Collision -> SessionPlanResult.Collision(saved.otherTaskId)
                     is DraftSaveResult.Stale -> SessionPlanResult.Changed(taskId)
                 }
@@ -128,7 +154,11 @@ class SessionPlanService(
 
     /** Drops the plan and any approval of [taskId]. */
     suspend fun discard(taskId: String): SessionPlanResult = guarded {
+        val previousDigest = plans.find(taskId)?.plan?.digest
         plans.discard(taskId)
+        if (previousDigest != null) {
+            notifyPlanChanged(taskId, previousDigest)
+        }
         SessionPlanResult.NotFound(taskId)
     }
 
@@ -143,6 +173,7 @@ class SessionPlanService(
         val task = intake.current(plan.taskId)
         if (task is TaskIntakeResult.Accepted && task.task.revision != plan.taskRevision) {
             plans.revokeApproval(plan.taskId, plan.digest)
+            notifyPlanChanged(plan.taskId, plan.digest)
             return SessionPlanResult.Changed(plan.taskId)
         }
         return result
