@@ -6,13 +6,26 @@ package com.inscopexlabs.gitana.bbranch.github
  * @property path the repository relative path of the entry.
  * @property mode the mode of the entry; "100644" for a regular file.
  * @property type the type of the entry; "blob" for a file.
- * @property sha the identifier of the blob.
+ * @property sha the identifier of the blob, or null to delete the path from the base tree.
  */
 data class TreeEntry(
     val path: String,
     val mode: String,
     val type: String,
+    val sha: String?,
+)
+
+/**
+ * Commit metadata read back from the provider's Git Data API.
+ *
+ * @property sha the commit identifier.
+ * @property treeSha the tree identifier the commit points at.
+ * @property parents the parent commit identifiers of this commit.
+ */
+data class GitHubCommitInfo(
     val sha: String,
+    val treeSha: String,
+    val parents: List<String>,
 )
 
 /**

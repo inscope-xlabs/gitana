@@ -106,6 +106,17 @@ class TaskSetupContractBuilderTest {
     }
 
     @Test
+    fun `an agent that returns a patch configures unified_diff_v1 with patch limits`() {
+        val contract = build(draft(capability = AgentCapability.PATCH_ONLY))
+
+        assertEquals(listOf(Transport.UNIFIED_DIFF_V1), contract.delivery.transport.allowed)
+        assertEquals(Transport.UNIFIED_DIFF_V1, contract.delivery.transport.preferred)
+        assertEquals(listOf(Transport.UNIFIED_DIFF_V1), contract.delivery.transport.fallbackOrder)
+        assertNotNull(contract.delivery.limits.maxPatchBytes)
+        assertNotNull(contract.delivery.limits.maxPatchFiles)
+    }
+
+    @Test
     fun `an operator who does not know gets the safer text path`() {
         val contract = build(draft(capability = AgentCapability.UNSURE))
 

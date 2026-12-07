@@ -59,8 +59,7 @@ class ContractProvisioner(
             verifyFile(reference, branch, path, content)
         }
 
-        val gitAgent = contract.delivery.transport.allowed.contains(Transport.GIT_PUSH) &&
-            contract.delivery.transport.preferred == Transport.GIT_PUSH
+        val currentHeadSha = gitHub.readBranchHead(reference, branch) ?: base
         return ProvisionedTask(
             taskId = contract.task.taskId,
             executionId = contract.task.executionId,
@@ -79,8 +78,9 @@ class ContractProvisioner(
                     state = "pending",
                 )
             },
-            prompt = AgentHandoffPromptBuilder.build(contract, gitAgent),
+            prompt = AgentHandoffPromptBuilder.buildForContract(contract, currentHeadSha),
             state = ProvisioningState.PROVISIONED,
+            branchHeadSha = currentHeadSha,
         )
     }
 

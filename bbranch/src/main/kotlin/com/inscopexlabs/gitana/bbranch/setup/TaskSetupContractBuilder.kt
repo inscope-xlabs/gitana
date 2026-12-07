@@ -91,10 +91,23 @@ object TaskSetupContractBuilder {
                         description = deliverable.description.trim(),
                     )
                 },
-                limits = LimitsBlock(maxTotalBytes = DEFAULT_TOTAL_BYTES),
+                limits = limits(draft, transport(draft)),
                 archiveBeforeCleanup = true,
             ),
         )
+    }
+
+    private fun limits(draft: TaskSetupDraft, transport: TransportBlock): LimitsBlock {
+        val allowsPatch = Transport.UNIFIED_DIFF_V1 in transport.allowed
+        return if (allowsPatch) {
+            LimitsBlock(
+                maxTotalBytes = DEFAULT_TOTAL_BYTES,
+                maxPatchBytes = LimitsBlock.DEFAULT_MAX_PATCH_BYTES,
+                maxPatchFiles = LimitsBlock.DEFAULT_MAX_PATCH_FILES,
+            )
+        } else {
+            LimitsBlock(maxTotalBytes = DEFAULT_TOTAL_BYTES)
+        }
     }
 
     /**
@@ -142,6 +155,12 @@ object TaskSetupContractBuilder {
                 allowed = listOf(Transport.STRUCTURED_TEXT_V1),
                 preferred = Transport.STRUCTURED_TEXT_V1,
                 fallbackOrder = listOf(Transport.STRUCTURED_TEXT_V1),
+            )
+
+            AgentCapability.PATCH_ONLY -> TransportBlock(
+                allowed = listOf(Transport.UNIFIED_DIFF_V1),
+                preferred = Transport.UNIFIED_DIFF_V1,
+                fallbackOrder = listOf(Transport.UNIFIED_DIFF_V1),
             )
 
             AgentCapability.UNSURE -> TransportBlock(

@@ -29,6 +29,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.inscopexlabs.gitana.bbranch.R
+import com.inscopexlabs.gitana.bbranch.contract.Transport
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchInputMethod
 import com.inscopexlabs.gitana.bbranch.setup.steps.CapabilitiesStep
 import com.inscopexlabs.gitana.bbranch.setup.steps.DeliverablesStep
 import com.inscopexlabs.gitana.bbranch.setup.steps.RepositoryStep
@@ -66,6 +68,17 @@ fun TaskSetupScreen(
         }.getOrNull()
         if (text != null) {
             viewModel.onDeliveryTextChanged(text)
+        }
+    }
+    val patchFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) {
+            return@rememberLauncherForActivityResult
+        }
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()
+        if (text != null) {
+            viewModel.onPatchTextChanged(text, PatchInputMethod.FILE_PICKER)
         }
     }
 
@@ -193,40 +206,56 @@ fun TaskSetupScreen(
                 onDeniedPathsChanged = viewModel::onDeniedPathsChanged,
             )
 
-            SetupStep.REVIEW -> ReviewStep(
-                draft = state.draft,
-                contract = viewModel.currentContract(),
-                issues = TaskSetupValidation.issuesIn(state.issues, SetupStep.REVIEW),
-                published = state.published,
-                contractPreview = state.contractPreview,
-                busy = state.busy,
-                provisioned = state.provisioned,
-                taskState = state.taskState,
-                attestation = state.attestation,
-                commitSha = state.commitSha,
-                archiveVerification = state.archiveVerification,
-                deliveryText = state.deliveryText,
-                deliveryOutcome = state.deliveryOutcome,
-                correctionPrompt = state.correctionPrompt,
-                onViewContract = viewModel::viewContract,
-                onHideContract = viewModel::hideContract,
-                onPublish = viewModel::publish,
-                onProvision = viewModel::provision,
-                onCopyInstructions = viewModel::copyInstructions,
-                onShareInstructions = viewModel::shareInstructions,
-                onMarkAgentStarted = viewModel::markAgentStarted,
-                onOpenBranch = { url -> openUrl(context, url) },
-                onDeliveryTextChanged = viewModel::onDeliveryTextChanged,
-                onPasteFromClipboard = viewModel::pasteFromClipboard,
-                onChooseFile = { filePicker.launch("text/*") },
-                onValidateDelivery = viewModel::validateDelivery,
-                onBuildCorrectionPrompt = viewModel::buildCorrectionPrompt,
-                onClearDelivery = viewModel::clearDelivery,
-                onCommitDelivery = viewModel::commitDelivery,
-                onCollectDelivery = viewModel::collectDelivery,
-                onDeleteBranch = viewModel::deleteTaskBranch,
-                onRefreshTierA = viewModel::refreshTierA,
-            )
+            SetupStep.REVIEW -> {
+                val contract = viewModel.currentContract()
+                ReviewStep(
+                    draft = state.draft,
+                    contract = contract,
+                    issues = TaskSetupValidation.issuesIn(state.issues, SetupStep.REVIEW),
+                    published = state.published,
+                    contractPreview = state.contractPreview,
+                    busy = state.busy,
+                    provisioned = state.provisioned,
+                    taskState = state.taskState,
+                    attestation = state.attestation,
+                    commitSha = state.commitSha,
+                    archiveVerification = state.archiveVerification,
+                    deliveryText = state.deliveryText,
+                    deliveryOutcome = state.deliveryOutcome,
+                    correctionPrompt = state.correctionPrompt,
+                    onViewContract = viewModel::viewContract,
+                    onHideContract = viewModel::hideContract,
+                    onPublish = viewModel::publish,
+                    onProvision = viewModel::provision,
+                    onCopyInstructions = viewModel::copyInstructions,
+                    onShareInstructions = viewModel::shareInstructions,
+                    onMarkAgentStarted = viewModel::markAgentStarted,
+                    onOpenBranch = { url -> openUrl(context, url) },
+                    onDeliveryTextChanged = viewModel::onDeliveryTextChanged,
+                    onPasteFromClipboard = viewModel::pasteFromClipboard,
+                    onChooseFile = { filePicker.launch("text/*") },
+                    onValidateDelivery = viewModel::validateDelivery,
+                    onBuildCorrectionPrompt = viewModel::buildCorrectionPrompt,
+                    onClearDelivery = viewModel::clearDelivery,
+                    onCommitDelivery = viewModel::commitDelivery,
+                    onCollectDelivery = viewModel::collectDelivery,
+                    onDeleteBranch = viewModel::deleteTaskBranch,
+                    onRefreshTierA = viewModel::refreshTierA,
+                    activeTransport = viewModel.activeDeliveryTransport(contract),
+                    patchText = state.patchText,
+                    patchInputMethod = state.patchInputMethod,
+                    admittedPatch = state.admittedPatch,
+                    patchRejections = state.patchRejections,
+                    patchAuditEvents = state.patchAuditEvents,
+                    onTransportSelected = viewModel::onTransportSelected,
+                    onPatchTextChanged = viewModel::onPatchTextChanged,
+                    onPastePatch = viewModel::pastePatchFromClipboard,
+                    onChoosePatchFile = { patchFilePicker.launch("*/*") },
+                    onValidatePatch = viewModel::validatePatch,
+                    onClearPatch = viewModel::clearPatch,
+                    onApplyPatch = viewModel::applyPatch,
+                )
+            }
         }
 
         Row(
@@ -297,6 +326,8 @@ private fun noticeText(notice: SetupNotice): String = when (notice) {
     SetupNotice.BRANCH_DELETED -> stringResource(R.string.bbranch_setup_notice_branch_deleted)
     SetupNotice.TIER_A_ACCEPTED -> stringResource(R.string.bbranch_setup_notice_tier_a_accepted)
     SetupNotice.TIER_A_REFUSED -> stringResource(R.string.bbranch_setup_notice_tier_a_refused)
+    SetupNotice.PATCH_ADMITTED -> stringResource(R.string.bbranch_setup_notice_patch_admitted)
+    SetupNotice.PATCH_APPLIED -> stringResource(R.string.bbranch_setup_notice_patch_applied)
 }
 
 /** Opens the address of the branch on the provider. */

@@ -252,7 +252,7 @@ class BBranchGitHubClient(
                                 .put("path", entry.path)
                                 .put("mode", entry.mode)
                                 .put("type", entry.type)
-                                .put("sha", entry.sha),
+                                .put("sha", entry.sha ?: JSONObject.NULL),
                         )
                     }
                 },
@@ -273,7 +273,7 @@ class BBranchGitHubClient(
             .put("tree", treeSha)
             .put("parents", org.json.JSONArray(parents))
         JSONObject(
-            post("/repos/" + repository.name.let { "/repos/" + repository.owner + "/" + it + "/git/commits" }, body),
+            post("/repos/" + repository.owner + "/" + repository.name + "/git/commits", body),
         ).getString("sha")
     }
 
@@ -288,11 +288,65 @@ class BBranchGitHubClient(
         JSONObject(get("/user")).getString("login")
     }
 
-    override suspend fun readCommitTree(repository: RepositoryRef, sha: String): String = withContext(dispatcher) {
-        JSONObject(
-            get("/repos/" + repository.owner + "/" + repository.name + "/git/commits/" + sha),
-        ).getJSONObject("tree").getString("sha")
+    override suspend fun readBranchHead(repository: RepositoryRef, branch: String): String? =
+        withContext(dispatcher) {
+            try {
+                val reference = JSONObject(
+                    get("/repos/" + repository.owner + "/" + repository.name + "/git/ref/heads/" + encodePath(branch)),
+                )
+                reference.getJSONObject("object").getString("sha")
+            } catch (failure: GitHubProviderException) {
+                if (failure.statusCode == 404) null else throw failure
+            }
+        }
+
+    override suspend fun readFileAtCommit(
+        repository: RepositoryRef,
+        commitSha: String,
+        path: String,
+    ): ByteArray? = withContext(dispatcher) {
+        try {
+            val raw = get(
+                "/repos/" + repository.owner + "/" + repository.name + "/contents/" + encodePath(path) +
+                    "?ref=" + encodeQuery(commitSha),
+            )
+            if (raw.trimStart().startsWith("[")) {
+                return@withContext null
+            }
+            val answer = JSONObject(raw)
+            if (answer.optString("type", "file") != "file") {
+                return@withContext null
+            }
+            val encoded = answer.getString("content").replace("\n", "")
+            Base64.getDecoder().decode(encoded)
+        } catch (failure: GitHubProviderException) {
+            if (failure.statusCode == 404) null else throw failure
+        }
     }
+
+    override suspend fun readCommitInfo(repository: RepositoryRef, sha: String): GitHubCommitInfo =
+        withContext(dispatcher) {
+            val commit = JSONObject(
+                get("/repos/" + repository.owner + "/" + repository.name + "/git/commits/" + encodePath(sha)),
+            )
+            val treeSha = commit.getJSONObject("tree").getString("sha")
+            val parentsArray = commit.optJSONArray("parents")
+            val parents = if (parentsArray == null) {
+                emptyList()
+            } else {
+                (0 until parentsArray.length()).map { idx ->
+                    parentsArray.getJSONObject(idx).getString("sha")
+                }
+            }
+            GitHubCommitInfo(
+                sha = commit.optString("sha", sha),
+                treeSha = treeSha,
+                parents = parents,
+            )
+        }
+
+    override suspend fun readCommitTree(repository: RepositoryRef, sha: String): String =
+        readCommitInfo(repository, sha).treeSha
 
     override suspend fun compareChanges(
         repository: RepositoryRef,

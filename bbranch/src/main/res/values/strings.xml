@@ -213,5 +213,33 @@
     <string name="bbranch_setup_notice_branch_deleted">Collected — branch deleted. The files remain on the device.</string>
     <string name="bbranch_setup_notice_tier_a_accepted">The changes of the agent passed the policy of the task.</string>
     <string name="bbranch_setup_notice_tier_a_refused">The changes of the agent broke the policy of the task.</string>
+
+    <!-- Patch delivery (POC v2 unified_diff_v1) -->
+    <string name="bbranch_setup_capability_patch_only">It can return a patch</string>
+    <string name="bbranch_setup_capability_patch_help">Patch delivery lets a text agent return a standard unified diff against the pinned base commit. Structured text sends full file bodies in an envelope instead.</string>
+    <string name="bbranch_transport_selector_heading">Delivery transport</string>
+    <string name="bbranch_transport_structured_text">Structured text</string>
+    <string name="bbranch_transport_unified_diff">Unified diff patch</string>
+    <string name="bbranch_patch_heading">Patch delivery (unified_diff_v1)</string>
+    <string name="bbranch_patch_help">Paste a standard unified diff, choose a patch file, or share patch text into Gitana. Validation writes nothing until you explicitly confirm application.</string>
+    <string name="bbranch_patch_trust_notice">Operator confirmation required: review every changed file before applying. In-app validation is not a substitute for protected CI or a trusted backend, and agent test claims are not verified here.</string>
+    <string name="bbranch_patch_binding_summary">Task %1$s · Execution %2$s\n%3$s (%4$s @ %5$s)</string>
+    <string name="bbranch_patch_status_label">Patch status: %1$s</string>
+    <string name="bbranch_patch_source_label">Source: %1$s · %2$d bytes · SHA-256 %3$s</string>
+    <string name="bbranch_patch_text_label">Unified diff patch</string>
+    <string name="bbranch_patch_paste">Paste patch</string>
+    <string name="bbranch_patch_choose_file">Choose patch file</string>
+    <string name="bbranch_patch_validate">Validate patch</string>
+    <string name="bbranch_patch_clear">Clear</string>
+    <string name="bbranch_patch_apply">Apply patch to task branch</string>
+    <string name="bbranch_patch_preview_diff">Inspect diff</string>
+    <string name="bbranch_patch_diff_dialog_title">Staged patch diff</string>
+    <string name="bbranch_patch_rejected_heading">Patch rejected</string>
+    <string name="bbranch_patch_admitted_heading">Patch ready for review</string>
+    <string name="bbranch_patch_summary_counts">+%1$d added, ~%2$d modified, -%3$d deleted · %4$d bytes</string>
+    <string name="bbranch_patch_staged_digest">Staged tree digest: %1$s</string>
+    <string name="bbranch_patch_audit_heading">Audit events</string>
+    <string name="bbranch_setup_notice_patch_admitted">Patch validated in memory. Inspect the preview and apply when ready.</string>
+    <string name="bbranch_setup_notice_patch_applied">Patch applied to the task branch in one verified commit.</string>
 </resources>
 

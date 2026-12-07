@@ -9,6 +9,8 @@ import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.delivery.EffectiveDiffChecker
 import com.inscopexlabs.gitana.bbranch.delivery.GitDataCommitter
 import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAdmissionService
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchApplicationService
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
 import com.inscopexlabs.gitana.bbranch.provision.FileOperationJournal
 import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
@@ -122,6 +124,13 @@ class BuildBranchGraph(
 
     private val diffChecker: EffectiveDiffChecker = EffectiveDiffChecker(gitHub = gitHub)
 
+    private val patchAdmissionService: PatchAdmissionService = PatchAdmissionService(gitHub = gitHub)
+
+    private val patchApplicationService: PatchApplicationService = PatchApplicationService(
+        gitHub = gitHub,
+        journal = journal,
+    )
+
     /** The coordinator that owns the workflow of the POC. */
     val coordinator: BuildBranchCoordinator = BuildBranchCoordinator(
         gitHub = gitHub,
@@ -168,5 +177,7 @@ class BuildBranchGraph(
         committer = committer,
         archive = archive,
         diffChecker = diffChecker,
+        patchAdmission = patchAdmissionService,
+        patchApplication = patchApplicationService,
     )
 }

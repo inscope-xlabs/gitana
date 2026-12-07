@@ -7,6 +7,7 @@ import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.ContractIssue
 import com.inscopexlabs.gitana.bbranch.contract.ContractValidator
 import com.inscopexlabs.gitana.bbranch.contract.MediaTypeInference
+import com.inscopexlabs.gitana.bbranch.contract.Transport
 import com.inscopexlabs.gitana.bbranch.delivery.Attestation
 import com.inscopexlabs.gitana.bbranch.delivery.ArchiveResult
 import com.inscopexlabs.gitana.bbranch.delivery.ArchiveVerification
@@ -16,15 +17,28 @@ import com.inscopexlabs.gitana.bbranch.delivery.DeliveryPipeline
 import com.inscopexlabs.gitana.bbranch.delivery.EffectiveDiffChecker
 import com.inscopexlabs.gitana.bbranch.delivery.GitDataCommitter
 import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
+import com.inscopexlabs.gitana.bbranch.delivery.patch.AdmittedPatchSet
+import com.inscopexlabs.gitana.bbranch.delivery.patch.OperatorAuthorization
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAdmissionOutcome
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAdmissionService
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchApplicationOutcome
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchApplicationService
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAuditEvent
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchChangeKind
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchInputMethod
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchMetadata
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchRejection
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.RepositoryAccess
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
+import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
 import com.inscopexlabs.gitana.bbranch.state.DeliveryState
 import com.inscopexlabs.gitana.bbranch.state.ExecutionState
+import com.inscopexlabs.gitana.bbranch.state.PatchDeliveryStatus
 import com.inscopexlabs.gitana.bbranch.state.RepositoryState
 import com.inscopexlabs.gitana.bbranch.state.TaskState
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
@@ -88,6 +102,12 @@ enum class SetupNotice {
 
     /** The changes of a tier A agent broke the policy. */
     TIER_A_REFUSED,
+
+    /** A patch passed Phase A non-mutating admission and awaits operator confirmation. */
+    PATCH_ADMITTED,
+
+    /** An authorized patch was atomically committed and verified on the task branch. */
+    PATCH_APPLIED,
 }
 
 /**
@@ -152,6 +172,14 @@ data class TaskSetupUiState(
     val commitSha: String = "",
     val uploadedBy: String = "",
     val loaded: Boolean = false,
+    val selectedTransport: String? = null,
+    val patchText: String = "",
+    val patchInputMethod: PatchInputMethod = PatchInputMethod.PASTE,
+    val patchAttempt: Int = 0,
+    val admittedPatch: AdmittedPatchSet? = null,
+    val lastPatchMetadata: PatchMetadata? = null,
+    val patchRejections: List<PatchRejection> = emptyList(),
+    val patchAuditEvents: List<PatchAuditEvent> = emptyList(),
 )
 
 /**
@@ -190,6 +218,12 @@ class TaskSetupViewModel(
     private val archive: VerifiedArchive? = null,
     private val diffChecker: EffectiveDiffChecker? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val patchAdmission: PatchAdmissionService = PatchAdmissionService(gitHub = gitHub, clock = clock),
+    private val patchApplication: PatchApplicationService = PatchApplicationService(
+        gitHub = gitHub,
+        journal = InMemoryOperationJournal(),
+        clock = clock,
+    ),
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TaskSetupUiState())
@@ -879,6 +913,225 @@ class TaskSetupViewModel(
         }
     }
 
+    /** Selects which allowed C-tier delivery intake UI is active on the Review step. */
+    fun onTransportSelected(transport: String) {
+        _state.value = _state.value.copy(selectedTransport = transport)
+    }
+
+    /** Returns the active Tier C delivery transport for intake UI. */
+    fun activeDeliveryTransport(contract: BuildTaskContract = currentContract()): String {
+        val allowed = contract.delivery.transport.allowed
+        val chosen = _state.value.selectedTransport
+        return when {
+            chosen != null && allowed.contains(chosen) -> chosen
+            contract.delivery.transport.preferred == Transport.UNIFIED_DIFF_V1 &&
+                allowed.contains(Transport.UNIFIED_DIFF_V1) -> Transport.UNIFIED_DIFF_V1
+            allowed.contains(Transport.STRUCTURED_TEXT_V1) -> Transport.STRUCTURED_TEXT_V1
+            allowed.contains(Transport.UNIFIED_DIFF_V1) -> Transport.UNIFIED_DIFF_V1
+            else -> contract.delivery.transport.preferred
+        }
+    }
+
+    /** Routes Android share-target text to either patch intake or structured text intake. */
+    fun onSharedDeliveryText(value: String) {
+        if (activeDeliveryTransport() == Transport.UNIFIED_DIFF_V1) {
+            onPatchTextChanged(value, PatchInputMethod.SHARE_TARGET)
+        } else {
+            onDeliveryTextChanged(value)
+        }
+    }
+
+    /** Records patch text and input method while invalidating stale admission/authorization. */
+    fun onPatchTextChanged(value: String, method: PatchInputMethod = PatchInputMethod.PASTE) {
+        val prev = _state.value
+        val nextPatchStatus = if (value.isBlank()) {
+            PatchDeliveryStatus.NOT_RECEIVED
+        } else {
+            PatchDeliveryStatus.PATCH_RECEIVED
+        }
+        _state.value = prev.copy(
+            patchText = value,
+            patchInputMethod = method,
+            admittedPatch = null,
+            patchRejections = emptyList(),
+            taskState = prev.taskState.copy(patchStatus = nextPatchStatus),
+        )
+    }
+
+    /** Reads patch text from the device clipboard into patch intake. */
+    fun pastePatchFromClipboard() {
+        val reader = clipboardReader ?: return
+        val text = reader.read()
+        if (text.isNullOrBlank()) {
+            report(SetupFailure("CLIPBOARD_EMPTY", "The clipboard holds no text."))
+            return
+        }
+        onPatchTextChanged(text, PatchInputMethod.PASTE)
+    }
+
+    /** Clears the current patch text and any pending admission preview. */
+    fun clearPatch() {
+        val prev = _state.value
+        _state.value = prev.copy(
+            patchText = "",
+            admittedPatch = null,
+            patchRejections = emptyList(),
+            taskState = prev.taskState.copy(patchStatus = PatchDeliveryStatus.NOT_RECEIVED),
+        )
+    }
+
+    /**
+     * Runs Phase A non-mutating patch admission.
+     *
+     * Never mutates the task branch; produces a preview and requires explicit operator
+     * confirmation before Phase B can run.
+     */
+    fun validatePatch() {
+        val current = _state.value
+        val contract = currentContract()
+        val nextAttempt = current.patchAttempt + 1
+        viewModelScope.launch {
+            _state.value = _state.value.copy(
+                busy = true,
+                failure = null,
+                patchAttempt = nextAttempt,
+                admittedPatch = null,
+                patchRejections = emptyList(),
+                taskState = _state.value.taskState.copy(
+                    execution = ExecutionState.VALIDATING,
+                    delivery = DeliveryState.SUBMITTED,
+                    patchStatus = PatchDeliveryStatus.PATCH_ADMISSION,
+                ),
+            )
+            when (
+                val outcome = patchAdmission.admit(
+                    rawPatchText = current.patchText,
+                    inputMethod = current.patchInputMethod,
+                    contract = contract,
+                    provisionedTask = current.provisioned,
+                    attempt = nextAttempt,
+                )
+            ) {
+                is PatchAdmissionOutcome.Accepted -> {
+                    val admitted = outcome.admitted
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        admittedPatch = admitted,
+                        lastPatchMetadata = admitted.metadata,
+                        patchRejections = emptyList(),
+                        patchAuditEvents = (_state.value.patchAuditEvents + admitted.auditEvents).distinctBy {
+                            it.timestampMillis.toString() + it.type.name + it.message
+                        },
+                        taskState = _state.value.taskState.copy(
+                            execution = ExecutionState.COMPLETION_REPORTED,
+                            delivery = DeliveryState.CHECKS_PASSED,
+                            patchStatus = PatchDeliveryStatus.PATCH_READY_FOR_REVIEW,
+                        ),
+                        notice = SetupNotice.PATCH_ADMITTED,
+                    )
+                }
+                is PatchAdmissionOutcome.Rejected -> {
+                    val first = outcome.rejections.firstOrNull()
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        admittedPatch = null,
+                        lastPatchMetadata = outcome.metadata,
+                        patchRejections = outcome.rejections,
+                        patchAuditEvents = (_state.value.patchAuditEvents + outcome.auditEvents).distinctBy {
+                            it.timestampMillis.toString() + it.type.name + it.message
+                        },
+                        taskState = _state.value.taskState.copy(
+                            execution = ExecutionState.COMPLETION_REPORTED,
+                            delivery = DeliveryState.CHECKS_FAILED,
+                            patchStatus = PatchDeliveryStatus.PATCH_REJECTED,
+                        ),
+                        failure = first?.let {
+                            SetupFailure(it.code.name, it.message, retryable = it.retryable)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Runs Phase B atomic patch application after explicit operator confirmation.
+     */
+    fun applyPatch() {
+        val current = _state.value
+        val admitted = current.admittedPatch
+        if (admitted == null) {
+            report(SetupFailure("PATCH_NOT_ADMITTED", "Validate the patch before applying it to the branch."))
+            return
+        }
+        val contract = currentContract()
+        viewModelScope.launch {
+            val operatorLogin = current.uploadedBy.ifBlank {
+                runCatching { gitHub.readAuthenticatedUser() }.getOrDefault("operator")
+            }
+            val authorization = OperatorAuthorization(
+                operatorLogin = operatorLogin,
+                authorizedAtMillis = clock(),
+                patchSetId = admitted.metadata.patchSetId,
+                payloadSha256 = admitted.metadata.payloadSha256,
+                stagedTreeDigest = admitted.preview.stagedTreeDigest,
+            )
+            _state.value = _state.value.copy(
+                busy = true,
+                failure = null,
+                taskState = _state.value.taskState.copy(
+                    patchStatus = PatchDeliveryStatus.PATCH_APPLYING,
+                ),
+            )
+            when (
+                val result = patchApplication.apply(
+                    admitted = admitted,
+                    contract = contract,
+                    authorization = authorization,
+                )
+            ) {
+                is PatchApplicationOutcome.Applied -> {
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        uploadedBy = operatorLogin,
+                        commitSha = result.commitSha,
+                        attestation = result.attestation,
+                        lastPatchMetadata = result.metadata,
+                        patchRejections = emptyList(),
+                        patchAuditEvents = (_state.value.patchAuditEvents + result.auditEvents).distinctBy {
+                            it.timestampMillis.toString() + it.type.name + it.message
+                        },
+                        taskState = _state.value.taskState.copy(
+                            execution = ExecutionState.COMPLETION_REPORTED,
+                            delivery = DeliveryState.DELIVERED,
+                            repository = RepositoryState.BRANCH_UPDATED,
+                            patchStatus = PatchDeliveryStatus.PATCH_COMMITTED,
+                        ),
+                        notice = SetupNotice.PATCH_APPLIED,
+                    )
+                }
+                is PatchApplicationOutcome.Failed -> {
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        patchRejections = listOf(result.rejection),
+                        patchAuditEvents = (_state.value.patchAuditEvents + result.auditEvents).distinctBy {
+                            it.timestampMillis.toString() + it.type.name + it.message
+                        },
+                        taskState = _state.value.taskState.copy(
+                            delivery = DeliveryState.CHECKS_FAILED,
+                            patchStatus = PatchDeliveryStatus.PATCH_REJECTED,
+                        ),
+                        failure = SetupFailure(
+                            code = result.rejection.code.name,
+                            message = result.rejection.message,
+                            retryable = result.rejection.retryable,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
     /**
      * Collects the delivered files into the archive of the app and verifies it.
      *
@@ -887,42 +1140,102 @@ class TaskSetupViewModel(
      */
     fun collectDelivery() {
         val worker = archive ?: return
-        val outcome = _state.value.deliveryOutcome ?: return
         val task = _state.value.provisioned ?: return
-        if (!outcome.accepted) {
-            report(SetupFailure("DELIVERY_REFUSED", "Only a delivery that passed every check can be collected."))
+        val outcome = _state.value.deliveryOutcome
+        val admittedPatch = _state.value.admittedPatch
+        val contract = currentContract()
+        if (outcome != null) {
+            if (!outcome.accepted) {
+                report(SetupFailure("DELIVERY_REFUSED", "Only a delivery that passed every check can be collected."))
+                return
+            }
+            viewModelScope.launch {
+                _state.value = _state.value.copy(busy = true, failure = null)
+                val files = outcome.files.associate { file ->
+                    file.path to file.content.toByteArray(Charsets.UTF_8)
+                }
+                val mediaTypes = contract.delivery.requiredArtifacts.associate { it.path to it.mediaType.orEmpty() }
+                val validation = outcome.files.associate { it.path to it.state.name.lowercase() }
+                runCatching {
+                    worker.archive(task.taskId, task.executionId, files, mediaTypes, validation)
+                }.onSuccess { result ->
+                    val verification = worker.verify(task.taskId)
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        archive = result,
+                        archiveVerification = verification,
+                        taskState = _state.value.taskState.copy(execution = ExecutionState.VALIDATING),
+                        notice = if (verification.verified) {
+                            SetupNotice.ARCHIVE_VERIFIED
+                        } else {
+                            SetupNotice.ARCHIVE_NOT_VERIFIED
+                        },
+                    )
+                }.onFailure { failure ->
+                    _state.value = _state.value.copy(busy = false)
+                    report(
+                        SetupFailure(
+                            "ARCHIVE_NOT_WRITTEN",
+                            "The files could not be collected: " + failure.message,
+                        ),
+                    )
+                }
+            }
             return
         }
-        viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, failure = null)
-            val files = outcome.files.associate { file ->
-                file.path to file.content.toByteArray(Charsets.UTF_8)
-            }
-            val mediaTypes = currentContract().delivery.requiredArtifacts.associate { it.path to it.mediaType.orEmpty() }
-            val validation = outcome.files.associate { it.path to it.state.name.lowercase() }
-            runCatching {
-                worker.archive(task.taskId, task.executionId, files, mediaTypes, validation)
-            }.onSuccess { result ->
-                val verification = worker.verify(task.taskId)
-                _state.value = _state.value.copy(
-                    busy = false,
-                    archive = result,
-                    archiveVerification = verification,
-                    taskState = _state.value.taskState.copy(execution = ExecutionState.VALIDATING),
-                    notice = if (verification.verified) {
-                        SetupNotice.ARCHIVE_VERIFIED
-                    } else {
-                        SetupNotice.ARCHIVE_NOT_VERIFIED
-                    },
-                )
-            }.onFailure { failure ->
-                _state.value = _state.value.copy(busy = false)
-                report(
-                    SetupFailure(
-                        "ARCHIVE_NOT_WRITTEN",
-                        "The files could not be collected: " + failure.message,
-                    ),
-                )
+        if (admittedPatch != null &&
+            _state.value.taskState.patchStatus == PatchDeliveryStatus.PATCH_COMMITTED
+        ) {
+            viewModelScope.launch {
+                _state.value = _state.value.copy(busy = true, failure = null)
+                val repoParts = task.repository.split("/")
+                val repoRef = RepositoryRef(repoParts[0], repoParts[1])
+                runCatching {
+                    val filesToArchive = linkedMapOf<String, ByteArray>()
+                    admittedPatch.stagedFiles
+                        .filter { it.kind != PatchChangeKind.DELETE }
+                        .forEach { file ->
+                            filesToArchive[file.path] = gitHub.downloadFile(repoRef, task.branch, file.path)
+                        }
+                    if (filesToArchive.isEmpty()) {
+                        contract.delivery.requiredArtifacts.forEach { artifact ->
+                            gitHub.readFileAtCommit(repoRef, _state.value.commitSha, artifact.path)?.let { bytes ->
+                                filesToArchive[artifact.path] = bytes
+                            }
+                        }
+                    }
+                    val mediaTypes = contract.delivery.requiredArtifacts.associate { it.path to it.mediaType.orEmpty() }
+                    val validation = admittedPatch.stagedFiles.associate { it.path to it.validationState }
+                    worker.archive(task.taskId, task.executionId, filesToArchive, mediaTypes, validation)
+                }.onSuccess { result ->
+                    val verification = worker.verify(task.taskId)
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        archive = result,
+                        archiveVerification = verification,
+                        taskState = _state.value.taskState.copy(
+                            execution = if (verification.verified) ExecutionState.COMPLETED else ExecutionState.VALIDATING,
+                            patchStatus = if (verification.verified) {
+                                PatchDeliveryStatus.ARTIFACTS_VERIFIED
+                            } else {
+                                _state.value.taskState.patchStatus
+                            },
+                        ),
+                        notice = if (verification.verified) {
+                            SetupNotice.ARCHIVE_VERIFIED
+                        } else {
+                            SetupNotice.ARCHIVE_NOT_VERIFIED
+                        },
+                    )
+                }.onFailure { failure ->
+                    _state.value = _state.value.copy(busy = false)
+                    report(
+                        SetupFailure(
+                            "ARCHIVE_NOT_WRITTEN",
+                            "The patched files could not be collected: " + failure.message,
+                        ),
+                    )
+                }
             }
         }
     }

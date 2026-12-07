@@ -93,6 +93,7 @@ class ContractValidator(
         val issues = mutableListOf<ContractIssue>()
         checkVersion(contract, issues)
         checkTransport(contract, issues)
+        checkLimits(contract, issues)
         checkBranch(contract, issues)
         checkDeliverables(contract, issues)
         return issues
@@ -153,7 +154,7 @@ class ContractValidator(
                 ContractIssueCode.UNKNOWN_TRANSPORT,
                 "delivery.transport.allowed",
                 "The transport " + unknown + " is not known to this Gitana.",
-                fix = "Use git_push or structured_text_v1.",
+                fix = "Use git_push, structured_text_v1 or unified_diff_v1.",
                 step = "capabilities",
             )
         }
@@ -163,6 +164,46 @@ class ContractValidator(
                 "delivery.transport.preferred",
                 "The preferred transport " + transport.preferred + " is not in the allowlist.",
                 fix = "Choose one of the allowed transports.",
+                step = "capabilities",
+            )
+        }
+        transport.fallbackOrder.filter { it !in transport.allowed }.sorted().forEach { disallowed ->
+            issues += ContractIssue(
+                ContractIssueCode.UNKNOWN_TRANSPORT,
+                "delivery.transport.fallback_order",
+                "The fallback transport " + disallowed + " is not in the allowlist.",
+                fix = "Only list transports that are present in delivery.transport.allowed.",
+                step = "capabilities",
+            )
+        }
+    }
+
+    private fun checkLimits(contract: BuildTaskContract, issues: MutableList<ContractIssue>) {
+        val limits = contract.delivery.limits
+        if (limits.maxTotalBytes <= 0L) {
+            issues += ContractIssue(
+                ContractIssueCode.MAX_BYTES_ABOVE_CAP,
+                "delivery.limits.max_total_bytes",
+                "The total byte limit must be positive.",
+                fix = "Set delivery.limits.max_total_bytes to a positive number.",
+                step = "capabilities",
+            )
+        }
+        if (limits.maxPatchBytes != null && limits.maxPatchBytes <= 0L) {
+            issues += ContractIssue(
+                ContractIssueCode.MAX_BYTES_ABOVE_CAP,
+                "delivery.limits.max_patch_bytes",
+                "The patch byte limit must be positive.",
+                fix = "Set delivery.limits.max_patch_bytes to a positive number.",
+                step = "capabilities",
+            )
+        }
+        if (limits.maxPatchFiles != null && limits.maxPatchFiles <= 0) {
+            issues += ContractIssue(
+                ContractIssueCode.MAX_BYTES_ABOVE_CAP,
+                "delivery.limits.max_patch_files",
+                "The patch file limit must be positive.",
+                fix = "Set delivery.limits.max_patch_files to a positive number.",
                 step = "capabilities",
             )
         }

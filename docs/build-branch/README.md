@@ -46,10 +46,10 @@ Agentic assistants §2 [AGENT] block, §5 Agent contract Invariants, safe operat
 module: build-branch
 spec_version: v3.0
 hosting_application: inscope-xlabs/gitana
-android_module: ":app"
+android_module: ":bbranch"
 package_root: com.inscopexlabs.gitana.bbranch
-source_root: app/src/main/kotlin/com/inscopexlabs/gitana/bbranch/
-delivery_mode: outputs_only   # POC base; addendum extends to envelope upload
+source_root: bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/
+delivery_mode: outputs_only   # POC base; addendum extends to structured_text_v1 and unified_diff_v1 patch delivery
 core_concepts:
   - BuildTaskContract (BTC)
   - disposable_branch
@@ -112,10 +112,12 @@ Addendum objectives:
 
 · Guided task setup without hand‑writing JSON/YAML.
 · Declared, typed, validated, first‑class deliverables expressed as a compatible extension of the v3 BTC.
-· Delivery flexibility for agent capability tiers A and C, with C proven (text‑only agent, no shell, no filesystem, no git).
+· Delivery flexibility for agent capability tiers A and C, with C proven (`structured_text_v1` envelope and `unified_diff_v1` patch delivery for text-only agents with no shell, no filesystem, and no git).
 · Safety: nothing touches the branch until validation passes; Gitana, not the agent, owns the write.
 
-Addendum scope (included): BTC 1.1 extension (structured deliverables, policy paths, success criteria, transport, limits, inputs) with publish‑time validation; guided task‑setup wizard with templates, deliverable editor, capability picker, input attachments, and review step; contract‑driven provisioning, durable task record, and tier‑aware prompt builder.
+Addendum scope (included): BTC 1.1 extension (structured deliverables, policy paths, success criteria, transport, limits including `max_patch_bytes` / `max_patch_files`, inputs) with publish‑time validation; guided task‑setup wizard with templates, deliverable editor, capability picker, input attachments, and review step; contract‑driven provisioning with pinned baseline head SHA, durable task record, tier‑aware prompt builder, and two-phase (`PatchAdmissionService` + atomic `PatchApplicationService`) patch intake/review/application.
+
+Note on trust boundaries (POC v2 §8): In-app patch validation verifies structural diff rules, path policy, baseline pinning, exact zero-fuzz context, and pinned lightweight content validators. It is **not** a substitute for protected CI or a trusted backend execution environment, and agent-claimed test results are never treated as verified facts.
 
 Addendum priority order: task setup ease of use → contract correctness → delivery flexibility → safety.
 

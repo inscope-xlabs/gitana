@@ -5,8 +5,9 @@ This runbook is required by the POC plan (section 11, deliverable 7) and by the 
 and it is the document that the operator follows on the device.
 
 The addendum changes the demonstration: the task is set up in the guided wizard, the
-deliverables are declared one by one, and the delivery may arrive either as a push of a
-git capable agent or as a text envelope of a text only agent.
+deliverables are declared one by one, and the delivery may arrive as a push of a
+git-capable agent, a text envelope of a text-only agent (`structured_text_v1`), or a
+unified diff patch (`unified_diff_v1`).
 
 ---
 
@@ -101,6 +102,20 @@ whole plan.
      write paths**.
    - Press **Check the changes of the agent**. The change that breaks the policy is shown
      as a violation and blocks the collection.
+10. **Verify Tier C patch delivery (`unified_diff_v1`) against a pinned baseline.**
+   - On Step 4 (**Agent capabilities**), choose **It can return a patch** (Tier C,
+     `unified_diff_v1`).
+   - Provision the branch so the baseline commit SHA is pinned on the contract and task branch.
+   - Copy the Tier C patch prompt, generate or paste a standard unified diff (with
+     additions, modifications, or policy-permitted deletions), or pick/share a `.patch` file.
+   - Press **Validate patch**. Phase A admission checks UTF-8, limits, path policy, pinned
+     baseline head, exact zero-fuzz context, and pinned validators **without modifying the branch**.
+   - Inspect the per-file preview and diff dialog, noting the explicit notice that in-app
+     validation is not a substitute for protected CI or a trusted backend and does not verify
+     agent-claimed test runs.
+   - Press **Apply patch to task branch** (Phase B) to create one atomic commit, verify the
+     branch head, parent, tree, and written/deleted paths, then **Collect the files** and
+     verify the local archive before **Delete the task branch** unlocks.
 
 ## 4. What the demonstration proves
 
@@ -127,6 +142,8 @@ effective changes are checked against the same frozen policy.
 | the app is killed while the wizard is open | the draft is found again and the wizard continues on the step it was left on |
 | the branch is deleted by hand before the collection | the reconciliation reports the branch as missing instead of showing a state that the provider contradicts |
 | the archive cannot be verified | the branch stays, and the button **Delete the task branch** stays disabled |
+| a unified diff targets a denied or outside-approved path, binary/symlink/rename, or fails exact-context zero-fuzz matching | Phase A admission rejects it (`PATCH_PATH_*`, `PATCH_BINARY_UNSUPPORTED`, `PATCH_MODE_UNSUPPORTED`, `PATCH_FORMAT_UNSUPPORTED`, or `PATCH_HUNK_CONFLICT`) with zero branch mutations |
+| the task branch advances before patch validation or commit | Gitana rejects with `PATCH_BASELINE_STALE` or `PATCH_BRANCH_HEAD_RACE`, never silently rebasing or force-pushing |
 
 ## 6. The manual test record
 

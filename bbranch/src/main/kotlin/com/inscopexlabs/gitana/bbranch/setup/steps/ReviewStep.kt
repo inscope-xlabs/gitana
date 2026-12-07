@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -20,11 +21,17 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.inscopexlabs.gitana.bbranch.R
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
+import com.inscopexlabs.gitana.bbranch.contract.Transport
 import com.inscopexlabs.gitana.bbranch.delivery.Attestation
 import com.inscopexlabs.gitana.bbranch.delivery.AttestationPanel
 import com.inscopexlabs.gitana.bbranch.delivery.ArchiveVerification
 import com.inscopexlabs.gitana.bbranch.delivery.DeliveryIntakeSection
 import com.inscopexlabs.gitana.bbranch.delivery.DeliveryOutcome
+import com.inscopexlabs.gitana.bbranch.delivery.patch.AdmittedPatchSet
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAuditEvent
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchInputMethod
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchIntakeSection
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchRejection
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTaskSection
 import com.inscopexlabs.gitana.bbranch.setup.PublishedContract
@@ -74,6 +81,19 @@ fun ReviewStep(
     onCollectDelivery: () -> Unit,
     onDeleteBranch: () -> Unit,
     onRefreshTierA: () -> Unit,
+    activeTransport: String = Transport.STRUCTURED_TEXT_V1,
+    patchText: String = "",
+    patchInputMethod: PatchInputMethod = PatchInputMethod.PASTE,
+    admittedPatch: AdmittedPatchSet? = null,
+    patchRejections: List<PatchRejection> = emptyList(),
+    patchAuditEvents: List<PatchAuditEvent> = emptyList(),
+    onTransportSelected: (String) -> Unit = {},
+    onPatchTextChanged: (String, PatchInputMethod) -> Unit = { _, _ -> },
+    onPastePatch: () -> Unit = {},
+    onChoosePatchFile: () -> Unit = {},
+    onValidatePatch: () -> Unit = {},
+    onClearPatch: () -> Unit = {},
+    onApplyPatch: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -207,19 +227,70 @@ fun ReviewStep(
             )
         }
 
-        DeliveryIntakeSection(
-            text = deliveryText,
-            outcome = deliveryOutcome,
-            correctionPrompt = correctionPrompt,
-            busy = busy,
-            onTextChanged = onDeliveryTextChanged,
-            onPasteFromClipboard = onPasteFromClipboard,
-            onChooseFile = onChooseFile,
-            onValidate = onValidateDelivery,
-            onBuildCorrectionPrompt = onBuildCorrectionPrompt,
-            onClear = onClearDelivery,
-            onCommit = onCommitDelivery,
-        )
+        val allowsStructuredText = contract.delivery.transport.allowed.contains(Transport.STRUCTURED_TEXT_V1)
+        val allowsUnifiedDiff = contract.delivery.transport.allowed.contains(Transport.UNIFIED_DIFF_V1)
+        if (allowsStructuredText && allowsUnifiedDiff) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bbranch_transport_selector"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.bbranch_transport_selector_heading),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = activeTransport == Transport.UNIFIED_DIFF_V1,
+                        onClick = { onTransportSelected(Transport.UNIFIED_DIFF_V1) },
+                        label = { Text(stringResource(R.string.bbranch_transport_unified_diff)) },
+                        modifier = Modifier.testTag("bbranch_transport_chip_patch"),
+                    )
+                    FilterChip(
+                        selected = activeTransport == Transport.STRUCTURED_TEXT_V1,
+                        onClick = { onTransportSelected(Transport.STRUCTURED_TEXT_V1) },
+                        label = { Text(stringResource(R.string.bbranch_transport_structured_text)) },
+                        modifier = Modifier.testTag("bbranch_transport_chip_text"),
+                    )
+                }
+            }
+        }
+
+        if (activeTransport == Transport.UNIFIED_DIFF_V1 && allowsUnifiedDiff) {
+            PatchIntakeSection(
+                contract = contract,
+                provisioned = provisioned,
+                patchText = patchText,
+                inputMethod = patchInputMethod,
+                patchStatus = taskState.patchStatus,
+                admittedPatch = admittedPatch,
+                rejections = patchRejections,
+                auditEvents = patchAuditEvents,
+                commitSha = commitSha,
+                busy = busy,
+                onPatchTextChanged = onPatchTextChanged,
+                onPastePatch = onPastePatch,
+                onChoosePatchFile = onChoosePatchFile,
+                onValidatePatch = onValidatePatch,
+                onClearPatch = onClearPatch,
+                onApplyPatch = onApplyPatch,
+            )
+        } else {
+            DeliveryIntakeSection(
+                text = deliveryText,
+                outcome = deliveryOutcome,
+                correctionPrompt = correctionPrompt,
+                busy = busy,
+                onTextChanged = onDeliveryTextChanged,
+                onPasteFromClipboard = onPasteFromClipboard,
+                onChooseFile = onChooseFile,
+                onValidate = onValidateDelivery,
+                onBuildCorrectionPrompt = onBuildCorrectionPrompt,
+                onClear = onClearDelivery,
+                onCommit = onCommitDelivery,
+            )
+        }
 
         published?.let { frozen ->
             SetupSection(title = stringResource(R.string.bbranch_setup_step_review)) {

@@ -76,6 +76,7 @@ data class ProvisionedTask(
     val prompt: String,
     val state: ProvisioningState,
     val failure: String? = null,
+    val branchHeadSha: String = baseCommitSha,
 ) {
     /** The web address of the task branch on the provider. */
     val branchUrl: String get() = "https://github.com/" + repository + "/tree/" + branch

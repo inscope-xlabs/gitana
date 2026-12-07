@@ -33,6 +33,10 @@ class InMemoryGitHubPort(
 
     private val branches = linkedMapOf<String, String>()
     private val files = linkedMapOf<String, ByteArray>()
+    private val blobs = linkedMapOf<String, ByteArray>()
+    private val trees = linkedMapOf<String, List<TreeEntry>>()
+    private val commitInfos = linkedMapOf<String, GitHubCommitInfo>()
+    private val commitSnapshots = linkedMapOf<String, LinkedHashMap<String, ByteArray>>()
 
     override suspend fun readRepository(repository: RepositoryRef): GitHubRepositoryInfo {
         branches.putIfAbsent(defaultBranch, headSha)
@@ -86,10 +90,10 @@ class InMemoryGitHubPort(
         requireBranch(branch)
         val prefix = if (directory.endsWith("/")) directory else directory + "/"
         return files.entries
-            .filter { it.key.startsWith(prefix) }
+            .filter { it.key.startsWith(branch + "|" + prefix) }
             .map { entry ->
                 GitHubFileEntry(
-                    path = entry.key,
+                    path = entry.key.substring((branch + "|").length),
                     sizeBytes = entry.value.size.toLong(),
                     sha = shaOf(entry.value),
                     isDirectory = false,
@@ -159,30 +163,90 @@ class InMemoryGitHubPort(
         )
     }
 
-    override suspend fun createBlob(repository: RepositoryRef, content: ByteArray): String =
-        "blob-" + shaOf(content)
+    override suspend fun createBlob(repository: RepositoryRef, content: ByteArray): String {
+        val sha = "blob-" + shaOf(content)
+        blobs[sha] = content
+        return sha
+    }
 
     override suspend fun createTree(
         repository: RepositoryRef,
         baseTreeSha: String,
         entries: List<TreeEntry>,
-    ): String = "tree-" + entries.joinToString(",") { it.path + ":" + it.sha }
+    ): String {
+        val sha = "tree-" + shaOf(
+            (baseTreeSha + "|" + entries.joinToString(",") { it.path + ":" + (it.sha ?: "null") })
+                .toByteArray(Charsets.UTF_8),
+        )
+        trees[sha] = entries
+        return sha
+    }
 
     override suspend fun createCommit(
         repository: RepositoryRef,
         message: String,
         treeSha: String,
         parents: List<String>,
-    ): String = "commit-" + shaOf(message.toByteArray(Charsets.UTF_8))
+    ): String {
+        val sha = "commit-" + shaOf(
+            (message + "|" + treeSha + "|" + parents.joinToString(",")).toByteArray(Charsets.UTF_8),
+        )
+        commitInfos[sha] = GitHubCommitInfo(sha = sha, treeSha = treeSha, parents = parents)
+        val snapshot = linkedMapOf<String, ByteArray>()
+        parents.firstOrNull()?.let { parentSha ->
+            commitSnapshots[parentSha]?.let { snapshot.putAll(it) }
+                ?: branches.entries.firstOrNull { it.value == parentSha }?.let { (branchName, _) ->
+                    val branchPrefix = branchName + "|"
+                    files.entries.filter { it.key.startsWith(branchPrefix) }.forEach { (k, v) ->
+                        snapshot[k.removePrefix(branchPrefix)] = v
+                    }
+                }
+        }
+        trees[treeSha]?.forEach { entry ->
+            if (entry.sha == null) {
+                snapshot.remove(entry.path)
+            } else {
+                blobs[entry.sha]?.let { bytes -> snapshot[entry.path] = bytes }
+            }
+        }
+        commitSnapshots[sha] = snapshot
+        return sha
+    }
 
     override suspend fun updateRef(repository: RepositoryRef, branch: String, sha: String): Boolean {
+        val treeSha = commitInfos[sha]?.treeSha ?: sha
+        trees[treeSha]?.forEach { entry ->
+            if (entry.sha == null) {
+                files.remove(key(branch, entry.path))
+            } else {
+                blobs[entry.sha]?.let { bytes -> files[key(branch, entry.path)] = bytes }
+            }
+        }
         branches[branch] = sha
         return true
     }
 
     override suspend fun readAuthenticatedUser(): String = "operator"
 
-    override suspend fun readCommitTree(repository: RepositoryRef, sha: String): String = "tree-" + sha
+    override suspend fun readBranchHead(repository: RepositoryRef, branch: String): String? =
+        branches[branch]
+
+    override suspend fun readFileAtCommit(
+        repository: RepositoryRef,
+        commitSha: String,
+        path: String,
+    ): ByteArray? {
+        commitSnapshots[commitSha]?.let { return it[path] }
+        return branches.entries.firstOrNull { it.value == commitSha }?.let { (branchName, _) ->
+            files[key(branchName, path)]
+        }
+    }
+
+    override suspend fun readCommitInfo(repository: RepositoryRef, sha: String): GitHubCommitInfo =
+        commitInfos[sha] ?: GitHubCommitInfo(sha = sha, treeSha = "tree-" + sha, parents = emptyList())
+
+    override suspend fun readCommitTree(repository: RepositoryRef, sha: String): String =
+        readCommitInfo(repository, sha).treeSha
 
     override suspend fun compareChanges(
         repository: RepositoryRef,

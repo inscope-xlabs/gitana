@@ -100,16 +100,36 @@ enum class RepositoryState {
 }
 
 /**
+ * Fine-grained delivery sub-states for `unified_diff_v1` patch intake (POC v2 addendum section 9).
+ *
+ * These are delivery sub-states and never replace the independent execution, delivery, or
+ * repository state machines.
+ */
+enum class PatchDeliveryStatus(val wireName: String) {
+    NOT_RECEIVED("not_received"),
+    PATCH_RECEIVED("patch_received"),
+    PATCH_ADMISSION("patch_admission"),
+    PATCH_REJECTED("patch_rejected"),
+    PATCH_READY_FOR_REVIEW("patch_ready_for_review"),
+    PATCH_AUTHORIZED("patch_authorized"),
+    PATCH_APPLYING("patch_applying"),
+    PATCH_COMMITTED("patch_committed"),
+    ARTIFACTS_VERIFIED("artifacts_verified"),
+}
+
+/**
  * The state of a task in the three dimensions.
  *
  * @property execution where the execution stands.
  * @property delivery where the delivery stands.
  * @property repository where the repository stands.
+ * @property patchStatus fine-grained patch delivery sub-state when patch transport is used.
  */
 data class TaskState(
     val execution: ExecutionState = ExecutionState.PENDING,
     val delivery: DeliveryState = DeliveryState.PENDING,
     val repository: RepositoryState = RepositoryState.ABSENT,
+    val patchStatus: PatchDeliveryStatus = PatchDeliveryStatus.NOT_RECEIVED,
 )
 
 /**

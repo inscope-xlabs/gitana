@@ -133,7 +133,7 @@ fun BridgeNavHost(
     LaunchedEffect(pendingSharedText, setupState.loaded, destination) {
         val text = pendingSharedText ?: return@LaunchedEffect
         if (destination == BridgeDestination.BBRANCH_SETUP && setupState.loaded) {
-            taskSetupViewModel.onDeliveryTextChanged(text)
+            taskSetupViewModel.onSharedDeliveryText(text)
             pendingSharedText = null
         }
     }

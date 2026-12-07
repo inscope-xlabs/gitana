@@ -22,8 +22,11 @@ object Transport {
     /** The agent replies with a structured text envelope that Gitana commits itself. */
     const val STRUCTURED_TEXT_V1: String = "structured_text_v1"
 
+    /** The agent replies with a multi-file unified diff patch that Gitana validates and commits. */
+    const val UNIFIED_DIFF_V1: String = "unified_diff_v1"
+
     /** Every transport that the POC knows. */
-    val KNOWN: List<String> = listOf(GIT_PUSH, STRUCTURED_TEXT_V1)
+    val KNOWN: List<String> = listOf(GIT_PUSH, STRUCTURED_TEXT_V1, UNIFIED_DIFF_V1)
 }
 
 /**
@@ -143,10 +146,31 @@ data class TransportBlock(
  * The limits of the delivery.
  *
  * @property maxTotalBytes the number of bytes that the whole delivery may hold.
+ * @property maxPatchBytes optional maximum encoded unified diff patch payload size in bytes.
+ * @property maxPatchFiles optional maximum number of distinct changed paths in one patch set.
  */
 data class LimitsBlock(
-    val maxTotalBytes: Long = 10L * 1024L * 1024L,
-)
+    val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
+    val maxPatchBytes: Long? = null,
+    val maxPatchFiles: Int? = null,
+) {
+    /** Effective patch payload byte limit. */
+    fun effectiveMaxPatchBytes(): Long = maxPatchBytes ?: DEFAULT_MAX_PATCH_BYTES
+
+    /** Effective maximum distinct changed files allowed per patch set. */
+    fun effectiveMaxPatchFiles(): Int = maxPatchFiles ?: DEFAULT_MAX_PATCH_FILES
+
+    companion object {
+        /** Default total delivery size cap (10 MiB). */
+        const val DEFAULT_MAX_TOTAL_BYTES: Long = 10L * 1024L * 1024L
+
+        /** Default patch payload byte limit (2 MiB). */
+        const val DEFAULT_MAX_PATCH_BYTES: Long = 2L * 1024L * 1024L
+
+        /** Default maximum changed file count per patch set. */
+        const val DEFAULT_MAX_PATCH_FILES: Int = 40
+    }
+}
 
 /**
  * One deliverable of the task.
@@ -281,12 +305,19 @@ data class BuildTaskContract(
                     ) as JsonValue
                 },
             ),
-            "limits" to jsonObject(
-                "max_total_bytes" to delivery.limits.maxTotalBytes.toJson(),
-            ),
+            "limits" to limitsToJson(),
             "archive_before_cleanup" to delivery.archiveBeforeCleanup.toJson(),
         ),
     )
+
+    private fun limitsToJson(): JsonValue.Obj {
+        val fields = linkedMapOf<String, JsonValue>(
+            "max_total_bytes" to delivery.limits.maxTotalBytes.toJson(),
+        )
+        delivery.limits.maxPatchBytes?.let { fields["max_patch_bytes"] = it.toJson() }
+        delivery.limits.maxPatchFiles?.let { fields["max_patch_files"] = it.toLong().toJson() }
+        return JsonValue.Obj(fields)
+    }
 
     companion object {
 
@@ -339,6 +370,13 @@ data class BuildTaskContract(
                     transport,
                     setOf("allowed", "preferred", "fallback_order"),
                     "delivery.transport",
+                )
+            }
+            obj.obj("delivery")?.obj("limits")?.let { limits ->
+                issues += unknownFields(
+                    limits,
+                    setOf("max_total_bytes", "max_patch_bytes", "max_patch_files"),
+                    "delivery.limits",
                 )
             }
             val contract = readContract(obj, issues)
@@ -446,7 +484,11 @@ data class BuildTaskContract(
                     ),
                     requiredArtifacts = artifacts,
                     limits = deliveryBlock.obj("limits")?.let { limits ->
-                        LimitsBlock(maxTotalBytes = limits.long("max_total_bytes") ?: 10L * 1024L * 1024L)
+                        LimitsBlock(
+                            maxTotalBytes = limits.long("max_total_bytes") ?: LimitsBlock.DEFAULT_MAX_TOTAL_BYTES,
+                            maxPatchBytes = limits.long("max_patch_bytes"),
+                            maxPatchFiles = limits.long("max_patch_files")?.toInt(),
+                        )
                     } ?: LimitsBlock(),
                     archiveBeforeCleanup = deliveryBlock.bool("archive_before_cleanup") ?: true,
                 ),

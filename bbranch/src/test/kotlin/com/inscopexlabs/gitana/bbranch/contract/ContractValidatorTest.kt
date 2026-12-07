@@ -272,4 +272,63 @@ class ContractValidatorTest {
         assertTrue(validator.validate(contract).isEmpty())
         assertEquals(listOf("docs/notes.md"), contract.requiredPaths())
     }
+
+    @Test
+    fun `unified_diff_v1 transport and patch limits validate cleanly`() {
+        val contract = ContractFixtures.valid().let {
+            it.copy(
+                delivery = it.delivery.copy(
+                    transport = TransportBlock(
+                        allowed = listOf(Transport.UNIFIED_DIFF_V1, Transport.STRUCTURED_TEXT_V1),
+                        preferred = Transport.UNIFIED_DIFF_V1,
+                        fallbackOrder = listOf(Transport.UNIFIED_DIFF_V1, Transport.STRUCTURED_TEXT_V1),
+                    ),
+                    limits = LimitsBlock(
+                        maxTotalBytes = 10L * 1024L * 1024L,
+                        maxPatchBytes = 2L * 1024L * 1024L,
+                        maxPatchFiles = 40,
+                    ),
+                ),
+            )
+        }
+
+        assertTrue(validator.validate(contract).isEmpty())
+        val parsed = BuildTaskContract.parse(contract.canonicalJson())
+        assertTrue(parsed.issues.isEmpty())
+        assertEquals(contract.digest(), parsed.contract!!.digest())
+    }
+
+    @Test
+    fun `non-positive patch limits and unknown fallback transports are refused`() {
+        val contract = ContractFixtures.valid().let {
+            it.copy(
+                delivery = it.delivery.copy(
+                    transport = TransportBlock(
+                        allowed = listOf(Transport.UNIFIED_DIFF_V1),
+                        preferred = Transport.UNIFIED_DIFF_V1,
+                        fallbackOrder = listOf(Transport.STRUCTURED_TEXT_V1),
+                    ),
+                    limits = LimitsBlock(
+                        maxTotalBytes = 10L * 1024L * 1024L,
+                        maxPatchBytes = 0L,
+                        maxPatchFiles = -1,
+                    ),
+                ),
+            )
+        }
+
+        val issues = validator.validate(contract)
+        assertTrue(issues.any { it.field == "delivery.transport.fallback_order" })
+        assertTrue(issues.any { it.field == "delivery.limits.max_patch_bytes" })
+        assertTrue(issues.any { it.field == "delivery.limits.max_patch_files" })
+    }
+
+    @Test
+    fun `unknown field inside delivery limits fails closed`() {
+        val text = """{"contract":{"name":"build-task","version":"1.1"},"delivery":{"limits":{"unknown_cap":123}}}"""
+
+        val outcome = BuildTaskContract.parse(text)
+
+        assertTrue(outcome.issues.any { it.code == ContractIssueCode.UNKNOWN_SECURITY_FIELD })
+    }
 }

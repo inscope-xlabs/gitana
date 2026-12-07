@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,6 +65,20 @@ fun CapabilitiesStep(
                 enabled = true,
                 testTag = "bbranch_setup_capability_text_only",
                 onSelected = { onCapabilityChanged(AgentCapability.TEXT_ONLY) },
+            )
+            CapabilityChoice(
+                label = stringResource(R.string.bbranch_setup_capability_patch_only),
+                tier = stringResource(R.string.bbranch_setup_capability_tier, "C"),
+                selected = draft.capability == AgentCapability.PATCH_ONLY,
+                enabled = true,
+                testTag = "bbranch_setup_capability_patch_only",
+                onSelected = { onCapabilityChanged(AgentCapability.PATCH_ONLY) },
+            )
+            Text(
+                text = stringResource(R.string.bbranch_setup_capability_patch_help),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("bbranch_setup_capability_patch_hint"),
             )
             CapabilityChoice(
                 label = stringResource(R.string.bbranch_setup_capability_writes_files),
@@ -210,6 +225,7 @@ private fun CapabilityChoice(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
     ) {

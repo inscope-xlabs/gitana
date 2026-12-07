@@ -18,6 +18,9 @@ interface OperationJournal {
     /** Reports whether the operation with the given id already succeeded. */
     suspend fun isDone(operationId: String): Boolean
 
+    /** Returns the recorded detail for [operationId], or null when absent. */
+    suspend fun detail(operationId: String): String?
+
     /** Records that the operation with the given id succeeded. */
     suspend fun record(operationId: String, detail: String)
 
@@ -31,6 +34,8 @@ class InMemoryOperationJournal : OperationJournal {
     private val operations = linkedMapOf<String, String>()
 
     override suspend fun isDone(operationId: String): Boolean = operations.containsKey(operationId)
+
+    override suspend fun detail(operationId: String): String? = operations[operationId]
 
     override suspend fun record(operationId: String, detail: String) {
         operations[operationId] = detail
@@ -52,6 +57,11 @@ class FileOperationJournal(
 
     override suspend fun isDone(operationId: String): Boolean = withContext(dispatcher) {
         file(operationId).exists()
+    }
+
+    override suspend fun detail(operationId: String): String? = withContext(dispatcher) {
+        val target = file(operationId)
+        if (target.exists()) target.readText() else null
     }
 
     override suspend fun record(operationId: String, detail: String) = withContext(dispatcher) {

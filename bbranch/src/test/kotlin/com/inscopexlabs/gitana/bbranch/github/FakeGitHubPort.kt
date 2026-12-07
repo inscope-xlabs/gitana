@@ -178,6 +178,15 @@ class FakeGitHubPort : BBranchGitHubPort {
     /** The tree of every commit that was written. */
     private val commitTrees = linkedMapOf<String, String>()
 
+    /** Commit metadata keyed by commit SHA. */
+    private val commitInfos = linkedMapOf<String, GitHubCommitInfo>()
+
+    /** File snapshots keyed by commit SHA for pinned baseline reads and verification. */
+    private val commitSnapshots = linkedMapOf<String, LinkedHashMap<String, ByteArray>>()
+
+    /** Simulates an ambiguous timeout/failure after applying the ref update on the next `updateRef`. */
+    var simulateAmbiguousUpdateRefError: Throwable? = null
+
     override suspend fun createBlob(repository: RepositoryRef, content: ByteArray): String {
         calls += "createBlob"
         failure?.let { throw it }
@@ -193,7 +202,7 @@ class FakeGitHubPort : BBranchGitHubPort {
     ): String {
         calls += "createTree"
         failure?.let { throw it }
-        val sha = "tree-" + entries.joinToString(",") { it.path + ":" + it.sha }
+        val sha = "tree-" + entries.joinToString(",") { it.path + ":" + (it.sha ?: "null") }
         trees[sha] = entries
         return sha
     }
@@ -207,8 +216,29 @@ class FakeGitHubPort : BBranchGitHubPort {
         calls += "createCommit"
         failure?.let { throw it }
         commitMessages += message
-        val sha = "commit-" + shaOf(message.toByteArray(Charsets.UTF_8))
+        val sha = "commit-" + shaOf(
+            (message + "|" + treeSha + "|" + parents.joinToString(",")).toByteArray(Charsets.UTF_8),
+        )
         commitTrees[sha] = treeSha
+        commitInfos[sha] = GitHubCommitInfo(sha = sha, treeSha = treeSha, parents = parents)
+        val snapshot = linkedMapOf<String, ByteArray>()
+        parents.firstOrNull()?.let { parentSha ->
+            commitSnapshots[parentSha]?.let { snapshot.putAll(it) }
+                ?: branches.entries.firstOrNull { it.value == parentSha }?.let { (branchName, _) ->
+                    val prefix = branchName + "|"
+                    files.entries.filter { it.key.startsWith(prefix) }.forEach { (k, v) ->
+                        snapshot[k.removePrefix(prefix)] = v
+                    }
+                }
+        }
+        trees[treeSha]?.forEach { entry ->
+            if (entry.sha == null) {
+                snapshot.remove(entry.path)
+            } else {
+                blobs[entry.sha]?.let { bytes -> snapshot[entry.path] = bytes }
+            }
+        }
+        commitSnapshots[sha] = snapshot
         return sha
     }
 
@@ -217,9 +247,17 @@ class FakeGitHubPort : BBranchGitHubPort {
         failure?.let { throw it }
         val tree = commitTrees[sha] ?: sha
         trees[tree]?.forEach { entry ->
-            blobs[entry.sha]?.let { bytes -> files[key(branch, entry.path)] = bytes }
+            if (entry.sha == null) {
+                files.remove(key(branch, entry.path))
+            } else {
+                blobs[entry.sha]?.let { bytes -> files[key(branch, entry.path)] = bytes }
+            }
         }
         branches[branch] = sha
+        simulateAmbiguousUpdateRefError?.let { err ->
+            simulateAmbiguousUpdateRefError = null
+            throw err
+        }
         return true
     }
 
@@ -229,10 +267,39 @@ class FakeGitHubPort : BBranchGitHubPort {
         return authenticatedUser
     }
 
+    override suspend fun readBranchHead(repository: RepositoryRef, branch: String): String? {
+        calls += "readBranchHead"
+        failure?.let { throw it }
+        return branches[branch]
+    }
+
+    override suspend fun readFileAtCommit(
+        repository: RepositoryRef,
+        commitSha: String,
+        path: String,
+    ): ByteArray? {
+        calls += "readFileAtCommit"
+        failure?.let { throw it }
+        commitSnapshots[commitSha]?.let { return it[path] }
+        return branches.entries.firstOrNull { it.value == commitSha }?.let { (branchName, _) ->
+            files[key(branchName, path)]
+        }
+    }
+
+    override suspend fun readCommitInfo(repository: RepositoryRef, sha: String): GitHubCommitInfo {
+        calls += "readCommitInfo"
+        failure?.let { throw it }
+        return commitInfos[sha] ?: GitHubCommitInfo(
+            sha = sha,
+            treeSha = commitTrees[sha] ?: ("tree-" + sha),
+            parents = emptyList(),
+        )
+    }
+
     override suspend fun readCommitTree(repository: RepositoryRef, sha: String): String {
         calls += "readCommitTree"
         failure?.let { throw it }
-        return "tree-" + sha
+        return commitTrees[sha] ?: ("tree-" + sha)
     }
 
     override suspend fun compareChanges(
@@ -248,6 +315,15 @@ class FakeGitHubPort : BBranchGitHubPort {
     /** Stores [content] under [path] of [branch], as if an agent had committed it. */
     fun simulateAgentCommit(branch: String, path: String, content: String) {
         files[key(branch, path)] = content.toByteArray(Charsets.UTF_8)
+    }
+
+    /** Seeds a baseline file at [commitSha] (and optionally [branch]) for patch tests. */
+    fun seedCommitFile(commitSha: String, path: String, content: String, branch: String? = null) {
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        commitSnapshots.getOrPut(commitSha) { linkedMapOf() }[path] = bytes
+        if (branch != null) {
+            files[key(branch, path)] = bytes
+        }
     }
 
     private fun key(branch: String, path: String): String = branch + "|" + path

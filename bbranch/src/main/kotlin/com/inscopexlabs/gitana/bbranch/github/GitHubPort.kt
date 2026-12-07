@@ -123,6 +123,25 @@ interface BBranchGitHubPort {
     suspend fun readAuthenticatedUser(): String
 
     /**
+     * Reads the commit SHA that [branch] currently points at, or null when the branch does not exist.
+     */
+    suspend fun readBranchHead(repository: RepositoryRef, branch: String): String?
+
+    /**
+     * Reads the raw bytes of [path] at an exact [commitSha], or null when absent at that commit.
+     */
+    suspend fun readFileAtCommit(
+        repository: RepositoryRef,
+        commitSha: String,
+        path: String,
+    ): ByteArray?
+
+    /**
+     * The tree and parent commits of a commit.
+     */
+    suspend fun readCommitInfo(repository: RepositoryRef, sha: String): GitHubCommitInfo
+
+    /**
      * The tree of a commit.
      *
      * The tree is the base of the new tree of the atomic commit (addendum, stage 5).

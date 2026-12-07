@@ -44,8 +44,11 @@ enum class AgentCapability {
     /** The agent runs git and pushes to the repository itself. This is tier A. */
     RUNS_GIT,
 
-    /** The agent can only reply with text. This is tier C. */
+    /** The agent can only reply with text. This is tier C (structured text envelope). */
     TEXT_ONLY,
+
+    /** The agent can only reply with a unified diff patch. This is tier C (`unified_diff_v1`). */
+    PATCH_ONLY,
 
     /** The agent writes files but cannot use git. This is tier B, which the POC defers. */
     WRITES_FILES,
@@ -58,7 +61,7 @@ enum class AgentCapability {
         get() = when (this) {
             RUNS_GIT -> "A"
             WRITES_FILES -> "B"
-            TEXT_ONLY -> "C"
+            TEXT_ONLY, PATCH_ONLY -> "C"
             UNSURE -> "A or C"
         }
 

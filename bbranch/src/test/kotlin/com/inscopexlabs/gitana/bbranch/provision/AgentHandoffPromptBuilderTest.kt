@@ -71,4 +71,33 @@ class AgentHandoffPromptBuilderTest {
         assertTrue(!prompt.contains("ghp_"))
         assertTrue(!prompt.contains("token"))
     }
+
+    @Test
+    fun `patch prompt binds task execution branch baseline digest deliverables and diff rules`() {
+        val contract = ContractFixtures.valid().let {
+            it.copy(
+                delivery = it.delivery.copy(
+                    transport = com.inscopexlabs.gitana.bbranch.contract.TransportBlock(
+                        allowed = listOf(com.inscopexlabs.gitana.bbranch.contract.Transport.UNIFIED_DIFF_V1),
+                        preferred = com.inscopexlabs.gitana.bbranch.contract.Transport.UNIFIED_DIFF_V1,
+                        fallbackOrder = listOf(com.inscopexlabs.gitana.bbranch.contract.Transport.UNIFIED_DIFF_V1),
+                    ),
+                ),
+            )
+        }
+        val pinnedSha = "deadbeef1234567890abcdef1234567890abcdef"
+
+        val prompt = AgentHandoffPromptBuilder.buildForContract(contract, pinnedSha)
+
+        assertTrue(prompt.contains(contract.task.taskId))
+        assertTrue(prompt.contains(contract.task.executionId))
+        assertTrue(prompt.contains(contract.repository.branch))
+        assertTrue(prompt.contains(pinnedSha))
+        assertTrue(prompt.contains(contract.digest()))
+        assertTrue(prompt.contains("src/main/kotlin/Hello.kt"))
+        assertTrue(prompt.contains("unified_diff_v1"))
+        assertTrue(prompt.contains("/dev/null"))
+        assertTrue(prompt.contains("Tests actually performed") || prompt.contains("tests actually performed"))
+        assertTrue(!prompt.contains("ghp_"))
+    }
 }
