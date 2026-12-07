@@ -54,6 +54,13 @@ export const LIMITS = {
 
   /** Minimum capability TTL accepted by the KV namespace. */
   MIN_KV_TTL_SECONDS: 60,
+
+  /**
+   * How long a replaced capability stays routable (E8, IR-008): the 90 second window in which
+   * the phone answers a byte-identical retry from its cache. The relay only forwards; the phone
+   * decides between a retry and reuse.
+   */
+  RETRY_GRACE_SECONDS: 90,
 } as const;
 
 /** Delivery timeout in milliseconds, sourced from `LIMITS.NAV_REPLY_TIMEOUT_SECONDS`. */

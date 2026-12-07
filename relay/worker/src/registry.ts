@@ -69,6 +69,59 @@ export async function revokeCapability(env: Env, hash: string): Promise<void> {
 }
 
 /**
+ * Shortens a replaced capability's routing life to the retry grace window (E8, IR-008).
+ *
+ * The record is kept, so the relay still forwards a byte-identical retry to the phone, but its
+ * expiry becomes the earlier of its own expiry and `now + graceMillis`. The expiry is checked on
+ * read, so the refusal after the window is exact; the namespace TTL only removes the record
+ * eventually. A missing, malformed or already-expired record is simply removed.
+ */
+export async function gracePreviousCapability(
+  env: Env,
+  hash: string,
+  nowMs: number,
+  graceMillis: number,
+): Promise<void> {
+  const raw = await env.CAPABILITY_REGISTRY.get(`cap:${hash}`);
+  if (raw === null || raw.length === 0) return;
+
+  let record: Partial<CapabilityRecord> | null = null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      record = parsed as Partial<CapabilityRecord>;
+    }
+  } catch {
+    record = null;
+  }
+  if (
+    record === null ||
+    record.revoked === true ||
+    typeof record.deviceId !== 'string' ||
+    !DEVICE_ID_PATTERN.test(record.deviceId) ||
+    typeof record.expiresAt !== 'number' ||
+    !Number.isFinite(record.expiresAt)
+  ) {
+    await env.CAPABILITY_REGISTRY.delete(`cap:${hash}`);
+    return;
+  }
+
+  const graceExpiresAt = Math.min(record.expiresAt, nowMs + graceMillis);
+  if (graceExpiresAt <= nowMs) {
+    await env.CAPABILITY_REGISTRY.delete(`cap:${hash}`);
+    return;
+  }
+  const ttlSeconds = Math.max(
+    LIMITS.MIN_KV_TTL_SECONDS,
+    Math.ceil((graceExpiresAt - nowMs) / 1000),
+  );
+  const graced: CapabilityRecord = { deviceId: record.deviceId, expiresAt: graceExpiresAt };
+  await env.CAPABILITY_REGISTRY.put(`cap:${hash}`, JSON.stringify(graced), {
+    expirationTtl: ttlSeconds,
+  });
+}
+
+/**
  * Looks up a capability hash.
  *
  * Returns null when the capability is unknown, malformed, oversized, revoked,

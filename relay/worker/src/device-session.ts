@@ -34,7 +34,7 @@ import {
   verifyMacWire,
 } from './mac';
 import type { RelayMacKeys } from './mac';
-import { registerCapability, revokeCapability } from './registry';
+import { gracePreviousCapability, registerCapability, revokeCapability } from './registry';
 import type {
   DeviceControlFrame,
   Env,
@@ -66,6 +66,8 @@ interface SocketAttachment {
   phoneToRelayB64: string;
   relayToPhoneB64: string;
   activeCapHash?: string;
+  /** The replaced capability, still routable for the retry grace window (E8, IR-008). */
+  previousCapHash?: string;
 }
 
 class DeliveryTimeoutError extends Error {
@@ -106,6 +108,7 @@ export class DeviceSession extends DurableObject<Env> {
   private sessionId = '';
   private activeSocketId = '';
   private activeCapabilityHash: string | null = null;
+  private previousCapabilityHash: string | null = null;
   private seenControlRegistrations = new Set<string>();
   private lastDeviceSeq = -1;
   private pending: PendingDelivery | null = null;
@@ -166,6 +169,13 @@ export class DeviceSession extends DurableObject<Env> {
             attachment.activeCapHash.length > 0
           ) {
             this.activeCapabilityHash = attachment.activeCapHash;
+          }
+          if (
+            this.previousCapabilityHash === null &&
+            typeof attachment.previousCapHash === 'string' &&
+            attachment.previousCapHash.length > 0
+          ) {
+            this.previousCapabilityHash = attachment.previousCapHash;
           }
           const phoneToRelay = base64UrlDecode(attachment.phoneToRelayB64);
           const relayToPhone = base64UrlDecode(attachment.relayToPhoneB64);
@@ -251,6 +261,13 @@ export class DeviceSession extends DurableObject<Env> {
       ) {
         this.activeCapabilityHash = priorAttachment.activeCapHash;
       }
+      if (
+        this.previousCapabilityHash === null &&
+        priorAttachment?.previousCapHash !== undefined &&
+        priorAttachment.previousCapHash.length > 0
+      ) {
+        this.previousCapabilityHash = priorAttachment.previousCapHash;
+      }
       try {
         oldSocket.close(4000, 'superseded');
       } catch {
@@ -290,6 +307,9 @@ export class DeviceSession extends DurableObject<Env> {
       phoneToRelayB64: base64UrlEncode(this.keys.phoneToRelay),
       relayToPhoneB64: base64UrlEncode(this.keys.relayToPhone),
       ...(this.activeCapabilityHash !== null ? { activeCapHash: this.activeCapabilityHash } : {}),
+      ...(this.previousCapabilityHash !== null
+        ? { previousCapHash: this.previousCapabilityHash }
+        : {}),
     };
     server.serializeAttachment(attachment);
     // The hibernation API keeps the socket without holding memory for it.
@@ -572,7 +592,25 @@ export class DeviceSession extends DurableObject<Env> {
       if (this.seenControlRegistrations.has(replayKey)) return;
 
       if (this.activeCapabilityHash !== null && this.activeCapabilityHash !== control.hash) {
-        await revokeCapability(this.env, this.activeCapabilityHash);
+        // Only one replaced capability is kept (E8, IR-008). An older one is revoked at once.
+        if (
+          this.previousCapabilityHash !== null &&
+          this.previousCapabilityHash !== control.hash &&
+          this.previousCapabilityHash !== this.activeCapabilityHash
+        ) {
+          await revokeCapability(this.env, this.previousCapabilityHash);
+        }
+        // The replaced capability stays routable for the retry grace window, so a byte-identical
+        // retry reaches the phone, which answers it from its cache or refuses it as reuse.
+        await gracePreviousCapability(
+          this.env,
+          this.activeCapabilityHash,
+          Date.now(),
+          LIMITS.RETRY_GRACE_SECONDS * 1000,
+        );
+        this.previousCapabilityHash = this.activeCapabilityHash;
+      } else if (this.previousCapabilityHash === control.hash) {
+        this.previousCapabilityHash = null;
       }
 
       await registerCapability(this.env, control.hash, this.deviceId, control.expires_at);
@@ -581,7 +619,7 @@ export class DeviceSession extends DurableObject<Env> {
         this.seenControlRegistrations.clear();
       }
       this.seenControlRegistrations.add(replayKey);
-      this.updateSocketCapAttachment(ws, control.hash);
+      this.updateSocketCapAttachment(ws, control.hash, this.previousCapabilityHash ?? undefined);
       return;
     }
 
@@ -589,22 +627,34 @@ export class DeviceSession extends DurableObject<Env> {
       await revokeCapability(this.env, control.hash);
       if (this.activeCapabilityHash === control.hash) {
         this.activeCapabilityHash = null;
-        this.updateSocketCapAttachment(ws, undefined);
       }
+      if (this.previousCapabilityHash === control.hash) {
+        this.previousCapabilityHash = null;
+      }
+      this.updateSocketCapAttachment(
+        ws,
+        this.activeCapabilityHash ?? undefined,
+        this.previousCapabilityHash ?? undefined,
+      );
       return;
     }
 
     if (control.kind === 'session_end') {
-      if (this.activeCapabilityHash !== null) {
-        const toRevoke = this.activeCapabilityHash;
-        this.activeCapabilityHash = null;
-        this.updateSocketCapAttachment(ws, undefined);
-        await revokeCapability(this.env, toRevoke);
+      const toRevoke = [this.activeCapabilityHash, this.previousCapabilityHash];
+      this.activeCapabilityHash = null;
+      this.previousCapabilityHash = null;
+      this.updateSocketCapAttachment(ws, undefined, undefined);
+      for (const hash of toRevoke) {
+        if (hash !== null) await revokeCapability(this.env, hash);
       }
     }
   }
 
-  private updateSocketCapAttachment(ws: WebSocket, activeCapHash: string | undefined): void {
+  private updateSocketCapAttachment(
+    ws: WebSocket,
+    activeCapHash: string | undefined,
+    previousCapHash?: string,
+  ): void {
     const existing = this.readAttachment(ws);
     if (existing === null) return;
     const updated: SocketAttachment = {
@@ -614,6 +664,7 @@ export class DeviceSession extends DurableObject<Env> {
       phoneToRelayB64: existing.phoneToRelayB64,
       relayToPhoneB64: existing.relayToPhoneB64,
       ...(activeCapHash !== undefined ? { activeCapHash } : {}),
+      ...(previousCapHash !== undefined ? { previousCapHash } : {}),
     };
     ws.serializeAttachment(updated);
   }
