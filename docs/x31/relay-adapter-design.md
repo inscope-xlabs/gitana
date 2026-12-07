@@ -77,8 +77,10 @@ refused, because the relay path cannot yet enforce it.
 
 These are recorded in the [Issues Register](issues-register.md) (IR-008 to IR-012).
 
-- **An identical retry cannot reach the phone.** When the phone registers a new link, the Worker removes the previous
-  one, so the relay refuses the 90 second byte-identical retry of E8 before the phone sees it (IR-008).
+- **An identical retry could not reach the phone (IR-008).** The Worker used to remove the previous link as soon as the
+  phone registered a new one. Since 7 December 2026 it keeps the replaced link for 90 seconds, capped at its own expiry,
+  and forwards a request on it to the phone, which decides between retry and reuse. The fix has not run in CI or on a
+  deployed relay; IR-008 stays open until it has.
 - **Writes are blocked in the app as built.** No screen records a channel qualification (IR-009).
 - `preview` is not given the branch's current head and file, so "a moved head fails the write" (E7) is not enforced
   beyond GitHub's own checks (IR-010).

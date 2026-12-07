@@ -582,9 +582,25 @@ within the grant. No command cancels a committed request.
 > - Opening the bare current link (no `cmd`) consumes nothing.
 > Acceptance checks for E8 are Standard 2, Stage 5 work and are **not** delivered by this pass.
 >
-**E8. Link security** *(STANDARD_1_IMPLEMENTED — 1 December 2026; acceptance pending; Standard 2 required before G1 or G2)* (XGN-29). Single-use rolling capabilities, 10 minute lifetime. A byte-identical retry within 90
+**E8. Link security** *(STANDARD_1_IMPLEMENTED — 1 December 2026; STANDARD_2_PENDING_APPROVAL — 7 December 2026; Standard 2 required before G1 or G2)* (XGN-29). Single-use rolling capabilities, 10 minute lifetime. A byte-identical retry within 90
 seconds returns the reply cached on the phone, never on the relay. Any other reuse suspends the session and alerts the
 operator. Opening the bare current link consumes nothing.
+
+> **E8 blockers cleared (7 December 2026), awaiting owner approval and green CI.** Done at the owner's direction, with
+> defaults where a decision was needed ([approval pack](remediation/E8-standard-2-approval-pack.md): decisions D1 to D5,
+> questions Q-E8-1 to Q-E8-6, acceptance statements AS-E8-1 to AS-E8-9).
+> - **IR-008:** the Worker keeps a replaced capability routable for 90 seconds (never past its own expiry), one replaced
+>   link at a time, and drops both on session end or revoke. `relay/worker/test/registry-lifecycle.test.ts` is updated and
+>   extended. The register entry stays open until a retry is shown through a deployed relay.
+> - **Two places issue links:** recorded as reconciled by the 5 December adapter. The capability registry is the single
+>   authority; the issuer's first link is adopted against the session's stored credential.
+> - **S5 dependency:** satisfied for the relay channel by S5 Standard 2 and the adapter tests on the real access gate.
+>   IR-004 (local HTTP routes) is not an E8 input. E6 at Standard 1 suffices.
+> - **Stage 5 acceptance checks:** the seven focused suites of
+>   [`E8-test-suite-discovery.md`](remediation/E8-test-suite-discovery.md) and `CapabilityRegistryCompositionS2Test` are on
+>   `main` and mapped to the acceptance statements.
+> - **Not run:** neither the Worker tests nor the Gradle tests could run in the session that made this change (no
+>   network). E8 is recorded as Standard 2 complete only after they pass in CI and the owner approves.
 
 > **E9 update (2 December 2026): Standard 1 implemented; acceptance still pending.** Phone-side verification and channel qualification are implemented to **Standard 1**, Stages 1–3 of [`docs/Coding Standards.md`](../Coding%20Standards.md):
 > - `ChannelQualificationService` records probe outcomes PRB-01…PRB-28, applies the XGN-30 §4 decision matrix, and grants channel tier A / B / C.

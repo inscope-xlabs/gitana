@@ -14,7 +14,7 @@ import { SELF } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import worker from '../src/index';
-import { ROUTES } from '../src/limits';
+import { LIMITS, ROUTES } from '../src/limits';
 import { splitMacWire } from '../src/mac';
 import { resetEdgeRateLimit } from '../src/rate-limit';
 import {
@@ -42,21 +42,27 @@ describe('E2 — Registry lifecycle', () => {
   });
 
   describe('rolling capability replacement', () => {
-    it('issuing a new capability for the same device invalidates the prior one', async () => {
+    it('issuing a new capability keeps the prior one routable only for the retry grace window (IR-008)', async () => {
       const reg1 = await registerCapabilityFor('dev_life_roll_1', {
         credential: makeToken32(130),
         nonce: makeToken32(131),
         capability: makeCapability(30),
       });
       const cap2 = makeCapability(31);
+      const before = Date.now();
       const hash2 = await reg1.dev.registerCapability(cap2);
+      const after = Date.now();
 
-      expect(await lookupCapability(relayEnv, reg1.hash)).toBeNull();
+      const graced = await lookupCapability(relayEnv, reg1.hash);
+      expect(graced).not.toBeNull();
+      expect(graced!.deviceId).toBe(reg1.deviceId);
+      expect(graced!.expiresAt).toBeGreaterThanOrEqual(before + LIMITS.RETRY_GRACE_SECONDS * 1000);
+      expect(graced!.expiresAt).toBeLessThanOrEqual(after + LIMITS.RETRY_GRACE_SECONDS * 1000);
       expect(await lookupCapability(relayEnv, hash2)).not.toBeNull();
       reg1.dev.ws.close(1000, 'done');
     });
 
-    it('prior capability is refused immediately after replacement (no propagation window)', async () => {
+    it('a byte-identical retry on the replaced capability reaches the phone within the grace window (IR-008)', async () => {
       const reg1 = await registerCapabilityFor('dev_life_roll_2', {
         credential: makeToken32(132),
         nonce: makeToken32(133),
@@ -65,20 +71,71 @@ describe('E2 — Registry lifecycle', () => {
       const cap2 = makeCapability(33);
       await reg1.dev.registerCapability(cap2);
 
-      const { spiedEnv, getCalls } = createDoSpyEnv();
-      const oldRes = await worker.fetch(
-        new Request(
-          `https://relay.example${ROUTES.NAVIGATION}?t=${reg1.capability}&cmd=status&seq=1`,
-        ),
-        spiedEnv,
-      );
-      expect(oldRes.status).toBe(400);
-      expect(getCalls).not.toHaveBeenCalled();
-      assertCanonicalErrorBody(await oldRes.json(), 'VALIDATION_FAILED');
+      const url = `https://relay.example${ROUTES.NAVIGATION}?t=${reg1.capability}&cmd=status&seq=1`;
+      const retry = SELF.fetch(url);
+      const cmd = JSON.parse(splitMacWire(await reg1.dev.messages.next())!.envelopeJson) as {
+        correlation_id: string;
+        payload: { t: string; cmd?: string; seq?: number };
+      };
+      // The relay forwards the request unchanged; the phone decides between a retry and reuse.
+      expect(cmd.payload.t).toBe(reg1.capability);
+      expect(cmd.payload.cmd).toBe('status');
+      await reg1.dev.sendNavReply(cmd.correlation_id, {
+        http_status: 200,
+        body: 'CACHED_REPLY\n',
+      });
+      const res = await retry;
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe('CACHED_REPLY\n');
       reg1.dev.ws.close(1000, 'done');
     });
 
-    it('new capability works while old is refused', async () => {
+    it('the replaced capability is refused without contacting a device after the grace window', async () => {
+      const reg1 = await registerCapabilityFor('dev_life_roll_2b', {
+        credential: makeToken32(165),
+        nonce: makeToken32(166),
+        capability: makeCapability(54),
+      });
+      await reg1.dev.registerCapability(makeCapability(55));
+
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(Date.now() + LIMITS.RETRY_GRACE_SECONDS * 1000 + 1);
+        expect(await lookupCapability(relayEnv, reg1.hash)).toBeNull();
+
+        const { spiedEnv, getCalls } = createDoSpyEnv();
+        const oldRes = await worker.fetch(
+          new Request(
+            `https://relay.example${ROUTES.NAVIGATION}?t=${reg1.capability}&cmd=status&seq=1`,
+          ),
+          spiedEnv,
+        );
+        expect(oldRes.status).toBe(400);
+        expect(getCalls).not.toHaveBeenCalled();
+        assertCanonicalErrorBody(await oldRes.json(), 'VALIDATION_FAILED');
+      } finally {
+        vi.useRealTimers();
+      }
+      reg1.dev.ws.close(1000, 'done');
+    });
+
+    it('the grace never extends a capability past its own expiry', async () => {
+      const soon = Date.now() + 30_000;
+      const reg1 = await registerCapabilityFor('dev_life_roll_2c', {
+        credential: makeToken32(167),
+        nonce: makeToken32(168),
+        capability: makeCapability(56),
+        expiresAt: soon,
+      });
+      await reg1.dev.registerCapability(makeCapability(57));
+
+      const graced = await lookupCapability(relayEnv, reg1.hash);
+      expect(graced).not.toBeNull();
+      expect(graced!.expiresAt).toBe(soon);
+      reg1.dev.ws.close(1000, 'done');
+    });
+
+    it('new capability works while the replaced one is in its grace window', async () => {
       const reg1 = await registerCapabilityFor('dev_life_roll_3', {
         credential: makeToken32(134),
         nonce: makeToken32(135),
@@ -86,11 +143,6 @@ describe('E2 — Registry lifecycle', () => {
       });
       const cap2 = makeCapability(35);
       await reg1.dev.registerCapability(cap2);
-
-      const oldRes = await SELF.fetch(
-        `https://relay.example${ROUTES.NAVIGATION}?t=${reg1.capability}&cmd=status&seq=1`,
-      );
-      expect(oldRes.status).toBe(400);
 
       const nav2 = SELF.fetch(
         `https://relay.example${ROUTES.NAVIGATION}?t=${cap2}&cmd=status&seq=1`,
@@ -105,21 +157,66 @@ describe('E2 — Registry lifecycle', () => {
       reg1.dev.ws.close(1000, 'done');
     });
 
-    it('replacement does not leave an orphaned registry entry that can resurrect', async () => {
+    it('only one replaced capability is kept: a third registration revokes the oldest at once', async () => {
       const reg1 = await registerCapabilityFor('dev_life_roll_4', {
         credential: makeToken32(136),
         nonce: makeToken32(137),
         capability: makeCapability(36),
       });
       const cap2 = makeCapability(37);
-      await reg1.dev.registerCapability(cap2);
+      const hash2 = await reg1.dev.registerCapability(cap2);
+      const hash3 = await reg1.dev.registerCapability(makeCapability(38));
 
       expect(await relayEnv.CAPABILITY_REGISTRY.get(`cap:${reg1.hash}`)).toBeNull();
+      expect(await lookupCapability(relayEnv, hash2)).not.toBeNull();
+      expect(await lookupCapability(relayEnv, hash3)).not.toBeNull();
+      reg1.dev.ws.close(1000, 'done');
+    });
+
+    it('revoking the replaced capability removes it from the grace window', async () => {
+      const reg1 = await registerCapabilityFor('dev_life_roll_5', {
+        credential: makeToken32(169),
+        nonce: makeToken32(170),
+        capability: makeCapability(58),
+      });
+      await reg1.dev.registerCapability(makeCapability(59));
+      expect(await lookupCapability(relayEnv, reg1.hash)).not.toBeNull();
+
+      await reg1.dev.revokeCapabilityControl(reg1.hash);
+      for (let i = 0; i < 100; i += 1) {
+        if ((await lookupCapability(relayEnv, reg1.hash)) === null) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(await lookupCapability(relayEnv, reg1.hash)).toBeNull();
       reg1.dev.ws.close(1000, 'done');
     });
   });
 
   describe('session end', () => {
+    it('session end also revokes the replaced capability in its grace window (IR-008)', async () => {
+      const reg = await registerCapabilityFor('dev_life_end_grace', {
+        credential: makeToken32(171),
+        nonce: makeToken32(172),
+        capability: makeCapability(60),
+      });
+      const hash2 = await reg.dev.registerCapability(makeCapability(61));
+      expect(await lookupCapability(relayEnv, reg.hash)).not.toBeNull();
+
+      await reg.dev.endSessionControl();
+      for (let i = 0; i < 100; i += 1) {
+        if (
+          (await lookupCapability(relayEnv, reg.hash)) === null &&
+          (await lookupCapability(relayEnv, hash2)) === null
+        ) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(await lookupCapability(relayEnv, reg.hash)).toBeNull();
+      expect(await lookupCapability(relayEnv, hash2)).toBeNull();
+      reg.dev.ws.close(1000, 'done');
+    });
+
     it('session end invalidates every capability bound to that session', async () => {
       const reg = await registerCapabilityFor('dev_life_end_1', {
         credential: makeToken32(138),
@@ -307,11 +404,13 @@ describe('E2 — Registry lifecycle', () => {
       const cap2 = makeCapability(46);
       await dev2.registerCapability(cap2);
 
-      // Prior capability is invalidated once the fresh session issues its capability
-      const oldRes = await SELF.fetch(
-        `https://relay.example${ROUTES.NAVIGATION}?t=${reg1.capability}&cmd=status&seq=1`,
+      // The prior capability is kept only for the retry grace window (IR-008); it is not
+      // routable after it.
+      const graced = await lookupCapability(relayEnv, reg1.hash);
+      expect(graced).not.toBeNull();
+      expect(graced!.expiresAt).toBeLessThanOrEqual(
+        Date.now() + LIMITS.RETRY_GRACE_SECONDS * 1000,
       );
-      expect(oldRes.status).toBe(400);
 
       const nav2 = SELF.fetch(
         `https://relay.example${ROUTES.NAVIGATION}?t=${cap2}&cmd=status&seq=1`,
