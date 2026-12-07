@@ -1,9 +1,9 @@
 # E8 Link security: Standard 2 approval pack
 
 **Prepared:** 7 December 2026, at the owner's direction to clear every blocking issue, using sensible defaults where a
-decision was needed. **Status: `STANDARD_2_PENDING_APPROVAL`.** The blocking issues are addressed in code and records;
-E8 is **not** recorded as Standard 2 complete until the owner approves the questions and acceptance statements below and
-CI is green. Nothing here has run on a device or a deployed relay.
+decision was needed. **Status: `STANDARD_2_COMPLETE` (7 December 2026).** The owner approved every decision, question
+and acceptance statement below on 7 December 2026 (see section 7), and CI passed. Nothing here has run on a device or a
+deployed relay, and IR-008 stays open until a retry is shown through one.
 
 ## 1. What blocked E8, and what was done
 
@@ -57,16 +57,28 @@ E8 is accepted at Standard 2 when each statement holds, shown by the named evide
 
 - **Read and traced:** the Worker routing and registration path, the phone registry and adapter flow, `BridgeGraph`
   wiring, the plan and register entries, and the test names above.
-- **Not run:** the Worker tests (no `node_modules`; this session cannot install packages) and the Gradle build and unit
-  tests (no network for Gradle). The Worker change and its tests were therefore checked by reading only. CI on the pull
-  request is the evidence; E8 must not be recorded as Standard 2 complete before it is green.
+- **Not run by the author:** the Worker tests (no `node_modules`; the session could not install packages) and the Gradle
+  build and unit tests (no network for Gradle). The change and its tests were checked by reading only. CI on the pull
+  request is the evidence, and it passed (section 7).
 - **Not claimed:** nothing about a deployed relay, a device, or Cloudflare KV timing beyond what the tests fake.
 
 Commands CI should run for this change: `cd relay/worker && npm ci && npm test`, and
 `./gradlew :bridge:core:test :app:testDebugUnitTest`.
 
-## 6. Completion note to add after approval and green CI
+## 6. Completion note (added to the plan on 7 December 2026)
 
-> **E8 Standard 2 (date): Link security brought to Standard 2, Stages 4 and 5.** Worker and phone suites pass (CI run
-> reference). IR-008 fixed in the Worker (replaced link routable for 90 seconds); IR-008 closes when a retry has been
-> shown through a deployed relay. Decisions D1 to D5 approved on (date).
+> **E8 Standard 2 (7 December 2026): Link security brought to Standard 2, Stages 4 and 5.** Worker and phone suites
+> pass (CI runs below). IR-008 fixed in the Worker (replaced link routable for 90 seconds); IR-008 closes when a retry
+> has been shown through a deployed relay. Decisions D1 to D5 approved on 7 December 2026.
+
+## 7. Approval and evidence
+
+| Item | Record |
+|---|---|
+| Approved by | The owner, 7 December 2026: "I agree to everything and approve all attached changes" |
+| Decisions | D1 to D5 approved |
+| Questions | Q-E8-1 to Q-E8-5 answered yes. Q-E8-6 answered yes: deploy after merge, once the owner supplies the account and secret (O7). |
+| Acceptance statements | AS-E8-1 to AS-E8-9 accepted |
+| Pull request | [#76](https://github.com/inscope-xlabs/gitana/pull/76), merged |
+| CI on `b95e0fb` | `Relay Worker Tests` ([run 47899168229](https://github.com/inscope-xlabs/gitana/actions/runs/47899168229)): success. `Build Debug APK` ([run 47899168199](https://github.com/inscope-xlabs/gitana/actions/runs/47899168199)): success; it runs `testDebugUnitTest test` across every module, which covers the `bridge/core` and `app` suites named in section 4. |
+| Still open | IR-008 (deployed-relay retry check), and the device checks of G5. |
