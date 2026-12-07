@@ -598,7 +598,15 @@ operator. Opening the bare current link consumes nothing.
 > `RelayNavigationAdapter` carry a `nav_command` to the E6, E7 and E8 parts and the request pipeline, and return the
 > `nav_reply`. The operator can start a relay session in the app. See the [design note](relay-adapter-design.md).
 >
-**E9. Verification** *(NOT_STARTED)* (XGN-20 §12, XGN-30). Prove no content or query strings are stored or logged, offline fails fast,
+> **E9 partial verification update (7 December 2026):** Local verification, operator UI/binding (`IR-009`), and
+> local runtime probes (`PRB-13`..`PRB-28` local subset) have been executed and verified; live chat-application fetch-tool
+> probes (`PRB-01`..`PRB-12`) cannot run without external chat apps and a deployed relay (`G5`) and remain `INCONCLUSIVE`.
+> Evidence: `ChannelQualificationVerificationTest` (privacy redaction, offline fail-fast, 16-thread `claimDelivery`, full
+> `XGN-30 §4` decision matrix `A1`–`A6` and `B1`–`B5`, exact tuple scoping), `E9ImplementationProbesVerificationTest`,
+> `SetupChannelQualificationTest`, and `E9ChannelQualificationAndBindingTest`, recorded in
+> [`remediation/E9-partial-verification.md`](remediation/E9-partial-verification.md).
+>
+**E9. Verification** *(PARTIAL_VERIFICATION — 7 December 2026; live PRB-01..PRB-12 probes open for G5)* (XGN-20 §12, XGN-30). Prove no content or query strings are stored or logged, offline fails fast,
 and two concurrent deliveries forward exactly one. Probe each target chat app's fetch tool for composed query strings
 before enabling agent-written content for it.
 

@@ -125,7 +125,11 @@ class ChannelQualificationService(
     ): ChannelQualificationRecord {
         if (isOffline()) {
             val offlineObs = observations.map {
-                it.copy(result = ProbeResult.INCONCLUSIVE, notes = "offline; probe not run")
+                it.copy(
+                    result = ProbeResult.INCONCLUSIVE,
+                    measured = emptyMap(),
+                    notes = "offline; probe not run",
+                )
             }.ifEmpty {
                 listOf(
                     ProbeObservation(
@@ -145,12 +149,17 @@ class ChannelQualificationService(
                 agentContentEnabled = false,
                 recordedAtMillis = clock(),
             )
-            records[key(applicationId, plan, mode)] = record
+            synchronized(records) {
+                records[key(applicationId, plan, mode)] = record
+            }
             return record
         }
 
         val sanitized = observations.map { obs ->
-            obs.copy(notes = sanitizeNote(obs.notes))
+            obs.copy(
+                measured = obs.measured.mapValues { (_, v) -> sanitizeNote(v) },
+                notes = sanitizeNote(obs.notes),
+            )
         }
         val byId = sanitized.associateBy { it.probeId }
         val appTier = decideApplicationTier(byId)
@@ -167,13 +176,23 @@ class ChannelQualificationService(
             agentContentEnabled = agentOk,
             recordedAtMillis = clock(),
         )
-        records[key(applicationId, plan, mode)] = record
+        synchronized(records) {
+            records[key(applicationId, plan, mode)] = record
+        }
         return record
     }
 
     /** Latest qualification for the application, or null. */
     fun qualification(applicationId: String, plan: String = "", mode: String = ""): ChannelQualificationRecord? =
-        records[key(applicationId, plan, mode)]
+        synchronized(records) {
+            records[key(applicationId, plan, mode)]
+        }
+
+    /** Immutable snapshot of all recorded qualifications, newest first. */
+    fun listRecords(): List<ChannelQualificationRecord> =
+        synchronized(records) {
+            records.values.sortedByDescending { it.recordedAtMillis }
+        }
 
     /**
      * Whether agent-written content is enabled for this application.

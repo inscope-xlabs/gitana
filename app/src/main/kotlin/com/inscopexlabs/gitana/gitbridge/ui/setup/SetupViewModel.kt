@@ -7,6 +7,8 @@ import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyConfigLoadResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepoCanonicalizationResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowList
 import com.inscopexlabs.gitana.gitbridge.core.policy.RepositoryAllowListEntry
+import com.inscopexlabs.gitana.gitbridge.core.session.ChannelQualificationRecord
+import com.inscopexlabs.gitana.gitbridge.core.session.ProbeObservation
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConfig
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConfigValidation
 import com.inscopexlabs.gitana.gitbridge.selftest.SelfTestReport
@@ -40,6 +42,15 @@ interface SetupPort {
     fun revokeRelaySecret()
 
     suspend fun runSelfTest(probeRelayHealth: Boolean = true): SelfTestReport
+
+    fun listChannelQualifications(): List<ChannelQualificationRecord> = emptyList()
+
+    fun recordChannelQualification(
+        applicationId: String,
+        plan: String,
+        mode: String,
+        observations: List<ProbeObservation>,
+    ): ChannelQualificationRecord? = null
 }
 
 data class SetupUiState(
@@ -49,6 +60,7 @@ data class SetupUiState(
     val relaySecretProvisioned: Boolean = false,
     val generatedRelaySecret: String? = null,
     val selfTestReport: SelfTestReport? = null,
+    val channelQualifications: List<ChannelQualificationRecord> = emptyList(),
     val isBusy: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -74,7 +86,8 @@ class SetupViewModel(
                 val policyResult = port.loadPolicyConfig()
                 val relayCfg = runCatching { port.loadRelayConfig() }.getOrDefault(RelayConfig())
                 val relaySec = runCatching { port.isRelaySecretProvisioned() }.getOrDefault(false)
-                LoadedSetup(pat, policyResult, relayCfg, relaySec)
+                val channels = runCatching { port.listChannelQualifications() }.getOrDefault(emptyList())
+                LoadedSetup(pat, policyResult, relayCfg, relaySec, channels)
             }
             val policy = when (val r = loaded.policyResult) {
                 is PolicyConfigLoadResult.Ok -> r.config
@@ -87,6 +100,7 @@ class SetupViewModel(
                     policyConfig = policy,
                     relayConfig = loaded.relayConfig,
                     relaySecretProvisioned = loaded.relaySecretProvisioned,
+                    channelQualifications = loaded.channelQualifications,
                     isBusy = false,
                     errorMessage = loadError,
                 )
@@ -430,6 +444,62 @@ class SetupViewModel(
         }
     }
 
+    fun recordChannelQualification(
+        applicationId: String,
+        plan: String,
+        mode: String,
+        observations: List<ProbeObservation>,
+    ) {
+        val trimmedApp = applicationId.trim()
+        if (trimmedApp.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Chat application id must not be blank.", statusMessage = null) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+            val result = withContext(ioDispatcher) {
+                runCatching {
+                    val recorded = port.recordChannelQualification(
+                        applicationId = trimmedApp,
+                        plan = plan.trim(),
+                        mode = mode.trim(),
+                        observations = observations,
+                    )
+                    val all = port.listChannelQualifications()
+                    recorded to all
+                }
+            }
+            result.onSuccess { (recorded, all) ->
+                if (recorded == null) {
+                    _uiState.update {
+                        it.copy(
+                            channelQualifications = all,
+                            isBusy = false,
+                            errorMessage = "Channel qualification recording is unavailable.",
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            channelQualifications = all,
+                            isBusy = false,
+                            statusMessage = "Recorded ${recorded.applicationId}: Tier ${recorded.applicationTier.name} " +
+                                "(agent writes ${if (recorded.agentContentEnabled) "enabled" else "disabled"}).",
+                            errorMessage = null,
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        errorMessage = "Failed to record channel qualification: ${err.message ?: err.javaClass.simpleName}",
+                    )
+                }
+            }
+        }
+    }
+
     override fun onCleared() {
         _uiState.update { it.copy(generatedRelaySecret = null) }
         super.onCleared()
@@ -440,5 +510,6 @@ class SetupViewModel(
         val policyResult: PolicyConfigLoadResult,
         val relayConfig: RelayConfig,
         val relaySecretProvisioned: Boolean,
+        val channelQualifications: List<ChannelQualificationRecord>,
     )
 }

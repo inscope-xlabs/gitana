@@ -69,8 +69,9 @@
 
     <!-- Setup / Credentials / Policy -->
     <string name="setup_title">Setup &amp; Policy</string>
-    <string name="setup_tab_credentials">Credentials &amp; Relay</string>
-    <string name="setup_tab_policy">Policy &amp; Allow-List</string>
+    <string name="setup_tab_credentials">Credentials</string>
+    <string name="setup_tab_policy">Policy</string>
+    <string name="setup_tab_channels">Channels</string>
     <string name="setup_tab_diagnostics">Self-Test</string>
     <string name="setup_pat_save">Store PAT in Vault</string>
     <string name="setup_pat_revoke">Revoke PAT</string>
@@ -80,6 +81,9 @@
     <string name="setup_relay_rotate_secret">Rotate Device Secret</string>
     <string name="setup_relay_revoke_secret">Revoke Device Secret</string>
     <string name="setup_run_selftest">Run Self-Test</string>
+    <string name="setup_channel_record">Record Qualification</string>
+    <string name="session_channel_heading">Chat channel qualification (E9)</string>
+    <string name="session_channel_none">None (read-only relay)</string>
 
     <!-- Audit -->
     <string name="audit_title">Audit History</string>

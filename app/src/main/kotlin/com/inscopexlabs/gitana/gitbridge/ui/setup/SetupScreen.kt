@@ -13,7 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -58,7 +58,7 @@ fun SetupScreen(
             fontWeight = FontWeight.SemiBold,
         )
 
-        TabRow(selectedTabIndex = selectedTab) {
+        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
@@ -74,6 +74,12 @@ fun SetupScreen(
             Tab(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
+                text = { Text(stringResource(R.string.setup_tab_channels)) },
+                modifier = Modifier.testTag("setup_tab_channels"),
+            )
+            Tab(
+                selected = selectedTab == 3,
+                onClick = { selectedTab = 3 },
                 text = { Text(stringResource(R.string.setup_tab_diagnostics)) },
                 modifier = Modifier.testTag("setup_tab_diagnostics"),
             )
@@ -142,7 +148,12 @@ fun SetupScreen(
                     onRemoveRepository = viewModel::removeAllowListRepository,
                 )
 
-                2 -> SelfTestDiagnosticsSection(
+                2 -> ChannelQualificationSection(
+                    state = state,
+                    onRecord = viewModel::recordChannelQualification,
+                )
+
+                3 -> SelfTestDiagnosticsSection(
                     state = state,
                     onRunSelfTest = { viewModel.runSelfTest(probeRelayHealth = true) },
                 )

@@ -8,6 +8,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Summary of a recorded E9 channel qualification available to bind to a relay session. */
+data class QualifiedChannelRef(
+    val applicationId: String,
+    val plan: String,
+    val mode: String,
+    val tier: String,
+    val agentContentEnabled: Boolean,
+)
+
 /** What the operator types to define a task. Everything else on the contract is fixed by the app. */
 data class TaskEntry(
     val taskId: String,
@@ -16,6 +25,8 @@ data class TaskEntry(
     val objective: String,
     /** True when the agent will reach this session through the relay instead of this device. */
     val overRelay: Boolean = false,
+    /** Optional E9 chat channel bound for relay sessions; null keeps write_file disabled. */
+    val channel: QualifiedChannelRef? = null,
 )
 
 /** The plan the operator reviews. It is a display copy; approval is made against [digest]. */
@@ -30,6 +41,7 @@ data class PlanView(
     val lifetimeSeconds: Long,
     val digest: String,
     val overRelay: Boolean = false,
+    val channel: QualifiedChannelRef? = null,
 )
 
 /** A branch created and a task file committed, shown as bootstrap status. */
@@ -61,7 +73,10 @@ sealed class FlowResult<out T> {
 /** Everything the session screens need from the bridge, behind one seam so it can be faked. */
 interface SessionFlowPort {
     suspend fun submitTask(entry: TaskEntry): FlowResult<String>
+    suspend fun availableChannels(): List<QualifiedChannelRef> = emptyList()
     suspend fun draftPlan(taskId: String, overRelay: Boolean): FlowResult<PlanView>
+    suspend fun draftPlan(taskId: String, overRelay: Boolean, channel: QualifiedChannelRef?): FlowResult<PlanView> =
+        draftPlan(taskId, overRelay)
     suspend fun approvePlan(taskId: String, digest: String): FlowResult<PlanView>
     suspend fun discardPlan(taskId: String): FlowResult<Unit>
     suspend fun bootstrap(taskId: String): FlowResult<BootstrapView>
@@ -80,6 +95,7 @@ enum class SessionStage { ENTRY, PLAN_REVIEW, SESSION }
 
 data class SessionFlowUiState(
     val stage: SessionStage = SessionStage.ENTRY,
+    val availableChannels: List<QualifiedChannelRef> = emptyList(),
     val plan: PlanView? = null,
     val planApproved: Boolean = false,
     val bootstrap: BootstrapView? = null,
@@ -107,15 +123,31 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
     val uiState: StateFlow<SessionFlowUiState> = _uiState.asStateFlow()
 
     init {
-        launchBusy { showOpenSession() }
+        launchBusy {
+            loadAvailableChannels()
+            showOpenSession()
+        }
+    }
+
+    fun refreshChannels() {
+        viewModelScope.launch {
+            runCatching { port.availableChannels() }
+                .onSuccess { channels -> _uiState.update { it.copy(availableChannels = channels) } }
+        }
+    }
+
+    private suspend fun loadAvailableChannels() {
+        runCatching { port.availableChannels() }
+            .onSuccess { channels -> _uiState.update { it.copy(availableChannels = channels) } }
     }
 
     fun submitTask(entry: TaskEntry) = launchBusy {
         // Asked again here in case the first look failed: only one session may be open.
         if (showOpenSession()) return@launchBusy
+        val selectedChannel = if (entry.overRelay) entry.channel else null
         when (val submitted = port.submitTask(entry)) {
             is FlowResult.Failed -> fail(submitted.message)
-            is FlowResult.Ok -> when (val drafted = port.draftPlan(submitted.value, entry.overRelay)) {
+            is FlowResult.Ok -> when (val drafted = port.draftPlan(submitted.value, entry.overRelay, selectedChannel)) {
                 is FlowResult.Failed -> fail(drafted.message)
                 is FlowResult.Ok -> _uiState.update {
                     it.copy(
@@ -166,7 +198,11 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
             val discarded = port.discardPlan(plan.taskId)
             if (discarded is FlowResult.Failed) return@launchBusy fail(discarded.message)
         }
-        _uiState.value = SessionFlowUiState(statusMessage = "Plan discarded.")
+        val channels = runCatching { port.availableChannels() }.getOrDefault(_uiState.value.availableChannels)
+        _uiState.value = SessionFlowUiState(
+            availableChannels = channels,
+            statusMessage = "Plan discarded.",
+        )
     }
 
     fun refreshSession() = sessionStep { port.sessionState(it) }
@@ -182,7 +218,9 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
 
     /** Leaves a finished session and returns to task entry. */
     fun startOver() {
-        _uiState.value = SessionFlowUiState()
+        val channels = _uiState.value.availableChannels
+        _uiState.value = SessionFlowUiState(availableChannels = channels)
+        refreshChannels()
     }
 
     /** True when there is nothing more to do here: an open session is on screen, or the look failed. */

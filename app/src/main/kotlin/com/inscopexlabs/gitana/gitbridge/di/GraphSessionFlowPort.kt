@@ -15,6 +15,7 @@ import com.inscopexlabs.gitana.gitbridge.ui.session.BootstrapView
 import com.inscopexlabs.gitana.gitbridge.ui.session.FlowResult
 import com.inscopexlabs.gitana.gitbridge.ui.session.HandoverView
 import com.inscopexlabs.gitana.gitbridge.ui.session.PlanView
+import com.inscopexlabs.gitana.gitbridge.ui.session.QualifiedChannelRef
 import com.inscopexlabs.gitana.gitbridge.ui.session.SessionFlowPort
 import com.inscopexlabs.gitana.gitbridge.ui.session.SessionStateView
 import com.inscopexlabs.gitana.gitbridge.ui.session.TaskEntry
@@ -41,6 +42,7 @@ import java.util.concurrent.ConcurrentHashMap
 class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
 
     private val receipts = ConcurrentHashMap<String, BootstrapReceipt>()
+    private val selectedChannels = ConcurrentHashMap<String, QualifiedChannelRef>()
 
     override suspend fun submitTask(entry: TaskEntry): FlowResult<String> {
         val now = graph.clock.nowMillis()
@@ -73,24 +75,50 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
         }
     }
 
-    override suspend fun draftPlan(taskId: String, overRelay: Boolean): FlowResult<PlanView> {
+    override suspend fun availableChannels(): List<QualifiedChannelRef> =
+        graph.listChannelQualifications().map { rec ->
+            QualifiedChannelRef(
+                applicationId = rec.applicationId,
+                plan = rec.plan,
+                mode = rec.mode,
+                tier = rec.applicationTier.name,
+                agentContentEnabled = rec.agentContentEnabled,
+            )
+        }
+
+    override suspend fun draftPlan(taskId: String, overRelay: Boolean): FlowResult<PlanView> =
+        draftPlan(taskId, overRelay, channel = null)
+
+    override suspend fun draftPlan(
+        taskId: String,
+        overRelay: Boolean,
+        channel: QualifiedChannelRef?,
+    ): FlowResult<PlanView> {
         // Checked before anything is planned: a relay session cannot be started without the
         // connection, and by then the task branch would already have been created.
         if (overRelay && graph.relayConnectionManager.state.value !is RelayConnectionState.Connected) {
             return FlowResult.Failed("The relay is not connected. Check Setup, start the bridge and try again.")
         }
+        val effectiveChannel = if (overRelay) channel else null
+        if (effectiveChannel != null) {
+            selectedChannels[taskId] = effectiveChannel
+        } else {
+            selectedChannels.remove(taskId)
+        }
         val options = PlanOptions(channel = if (overRelay) PlanChannel.RELAY else PlanChannel.LOCAL)
-        return planResult(graph.sessionPlanService.draft(taskId, options))
+        return planResult(graph.sessionPlanService.draft(taskId, options), effectiveChannel)
     }
 
     override suspend fun approvePlan(taskId: String, digest: String): FlowResult<PlanView> =
-        planResult(graph.sessionPlanService.approve(taskId, digest))
+        planResult(graph.sessionPlanService.approve(taskId, digest), selectedChannels[taskId])
 
-    override suspend fun discardPlan(taskId: String): FlowResult<Unit> =
-        when (val result = graph.sessionPlanService.discard(taskId)) {
+    override suspend fun discardPlan(taskId: String): FlowResult<Unit> {
+        selectedChannels.remove(taskId)
+        return when (val result = graph.sessionPlanService.discard(taskId)) {
             is SessionPlanResult.Unavailable -> FlowResult.Failed(result.reason)
             else -> FlowResult.Ok(Unit)
         }
+    }
 
     override suspend fun bootstrap(taskId: String): FlowResult<BootstrapView> =
         when (val result = graph.sessionBootstrapper.bootstrap(taskId)) {
@@ -109,9 +137,18 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
 
     override suspend fun startSession(taskId: String): FlowResult<HandoverView> {
         val receipt = receipts[taskId] ?: return FlowResult.Failed("Bootstrap has not completed for this task.")
+        val boundChannel = selectedChannels.remove(taskId)
         return when (val result = graph.sessionService.create(receipt)) {
             is SessionResult.Created -> {
                 receipts.remove(taskId)
+                if (receipt.plan.channel == PlanChannel.RELAY && boundChannel != null) {
+                    graph.bindSessionChannel(
+                        sessionId = result.session.id,
+                        applicationId = boundChannel.applicationId,
+                        plan = boundChannel.plan,
+                        mode = boundChannel.mode,
+                    )
+                }
                 FlowResult.Ok(
                     HandoverView(result.session.id, result.credential.handover, result.credential.expiresAtMillis),
                 )
@@ -144,9 +181,12 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
     override suspend fun revoke(sessionId: String): FlowResult<SessionStateView> =
         sessionResult(graph.sessionService.revoke(sessionId))
 
-    private fun planResult(result: SessionPlanResult): FlowResult<PlanView> = when (result) {
-        is SessionPlanResult.Drafted -> FlowResult.Ok(view(result.plan))
-        is SessionPlanResult.Approved -> FlowResult.Ok(view(result.plan))
+    private fun planResult(
+        result: SessionPlanResult,
+        channel: QualifiedChannelRef? = null,
+    ): FlowResult<PlanView> = when (result) {
+        is SessionPlanResult.Drafted -> FlowResult.Ok(view(result.plan, channel))
+        is SessionPlanResult.Approved -> FlowResult.Ok(view(result.plan, channel))
         is SessionPlanResult.Rejected -> FlowResult.Failed(result.issues.joinToString("; ") { it.message })
         is SessionPlanResult.TaskUnavailable -> FlowResult.Failed("The task is not available.")
         is SessionPlanResult.RepositoryUnavailable -> FlowResult.Failed(
@@ -168,7 +208,7 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
         is SessionResult.PlanNotUsable -> FlowResult.Failed("The approved plan is no longer usable.")
     }
 
-    private fun view(plan: SessionPlan) = PlanView(
+    private fun view(plan: SessionPlan, channel: QualifiedChannelRef? = null) = PlanView(
         taskId = plan.taskId,
         repository = plan.repository,
         baseBranch = plan.baseBranch,
@@ -179,6 +219,7 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
         lifetimeSeconds = plan.lifetimeSeconds,
         digest = plan.digest,
         overRelay = plan.channel == PlanChannel.RELAY,
+        channel = if (plan.channel == PlanChannel.RELAY) channel else null,
     )
 
     private fun view(session: Session) = SessionStateView(

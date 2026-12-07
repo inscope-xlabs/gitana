@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -14,9 +15,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,7 +67,16 @@ fun SessionFlowScreen(
             Text(it, modifier = Modifier.testTag("session_status"))
         }
         when (state.stage) {
-            SessionStage.ENTRY -> TaskEntryForm(state.isBusy, viewModel::submitTask)
+            SessionStage.ENTRY -> {
+                LaunchedEffect(Unit) {
+                    viewModel.refreshChannels()
+                }
+                TaskEntryForm(
+                    busy = state.isBusy,
+                    availableChannels = state.availableChannels,
+                    onSubmit = viewModel::submitTask,
+                )
+            }
             SessionStage.PLAN_REVIEW -> PlanReview(state, viewModel)
             SessionStage.SESSION -> SessionPanel(state, viewModel, clipboardCopier)
         }
@@ -71,12 +84,20 @@ fun SessionFlowScreen(
 }
 
 @Composable
-private fun TaskEntryForm(busy: Boolean, onSubmit: (TaskEntry) -> Unit) {
+private fun TaskEntryForm(
+    busy: Boolean,
+    availableChannels: List<QualifiedChannelRef>,
+    onSubmit: (TaskEntry) -> Unit,
+) {
     var taskId by rememberSaveable { mutableStateOf("") }
     var repository by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
     var objective by rememberSaveable { mutableStateOf("") }
     var overRelay by rememberSaveable { mutableStateOf(false) }
+    var selectedChannelKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedChannel = availableChannels.firstOrNull {
+        "${it.applicationId}|${it.plan}|${it.mode}" == selectedChannelKey
+    }
     val complete = taskId.isNotBlank() && repository.isNotBlank() && title.isNotBlank() && objective.isNotBlank()
 
     Text(stringResource(R.string.session_task_entry_help))
@@ -119,8 +140,78 @@ private fun TaskEntryForm(busy: Boolean, onSubmit: (TaskEntry) -> Unit) {
         Text(stringResource(R.string.session_task_over_relay), modifier = Modifier.weight(1f))
         Switch(checked = overRelay, onCheckedChange = null)
     }
+    if (overRelay) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("session_channel_selector"),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.session_channel_heading),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .selectable(
+                            selected = selectedChannel == null,
+                            role = Role.RadioButton,
+                            onClick = { selectedChannelKey = null },
+                        )
+                        .testTag("session_channel_none"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = selectedChannel == null, onClick = null)
+                    Text(
+                        text = stringResource(R.string.session_channel_none),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                availableChannels.forEach { ch ->
+                    val key = "${ch.applicationId}|${ch.plan}|${ch.mode}"
+                    val isSelected = selectedChannel == ch
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton,
+                                onClick = { selectedChannelKey = key },
+                            )
+                            .testTag("session_channel_option_${ch.applicationId}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = isSelected, onClick = null)
+                        Text(
+                            text = "${ch.applicationId} (${ch.plan.ifBlank { "default" }} / ${ch.mode.ifBlank { "default" }}) · Tier ${ch.tier} · " +
+                                if (ch.agentContentEnabled) "Writes Allowed" else "Read-Only",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+    }
     Button(
-        onClick = { onSubmit(TaskEntry(taskId, repository, title, objective, overRelay)) },
+        onClick = {
+            onSubmit(
+                TaskEntry(
+                    taskId = taskId,
+                    repository = repository,
+                    title = title,
+                    objective = objective,
+                    overRelay = overRelay,
+                    channel = if (overRelay) selectedChannel else null,
+                ),
+            )
+        },
         enabled = complete && !busy,
         modifier = Modifier.fillMaxWidth().testTag("task_submit_button"),
     ) { Text(stringResource(R.string.session_task_submit)) }
@@ -136,6 +227,12 @@ private fun PlanReview(state: SessionFlowUiState, viewModel: SessionFlowViewMode
                 stringResource(if (plan.overRelay) R.string.session_plan_over_relay else R.string.session_plan_on_device),
                 modifier = Modifier.testTag("plan_channel"),
             )
+            if (plan.overRelay) {
+                val boundSummary = plan.channel?.let { ch ->
+                    "Relay channel: ${ch.applicationId} (Tier ${ch.tier}, write_file ${if (ch.agentContentEnabled) "enabled" else "disabled"})"
+                } ?: "Relay channel: Unbound (read-only; write_file disabled)"
+                Text(boundSummary, modifier = Modifier.testTag("plan_bound_channel"))
+            }
             Text("Repository: ${plan.repository}")
             Text("Base branch: ${plan.baseBranch}")
             Text("Task branch: ${plan.taskBranch}")

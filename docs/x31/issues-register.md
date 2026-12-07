@@ -23,7 +23,7 @@ this register records what is known to be missing, deviating or unfinished.
 | [IR-006](#ir-006-the-plan-review-screen-omits-fields-the-approval-covers) | The plan review screen omits fields the approval covers | S2, F5 | Outstanding work | Open | 4 December 2026 |
 | [IR-007](#ir-007-formal-acceptance-testing-for-phase-s-is-pending) | Formal acceptance testing for Phase S is pending | S1 to S6 | Outstanding work | Open | 4 December 2026 |
 | [IR-008](#ir-008-the-relay-refuses-the-identical-retry-before-the-phone-sees-it) | The relay refuses the identical retry before the phone sees it | E2, E8 | Defect | Open | 5 December 2026 |
-| [IR-009](#ir-009-agent-written-content-cannot-be-enabled-in-the-app) | Agent-written content cannot be enabled in the app | E7, E9 | Outstanding work | Open | 5 December 2026 |
+| [IR-009](#ir-009-agent-written-content-cannot-be-enabled-in-the-app) | Agent-written content cannot be enabled in the app | E7, E9 | Outstanding work | Closed | 5 December 2026 |
 | [IR-010](#ir-010-a-moved-head-or-file-is-not-checked-for-relay-writes) | A moved head or file is not checked for relay writes | E7 | Deviation | Open | 5 December 2026 |
 | [IR-011](#ir-011-limits-of-the-relay-navigation-adapter) | Limits of the relay navigation adapter | E, G1, G2 | Outstanding work | Open | 5 December 2026 |
 | [IR-012](#ir-012-the-approval-of-o5-and-o6-is-recorded-inconsistently) | The approval of O5 and O6 is recorded inconsistently | A11, E | Outstanding work | Open | 5 December 2026 |
@@ -149,13 +149,15 @@ this register records what is known to be missing, deviating or unfinished.
 
 - **Requirement:** plan tasks E7 and E9: agent-written content is off by default and opted in per session, only for chat
   apps that pass E9; the sample task session opts in.
-- **Current state:** the gate is fail-closed. `ChannelQualificationService` records probe results, but no screen records
-  them or binds a session to a chat app. So `write_file` and `create_pull_request` are refused on relay sessions.
-- **Impact:** the relay path can read and list, but cannot complete the write-to-pull-request task of G2.
-- **Proposed path:** either (a) an app screen where the operator records the probe results for a named chat app and
-  binds a session to it, keeping the gate as specified; or (b) a per-session operator override for the proof of
-  concept, clearly marked on the approval screen. (a) follows the plan; (b) departs from it.
-- **Decision needed:** (a) or (b). (b) needs the owner's explicit approval.
+- **Current state:** **Closed (7 December 2026) via proposed path (a).** `SetupScreen` now includes the **Channels** tab
+  (`ChannelQualificationSection`) where the operator records `PRB-01`..`PRB-28` outcomes per `(applicationId, plan, mode)` with
+  all unprobed entries defaulting to `ProbeResult.INCONCLUSIVE` (`ChannelTier.NONE`, agent writes disabled). `SessionFlowScreen`
+  / `GraphSessionFlowPort` lets the operator bind a relay session to a recorded channel (defaulting to read-only relay) and
+  clears the session binding on termination. `BridgeGraph` keeps `write_file` and `create_pull_request` fail-closed unless bound to a
+  Tier-C, implementation-qualified record. Live chat-application probes (`PRB-01`..`PRB-12`) remain unrun outside this environment
+  and must be executed on a device against a deployed relay (`G5`) before promoting any real chat app to Tier C.
+- **Evidence:** `SetupChannelQualificationTest`, `E9ChannelQualificationAndBindingTest`, `ChannelQualificationVerificationTest`
+  (documented in [`remediation/E9-partial-verification.md`](remediation/E9-partial-verification.md)).
 - **Closes when:** the decided route is implemented and tested.
 
 ### IR-010: A moved head or file is not checked for relay writes

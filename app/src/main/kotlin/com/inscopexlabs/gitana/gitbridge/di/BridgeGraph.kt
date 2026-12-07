@@ -398,6 +398,30 @@ class BridgeGraph(
         sessionChannelQualifications[sessionId] = Triple(applicationId, plan, mode)
     }
 
+    fun recordChannelQualification(
+        applicationId: String,
+        plan: String,
+        mode: String,
+        observations: List<com.inscopexlabs.gitana.gitbridge.core.session.ProbeObservation>,
+    ): com.inscopexlabs.gitana.gitbridge.core.session.ChannelQualificationRecord =
+        channelQualificationService.record(
+            applicationId = applicationId.trim(),
+            plan = plan.trim(),
+            mode = mode.trim(),
+            observations = observations,
+        )
+
+    fun listChannelQualifications(): List<com.inscopexlabs.gitana.gitbridge.core.session.ChannelQualificationRecord> =
+        channelQualificationService.listRecords()
+
+    fun sessionChannelQualification(sessionId: String): Pair<String, Boolean>? {
+        val bound = sessionChannelQualifications[sessionId] ?: return null
+        val label = listOf(bound.first, bound.second, bound.third)
+            .filter { it.isNotBlank() }
+            .joinToString(" / ")
+        return label to isAgentContentQualifiedForSession(sessionId)
+    }
+
     fun isAgentContentQualifiedForSession(sessionId: String): Boolean {
         val bound = sessionChannelQualifications[sessionId] ?: return false
         return channelQualificationService.agentContentEnabled(

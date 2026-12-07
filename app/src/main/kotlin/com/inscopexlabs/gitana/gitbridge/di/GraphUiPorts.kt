@@ -4,6 +4,8 @@ import com.inscopexlabs.gitana.gitbridge.contracts.audit.AuditEvent
 import com.inscopexlabs.gitana.gitbridge.contracts.credential.CredentialClass
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyConfig
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyConfigLoadResult
+import com.inscopexlabs.gitana.gitbridge.core.session.ChannelQualificationRecord
+import com.inscopexlabs.gitana.gitbridge.core.session.ProbeObservation
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConfig
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConfigValidation
 import com.inscopexlabs.gitana.gitbridge.selftest.SelfTestReport
@@ -41,6 +43,17 @@ class GraphSetupPort(private val graph: BridgeGraph) : SetupPort {
 
     override suspend fun runSelfTest(probeRelayHealth: Boolean): SelfTestReport =
         graph.selfTestRunner.runDiagnostics(probeRelayHealth)
+
+    override fun listChannelQualifications(): List<ChannelQualificationRecord> =
+        graph.listChannelQualifications()
+
+    override fun recordChannelQualification(
+        applicationId: String,
+        plan: String,
+        mode: String,
+        observations: List<ProbeObservation>,
+    ): ChannelQualificationRecord =
+        graph.recordChannelQualification(applicationId, plan, mode, observations)
 }
 
 /** The audit screen's port, over the graph's Room sink and emitter (plan tasks F2, F5). */

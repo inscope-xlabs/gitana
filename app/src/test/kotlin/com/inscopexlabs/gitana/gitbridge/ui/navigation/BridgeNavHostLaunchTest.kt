@@ -176,6 +176,8 @@ class BridgeNavHostLaunchTest {
         composeRule.onNodeWithTag("nav_setup_tab").performClick()
 
         composeRule.onNodeWithText(string(R.string.setup_title)).assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_tab_channels").performClick()
+        composeRule.onNodeWithTag("channel_record_button").performScrollTo().assertIsDisplayed()
     }
 
     @Test
