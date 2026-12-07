@@ -1,0 +1,327 @@
+POC v3 Addendum — Build Branch: Dossier / Response Branch Model
+
+Status: Proposal. Supersedes the POC v1 workspace layout and the path-convention staging approach in the main README.
+Scope: Branch model, task-branch layout, contract schema additions, lifecycle, validation gates, provenance. Does not alter the six-component decomposition; it refines the responsibilities of three of them.
+
+---
+
+1. Design delta (what changes and why)
+
+# v1 behaviour v3
+1 Agent executes in the task branch itself Task branch is read-only to all agents; execution happens on a response branch
+2 Delivery staging is a convention (merge-root/) Staging is a reserved namespace (.build-branch/); exclusion is policy-gated, not remembered
+3 Task artifacts scattered/absent from the branch Task branch is a self-contained dossier in a fixed taxonomy
+4 Final PR = branch → main Final PR = delivery/<task-id> → main, materialized by the Delivery Manager from accepted responses only
+5 Reports and context undifferentiated context/ is operator-owned and frozen; reports/ is agent-authored and never auto-promotable to context
+6 No bloat control Dual entry gate: complete and bounded — per-category budgets + per-entry rationale
+
+Core invariant introduced by v3:
+
+The task branch is main@base-sha + .build-branch/. The dossier is the reserved namespace. The final PR to main is the delta outside the reserved namespace, materialized on a fresh delivery/<task-id> branch. Nothing under .build-branch/ ever reaches main.
+
+---
+
+2. Branch model
+
+Three branch kinds, distinct write authorities:
+
+Branch Pattern Writers Lifetime
+Task (dossier) task/<task-id> Operator / Execution Manager only. Agents: no push credential Until task closes; retained as audit record
+Response response/<task-id>/<response-id> Exactly one agent (scoped token, push only this prefix) Deleted or archived after accept/reject; provenance retained
+Delivery (PR) delivery/<task-id> Delivery Manager (service credential) One per task; source of the final PR
+
+Response branch lineage. Cut from the task branch head at issue time. Therefore it inherits the dossier (agent can read contract, spec, instructions, policy, context) and inherits the base main tree (agent gets a real checkout). One provisioning channel, no mounts, no copies.
+
+Credential scoping is the enforcement. "Read-only" is not a file mode — it is a token that cannot push outside response/<task-id>/*. File modes are advisory only; a local checkout can defeat them.
+
+Provenance anchors. Contract SHA + task base SHA recorded in response branch commit trailers and in the sign-off record:
+
+```
+Build-Branch-Task: <task-id>
+Build-Branch-Contract-SHA: <sha>
+Build-Branch-Base-SHA: <sha>
+Build-Branch-Agent: <agent-id>
+Build-Branch-Response: <response-id>
+```
+
+---
+
+3. Task branch layout
+
+```
+task/<task-id>/
+├── .build-branch/                    # RESERVED NAMESPACE — never merged to main
+│   ├── contract.yaml                 # frozen contract instance (single file)
+│   ├── spec/                         # desired end state
+│   ├── invariants/
+│   │   ├── checkable/                # machine-verifiable constraints
+│   │   └── prose/                    # advisory only — NOT gate-enforced
+│   ├── instructions/                 # operator framing (what/why)
+│   ├── policy/                       # enforceable permissions (what's allowed)
+│   ├── context/
+│   │   ├── MANIFEST.yaml             # entries + rationale + hash + resolution status
+│   │   ├── files/                    # in-tree inputs (resolved refs land here)
+│   │   └── refs/                     # external pointers — see §6
+│   └── handoff/                      # DERIVED: rendered payload + hash per agent
+│       ├── <agent-id>.md
+│       └── <agent-id>.sha256
+└── <repository tree at main@base-sha>
+```
+
+Load-bearing separations, stated explicitly:
+
+· instructions/ ≠ policy/. Instructions shape intent. Policy is enforced by the trust layer, outside the agent. Co-locating them causes prose permissions to be mistaken for enforceable ones.
+· handoff/ is derived, not authored. It is the rendered output of contract + instructions + adapter. Stored and hashed because "exactly what the agent saw" is the highest-value audit artifact — but its provenance differs from its inputs.
+· invariants/checkable/ vs prose/. Anything in prose/ is unenforceable at accept time and degrades into an instruction. Marking it structurally prevents the trust layer from promising enforcement it cannot deliver.
+· Delivery mode is contract config, not a directory. Its only structural consequence is the shape of deliverables/, and that coupling belongs in the schema.
+
+---
+
+4. Response branch layout
+
+```
+response/<task-id>/<response-id>/
+├── .build-branch/                    # inherited; UNCHANGED by definition (see gate R2)
+└── <repository tree>
+    └── .build-branch/deliverables/   # agent-writable output root
+        ├── ...                       # shape determined by delivery mode
+    └── .build-branch/reports/
+        ├── progress/                 # optional, mid-flight
+        └── exit.yaml                 # REQUIRED, schema-validated per delivery mode
+```
+
+Agents may write only under deliverables/ and reports/. Gate R2 enforces this; the token scope makes violating it impossible in the normal case and detectable in the abnormal one.
+
+---
+
+5. Delivery modes and the final-PR mechanism
+
+Three modes, differing in how deliverables/ is populated and how the Delivery Manager materializes the final PR. All three converge on the same final-PR mechanism, which is why the invariant holds uniformly.
+
+Mode Agent capability required deliverables/ shape Final PR materialization
+workspace_edit_v1 Shell + filesystem + Git Unused — agent edits the real tree delivery/<task-id> ← delta outside .build-branch/
+unified_diff_v1 Filesystem, no Git One or more .patch files Apply patches to main@base-sha
+structured_text_v1 None (pure text) Structured file manifest + contents Materialize files onto main@base-sha
+
+Uniform final-PR procedure (Delivery Manager, never the agent):
+
+```bash
+git checkout -b delivery/<task-id> main@<base-sha>
+# apply accepted deliverable set per mode (above)
+git add -A
+git commit -m "Deliverables: <task-id> (responses: r1,r3,r4)" \
+  --trailer "Build-Branch-Task: <task-id>" \
+  --trailer "Build-Branch-Responses: <response-ids>"
+git push origin delivery/<task-id>
+# open PR delivery/<task-id> → main
+```
+
+Consequence: task/<task-id> is never a PR source. main never sees the dossier, and never sees branch history that wasn't deliberately composed.
+
+---
+
+6. Context resolution (self-containment, made real)
+
+context/refs/ is the only unfalsifiable element in the dossier: a URL can change, 404, or serve different content at execution time than at freeze time. Self-containment is a claim, so the schema must force it to be a true claim.
+
+Every manifest entry declares its resolution status:
+
+```yaml
+# .build-branch/context/MANIFEST.yaml
+entries:
+  - id: ctx-001
+    kind: file
+    path: context/files/api-spec.yaml
+    sha256: 9f2c...
+    rationale: "Endpoint contract the task must not break."   # REQUIRED
+  - id: ctx-002
+    kind: ref
+    uri: https://example.com/rfc/1234
+    resolved_at: 2026-12-07T10:11:00Z
+    captured_to: context/files/rfc1234.txt
+    sha256: 3ab7...
+    rationale: "Prose constraints not captured in the API spec."
+  - id: ctx-003
+    kind: ref
+    uri: https://status.example.com/feed
+    resolution: unstable
+    rationale: "Live feed; task must tolerate absence."
+```
+
+Rule: resolution: unstable is legal, but it flips a task-level flag to self_contained: false. A task declaring itself self-contained may not contain unstable refs. This is the entire point of the field — pick a truth and let the schema carry it.
+
+---
+
+7. Absence semantics (schema clarity, free bloat signal)
+
+State Meaning Gate behaviour
+Directory absent Category not applicable to this task Skipped; optional schema field is null
+Directory present, empty Declared but unfilled Freeze-time error (F3)
+Directory present, populated In use Subject to that category's budget (F4)
+
+Empty directories are strictly worse than absent ones: ambiguous to the agent, ambiguous to the validator. Since these map to optional schema fields, "does this task have invariants?" becomes answerable from the contract without reading the tree.
+
+---
+
+8. Contract schema additions
+
+```yaml
+# .build-branch/contract.yaml  (fields added or tightened in v3)
+schema_version: 3
+task_id: <id>
+base_sha: <sha>
+
+delivery:
+  mode: workspace_edit_v1 | unified_diff_v1 | structured_text_v1
+  deliverables_schema: <ref>          # required for structured modes
+  reports_schema: <ref>               # exit report validation
+
+dependencies:
+  requires: [<task-id>, ...]          # semantic ordering, not timing
+  blocks:   [<task-id>, ...]
+
+budgets:
+  handoff_tokens: <int>               # rendered handoff ceiling
+  context_bytes_total: <int>
+  context_entries_max: <int>
+  deliverables_bytes: <int>
+
+context:
+  self_contained: true | false        # derived, not asserted (§6)
+
+acceptance:
+  checkable_invariants: [<ref>, ...]  # must resolve under invariants/checkable/
+  criteria: [...]
+```
+
+dependencies.requires is the mechanism behind "in correct order" (§10). Ordering is a declared graph, not an emergent property of arrival time.
+
+---
+
+9. Validation gates
+
+Four gates. Each is owned by the Enforcement & Trust Layer; each has a concrete check, not a convention.
+
+F — Freeze gate (task branch, at contract freeze)
+
+ID Check
+F1 Contract validates against schema_version: 3
+F2 Contract SHA computed and recorded; branch frozen thereafter
+F3 No present-but-empty directories (§7)
+F4 All budgets present; handoff render fits handoff_tokens
+F5 Every context entry has a rationale
+F6 self_contained: true ⇒ no resolution: unstable refs
+F7 acceptance.checkable_invariants all resolve under invariants/checkable/
+
+R — Response gate (response branch, at submission)
+
+ID Check
+R1 Branch descends from current task/<task-id> head
+R2 Diff against task head touches only deliverables/ and reports/
+R3 reports/exit.yaml present and validates against reports_schema
+R4 Deliverables complete per deliverables_schema (structured modes)
+R5 Patches apply cleanly to task head (unified_diff_v1)
+R6 No secrets, no binaries over threshold, no symlink escapes
+R7 Provenance trailers present and consistent (§2)
+
+R2 is the gate that makes "context never reaches main" structural:
+
+```bash
+git diff --name-only task/<task-id>...HEAD \
+  | grep -Ev '^\.build-branch/(deliverables|reports)/' \
+  && { echo "R2 FAIL: out-of-scope path in response"; exit 1; }
+```
+
+T — Transfer gate (response → task branch)
+
+ID Check
+T1 Operator sign-off record exists: {operator, timestamp, response_sha, contract_sha}
+T2 dependencies.requires all merged into task branch
+T3 Merge queue slot granted (serialized per task branch)
+T4 Diff-scoped transfer only: git diff task...response -- deliverables/
+T5 Post-merge task branch still passes F5–F7 (dossier unmodified)
+
+P — Final PR gate (delivery/<task-id> → main)
+
+ID Check
+P1 .build-branch/ appears nowhere in the diff
+P2 All required responses merged; no open/rejected responses outstanding
+P3 acceptance.checkable_invariants evaluate green
+P4 No delivery/<task-id> diff outside expected target paths
+
+```bash
+git ls-tree -r --name-only HEAD | grep -q '^\.build-branch/' \
+  && { echo "P1 FAIL: dossier leaked into PR"; exit 1; }
+```
+
+---
+
+10. Merge queue and conflict policy
+
+Flow (as specified): operator signs off each response → merge queue → operator resolves conflicts.
+
+Step Owner Record
+Issue response branch Execution Manager {response_id, agent, contract_sha, base_sha}
+Submit Agent Response branch head + trailers
+Sign-off Operator Artifact (not UI state): operator id, timestamp, response SHA, contract SHA
+Enqueue Execution Manager Queue position per task/<task-id>
+Merge Merge queue (automated) Merge commit or fast-forward into task branch
+Conflict Operator Explicit decision recorded; response may be returned to agent as superseded
+
+Queue value caveat. With per-response operator sign-off and operator conflict resolution, the queue's throughput benefit is small unless conflict rate is low. That argues for partitioning deliverables per response (disjoint target paths) so responses rarely contend. Where they do contend, the queue's job is to make the conflict explicit and ordered, not to auto-resolve.
+
+Semantic ordering (dependencies.requires) is gated at T2, not by queue timing. Timing is not a correctness mechanism.
+
+---
+
+11. Lifecycle states
+
+```
+TASK:     draft → frozen → active → collecting → complete | aborted
+RESPONSE: issued → in_progress → submitted → signed_off → queued → merged
+                                       ↘ rejected            ↘ conflict → superseded
+```
+
+frozen is irreversible. signed_off requires a sign-off artifact. complete requires P-gate pass; aborted retains the task branch as audit record.
+
+---
+
+12. Component responsibility changes
+
+Only three of the six components change materially.
+
+Component v3 change
+Task Contract Engine Owns F-gate; computes and freezes contract SHA; validates schema v3 including budgets, manifest rationale, resolution status
+Repository & Delivery Manager Creates task/response/delivery branches; performs diff-scoped transfer (T4); materializes final PR per delivery mode (§5); never merges the task branch to main
+Enforcement & Trust Layer Owns R, T, P gates; holds the "reserved namespace never transfers" invariant; stores sign-off artifacts
+Execution Manager Response lifecycle + states; queue; dependency gating at T2
+AEI adapter Issues scoped tokens; provisions read-only checkout; renders handoff with hash
+Build Branch Interface Operator sign-off surface; conflict decision surface; contract authoring wizard
+
+---
+
+13. Deferred / open questions
+
+1. Report promotion. Accepted reports are agent-authored text and must never enter context/ automatically — that is a persistence vector for injected instructions. Explicit human promotion only. Promotion workflow not specified in v3.
+2. Later context gates. v3 establishes complete and bounded (F4–F6). The roadmap anticipates further gates; the rationale field (F5) is the intended hook.
+3. Queue implementation. Whether the merge queue is a hosted service or a serialized lock on task/<task-id> is left to the implementation.
+4. Multi-agent tasks. Response IDs are monotonic per task; concurrent responses are supported, per-response partitioning is recommended but not required.
+5. structured_text_v1 materialization rules. Path mapping from structured manifest to repo paths needs a written convention before the mode is enabled.
+6. Retention. Task branches are retained indefinitely as audit records in v3. Retention policy is out of scope.
+
+---
+
+14. POC v3 acceptance criteria
+
+The addendum is satisfied when, end to end on a single task:
+
+☐ Freeze gate F1–F7 passes; contract SHA recorded; task branch immutable thereafter
+☐ Agent receives a scoped token that cannot push outside response/<task-id>/*
+☐ Response branch inherits dossier; agent reads instructions/, policy/, context/ without any write target for them
+☐ R2 rejects a crafted response that modifies instructions/ or context/
+☐ Operator sign-off artifact recorded with {operator, timestamp, response_sha, contract_sha}
+☐ Two responses merge into task/<task-id> in declared order; an induced conflict routes to operator and is recorded
+☐ delivery/<task-id> PR passes P1–P4; .build-branch/ absent from main history
+☐ A task using each of the three delivery modes completes the same lifecycle
+☐ A task with an unstable ref is correctly flagged self_contained: false
+☐ A present-but-empty invariants/ directory fails F3
