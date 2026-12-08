@@ -21,7 +21,8 @@ class RepositoryHistoryStoreTest {
 
     @Test
     fun `the in memory store keeps the most recently used repository first`() = runTest {
-        val store = InMemoryRepositoryHistoryStore(clock = { 1000L })
+        var now = 0L
+        val store = InMemoryRepositoryHistoryStore(clock = { now += 1000L; now })
 
         store.record("acme/widgets")
         store.record("acme/gadgets")
@@ -29,7 +30,7 @@ class RepositoryHistoryStoreTest {
 
         val entries = store.list()
         assertEquals(listOf("acme/widgets", "acme/gadgets"), entries.map { it.repository })
-        assertEquals(2000L, store.list().first().lastUsedAtMillis)
+        assertEquals(3000L, store.list().first().lastUsedAtMillis)
     }
 
     @Test
@@ -65,13 +66,15 @@ class RepositoryHistoryStoreTest {
 
     @Test
     fun `the file store reads back what it wrote`() = runTest {
-        val store = FileRepositoryHistoryStore(rootDirectory = folder.newFolder(), clock = { 500L })
+        var now = 0L
+        val root = folder.newFolder()
+        val store = FileRepositoryHistoryStore(rootDirectory = root, clock = { now += 500L; now })
 
         store.record("acme/widgets")
         store.record("acme/gadgets")
         store.record("acme/widgets")
 
-        val reloaded = FileRepositoryHistoryStore(rootDirectory = folder.root, clock = { 900L })
+        val reloaded = FileRepositoryHistoryStore(rootDirectory = root, clock = { 900L })
         val entries = reloaded.list()
         assertEquals(listOf("acme/widgets", "acme/gadgets"), entries.map { it.repository })
         assertEquals(1500L, entries.first().lastUsedAtMillis)
