@@ -34,6 +34,14 @@ id = "gitana-capability-registry"
 [observability]
 enabled = true
 
+# The grant of every response that the broker enforces (POC v3.1 phase 2).
+[[kv_namespaces]]
+binding = "GRANT_REGISTRY"
+id = "gitana-grant-registry"
+
 # The relay never logs a query string, a capability, a path or a body.
 [vars]
 LOG_LEVEL = "metadata-only"
+
+# The token that the broker pushes with is a secret, not a variable:
+#   wrangler secret put GITHUB_TOKEN

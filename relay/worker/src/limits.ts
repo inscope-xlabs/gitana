@@ -71,6 +71,8 @@ export const ROUTES = {
   HEALTH: '/gitana/health',
   DEVICE_CONNECT: '/gitana/device/v1/connect',
   NAVIGATION: '/gitana/nav/v1/s',
+  BROKER_GRANT: '/gitana/broker/v1/grant',
+  BROKER_WRITE: '/gitana/broker/v1/write',
 } as const;
 
 /** Header names used by the relay. */

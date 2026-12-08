@@ -11,6 +11,7 @@
  */
 
 import { DeviceSession } from './device-session';
+import { handleBrokerGrant, handleBrokerWrite } from './broker';
 import { noStoreHeaders, relayErrorResponse } from './errors';
 import { checkNavigationRequest } from './form';
 import { HEADERS, INTERNAL_HEADERS, LIMITS, ROUTES } from './limits';
@@ -39,6 +40,8 @@ export default {
       if (url.pathname === ROUTES.HEALTH) return handleHealth(request);
       if (url.pathname === ROUTES.DEVICE_CONNECT) return await handleDeviceConnect(request, env);
       if (url.pathname === ROUTES.NAVIGATION) return await handleNavigation(request, url, env);
+      if (url.pathname === ROUTES.BROKER_GRANT) return await handleBrokerGrant(request, env);
+      if (url.pathname === ROUTES.BROKER_WRITE) return await handleBrokerWrite(request, env);
       emitLog({ event: 'route_not_found', method: request.method, status: 404, errorCode: 'NOT_FOUND' });
       return relayErrorResponse('NOT_FOUND', 'No such route');
     } catch {
