@@ -29,6 +29,16 @@ android {
 
   buildFeatures { compose = true }
 
+  // The normative schemas of POC v3.1 live beside the documents that publish them, under
+  // docs/build-branch/v3.1/schemas. The module packages that directory, so the device
+  // validates against the very documents that the repository publishes and the two can
+  // never drift apart.
+  sourceSets {
+    getByName("main") {
+      resources.srcDir(rootProject.file("docs/build-branch/v3.1/schemas"))
+    }
+  }
+
   // Robolectric needs the merged resources of this module to resolve the module own R class.
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }
