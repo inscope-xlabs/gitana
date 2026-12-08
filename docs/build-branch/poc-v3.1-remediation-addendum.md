@@ -1,6 +1,7 @@
 # POC v3.1 Addendum — Phased Dossier, Response and Delivery Branch Model
 
-**Document status:** Review draft  
+**Document status:** Implementation ready, stage by stage. A phase may start once the open issues in §18 that block it are closed.  
+**Implementation status:** The v3.1 branch model is not yet implemented.  
 **Version:** 3.1  
 **Supersedes:** POC v3 addendum only where this document explicitly corrects or extends it  
 **Scope:** Minimum end-to-end proof of concept for the dossier/response/delivery branch model  
@@ -11,7 +12,7 @@
 
 ## 0. Purpose and governing decisions
 
-This addendum corrects the POC v3 branch model and converts it into a phased, testable implementation plan. It preserves the architectural direction of v3 while resolving contradictions around dossier immutability, response writes, delivery modes, concurrent responses, credentials, provenance, validation and final PR materialization.
+This addendum corrects the POC v3 branch model and converts it into a phased, testable implementation plan. It preserves the architectural direction of v3 and corrects its rules on dossier immutability, response writes, delivery modes, concurrent responses, credentials, provenance, validation and final PR materialization. Decisions that remain open are listed in §18.
 
 The POC is successful only when it demonstrates both:
 
@@ -24,11 +25,19 @@ This is a POC specification, not a production-completeness claim. Production-sca
 
 From the user's perspective, Gitana remains an independent, self-contained, repository-based, worker-agnostic task execution unit. This addendum defines one controlled way to execute repository-associated work without making the agent the owner of the task definition or final delivery.
 
-### 0.2 Core invariants
+### 0.2 Relationship to the existing implementation
+
+The `bbranch` module implements an earlier model. It has one task branch per task, a Build Task Contract (BTC) 1.1 serialized as canonical JSON, task files under `.bbranch/tasks/<task-id>/`, and `structured_text_v1` and `unified_diff_v1` intake in which Gitana performs the repository write.
+
+The dossier, response and delivery branches, the `.build-branch/` namespace, gates F, R, T and P, and the sign-off and transfer records described here are new work. The existing flow remains in place until a phase of this addendum explicitly replaces part of it. v3.1 extends the existing Task Contract; it MUST NOT introduce a second contract model.
+
+### 0.3 Core invariants
+
+These are requirements to be met, not descriptions of current behaviour.
 
 1. **Dossier immutability:** Once frozen, the task dossier is immutable. No agent, operator workflow or merge operation may alter it in place.
 2. **Response isolation:** Each response is isolated from every other response and from task and delivery branches.
-3. **Least privilege:** An agent can write only to its one assigned response branch, using an authorization mechanism that actually enforces that restriction.
+3. **Least privilege:** An agent can write to no branch other than its one assigned response branch, using an authorization mechanism that actually enforces that restriction.
 4. **Trusted transfer:** Only the trusted Transfer/Delivery path may move accepted changes into the task's accumulated accepted-work state.
 5. **Delivery isolation:** The final PR is created by the Delivery Manager from accepted work only. Agents never create or update the delivery branch.
 6. **No dossier leakage:** No path or object from the reserved dossier namespace is introduced into the final PR.
@@ -53,7 +62,7 @@ The phases are intentionally ordered. Do not begin a later phase by silently ass
 | 5 | Delivery materialization and final PR | Delivery Manager creates a clean PR from accepted work | Final PR gate passes |
 | 6 | Adversarial, recovery and audit verification | Demonstrated rejection, traceability and recovery | Full acceptance suite passes |
 
-**POC mode restriction:** `unified_diff_v1` is the required first delivery mode. `structured_text_v1` is optional within the POC only if its manifest and path-mapping rules are completed before implementation. `workspace_edit_v1` is deferred; it MUST NOT be presented as supported by this POC.
+**POC mode restriction:** `unified_diff_v1` is the required first delivery mode. `structured_text_v1` is optional within the v3.1 flow (the existing envelope intake is unaffected) only if its manifest and path-mapping rules are completed before implementation. `workspace_edit_v1` is deferred; it MUST NOT be presented as supported by this POC.
 
 ---
 
@@ -230,7 +239,7 @@ response/<task-id>/<response-id>/
 └── <repository tree at issue_base_sha>
 ```
 
-The inherited dossier MUST match the frozen dossier identity. It is read-only by authorization and verified by hash at submission. File permissions in a local checkout are not a security boundary.
+The inherited dossier MUST match the frozen dossier identity. Permission to write a branch does not by itself protect paths inside it, so a change to the inherited dossier is prevented only where a trusted broker or server-side path rule performs that check; otherwise it is detected and rejected at submission (R2, R9). File permissions in a local checkout are not a security boundary.
 
 The agent may write only:
 
@@ -266,6 +275,8 @@ The POC MUST NOT claim that a token is branch-scoped unless the selected hosting
 
 Required controls:
 
+GitHub tokens are scoped to repositories and permissions, not to a single branch. The controls below therefore need additional enforcement (see V31-OI-03).
+
 1. Each agent assignment receives a distinct response identity.
 2. Each identity is authorized to update only its one exact response branch.
 3. The identity cannot push to task, delivery, main or another response branch.
@@ -283,7 +294,7 @@ The agent's read access to the repository and dossier MUST be separated from its
 - The agent can write to its assigned response branch and permitted roots.
 - Attempts to push to another response branch, task branch, delivery branch or main are rejected server-side.
 - Force-push and branch deletion attempts are rejected.
-- The agent cannot modify the inherited dossier through an authorized write operation.
+- A change to the inherited dossier is refused at write time or rejected at submission.
 
 ---
 
@@ -524,7 +535,7 @@ Trailers are searchable metadata only. P7 verifies them against trusted task, re
 
 ### 8.1 Contract schema outline
 
-The following is an illustrative shape, not a substitute for the normative schema file. Implementation MUST create and validate against a formal schema with required fields, types, bounds, enums, formats, and cross-field rules.
+The following is an illustrative shape, not a substitute for the normative schema file, which does not exist yet and is a Phase 0 deliverable. The zero budget values are placeholders and would fail the positive-value rule in §3.3. Implementation MUST create and validate against a formal schema with required fields, types, bounds, enums, formats, and cross-field rules.
 
 ```yaml
 schema_version: 3.1
@@ -793,7 +804,7 @@ Retries MUST be idempotent or produce a new, traceable attempt. A failed transfe
 
 ## 12. Component responsibilities
 
-The six-component decomposition remains intact. The table distinguishes primary ownership from supporting changes.
+The six-component decomposition of the v3 specification remains intact. These are logical responsibilities, not a claim that six modules exist in the code. The table distinguishes primary ownership from supporting changes.
 
 | Component | Primary responsibility in this addendum |
 |---|---|
@@ -960,7 +971,7 @@ Deferred does not mean ignored. Each item must remain visibly marked as unsuppor
 The implementation agent MUST:
 
 1. Implement the phases in order and report the exit evidence for each phase.
-2. Treat this addendum and the referenced normative schemas as the authority for the POC.
+2. Treat this addendum, and the normative schemas once Phase 0 has produced and approved them, as the authority for the POC.
 3. Stop and report any requirement that cannot be enforced by the selected Git host or credential mechanism.
 4. Never substitute local hooks, file modes, naming conventions or agent instructions for server-side authorization.
 5. Never treat commit trailers or agent-authored reports as trusted evidence.
@@ -993,3 +1004,25 @@ The task dossier is immutable after freeze. Agents work through individually aut
 The system does not trust an agent's branch name, commit trailers, report text or claim of completion as proof. It verifies authorization, ancestry, hashes, path scope, validation evidence and operator approval at the relevant trust boundary.
 
 The POC demonstrates success only when the legitimate workflow works and deliberately unauthorized operations fail for the expected, independently verifiable reasons.
+
+---
+
+## 18. Open issues
+
+Each issue MUST be closed before the phase in the **Blocks** column starts. Closing means recording the decision and its date in this table. The proposed defaults are suggestions and are not approved decisions. For Phase 0, V31-OI-01 and V31-OI-02 are part of the phase's own work: they block its exit, not its start.
+
+| ID | Open issue | Proposed default | Blocks | Status |
+|---|---|---|---|---|
+| V31-OI-01 | How v3.1 maps onto BTC 1.1: schema version, YAML (§2.3) against the existing canonical JSON, and digest compatibility | Extend BTC; keep canonical JSON as the hashed form | Phase 0 exit | Open |
+| V31-OI-02 | No normative schema, identifier syntax or canonicalization rule exists (§2.3, §8) | Write them as Phase 0 deliverables | Phase 0 exit | Open |
+| V31-OI-03 | Enforcing one-branch write access (§4.3) | A trusted push broker, for example on the Cloudflare relay | Phase 2 | Open |
+| V31-OI-04 | How an agent with no write access submits a patch response | Gitana writes the response branch from pasted or shared input and records the agent as unverified | Phase 2 | Open |
+| V31-OI-05 | Namespace and branch names: `.build-branch/` and `task/<task-id>` against the existing `.bbranch/` and task branches. The current default denied paths do not include `.build-branch/` | Adopt `.build-branch/` for v3.1 tasks and add it to the denied paths | Phase 1 | Open |
+| V31-OI-06 | Budget values and units (§3.3) | Set per category in the schema; count raw bytes, and define the token counter | Phase 1 | Open |
+| V31-OI-07 | Where trusted records, locks and sign-offs live, and how their integrity is protected (§3.1, §6.1) | A store behind the push broker | Phase 1 | Open |
+| V31-OI-08 | Secret scanner and version, and file size, type, binary, symlink and submodule limits (§3.5 F10, §5.6) | Reject binaries, symlinks and submodules; choose the scanner in Phase 0 | Phase 1 | Open |
+| V31-OI-09 | Where isolated patch application and build or test checks run (§5.5) | In-memory application in Gitana; build and tests in CI | Phase 3 | Open |
+| V31-OI-10 | Operator authentication for sign-off (§6.1) | GitHub identity verified by the trusted store | Phase 4 | Open |
+| V31-OI-11 | Dependency model: terminal states, output identity and whether `blocks` is kept (§6.4) | Keep `requires` only | Phase 4 | Open |
+| V31-OI-12 | Stale-`main` policy (§7.2) | Strict-base | Phase 5 | Open |
+| V31-OI-13 | Retention periods (§10.4) | Decide finite periods per record type | Phase 6 | Open |
