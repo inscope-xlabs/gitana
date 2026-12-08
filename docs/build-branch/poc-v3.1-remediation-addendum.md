@@ -932,11 +932,18 @@ marked.
 
 ### Phase 3 — Submission
 
-- [ ] `unified_diff_v1` completes end to end.
-- [ ] Response gate R1–R10 passes for a valid response.
-- [ ] Malicious paths, forged provenance, dossier changes and invalid artifacts are rejected.
-- [ ] Submitted response SHA is immutable and recorded.
-- [ ] `workspace_edit_v1` is not claimed as supported.
+- [x] `unified_diff_v1` completes end to end.
+- [x] Response gate R1–R10 passes for a valid response.
+- [x] Malicious paths, forged provenance, dossier changes and invalid artifacts are rejected.
+- [x] Submitted response SHA is immutable and recorded.
+- [x] `workspace_edit_v1` is not claimed as supported.
+
+### Phase 3 — Delivery modes
+
+The only mode that the POC enables is `unified_diff_v1`. `structured_text_v1` stays
+disabled, because its manifest schema and its path mapping rules are not approved, and
+`workspace_edit_v1` stays deferred: the contract schema refuses it, so it cannot be
+declared by a task.
 
 ### Phase 4 — Sign-off and transfer
 
@@ -1033,6 +1040,13 @@ Each issue MUST be closed before the phase in the **Blocks** column starts. Clos
 
 **Operator allocation (2026-12-08):** the operator authorised the execution of this plan with sensible defaults where a decision was needed to keep the code moving. The defaults of the table below are therefore approved decisions from that date, each recorded with the date and the place that carries it. A default that a later phase shows to be wrong is revised by a new row, not by a silent change.
 
+**Execution record:** the phases are delivered as one pull request each, each branch on the
+branch of the phase before it, so that they merge in the order of the table: phase 1
+(PR #81), phase 2 (PR #82), phase 3 (PR #83). The integration guide of every phase is in
+`bbranch/docs/integration/`. The live proof of the adversarial tests A1 to A4 waits for
+the deployment of the broker, which the sandbox cannot do; the checks of section 14 that
+depend on it stay open and say so.
+
 | ID | Open issue | Proposed default | Blocks | Status |
 |---|---|---|---|---|
 | V31-OI-01 | How v3.1 maps onto BTC 1.1: schema version, YAML (§2.3) against the existing canonical JSON, and digest compatibility | Extend BTC; keep canonical JSON as the hashed form | Phase 0 exit | Closed (2026-12-07): Extend `BuildTaskContract` as `contract.name = "build-task"`, `contract.version = "1.2"` (`delivery.mode = "pull_request"`, `delivery.transport` restricted to `unified_diff_v1`); YAML 1.2 Core JSON-compatible subset is permitted for authoring, while canonical JSON UTF-8 bytes remain the sole hashed representation (`contract_sha`, `dossier_manifest_sha`), preserving BTC 1.1 digest compatibility. See [`v3.1/phase-0-contract-and-baseline-spec.md`](v3.1/phase-0-contract-and-baseline-spec.md). |
@@ -1043,7 +1057,7 @@ Each issue MUST be closed before the phase in the **Blocks** column starts. Clos
 | V31-OI-06 | Budget values and units (§3.3) | Set per category in the schema; count raw bytes, and define the token counter (concrete defaults and `ceil(utf8_bytes / 4)` counter proposed in `v3.1/phase-0-contract-and-baseline-spec.md` §9.1) | Phase 1 | Closed (2026-12-08): Byte budgets count raw octets, `context_entries_max` counts the entries of the manifest, and `handoff_tokens` counts the pinned counter `ceil(utf8_bytes / 4)`. The default values are those of section 9.1 of the Phase 0 specification and live in `Budgets.DEFAULT`; they satisfy every inequality of section 5.2. The measured content is never taken from the declared sizes. |
 | V31-OI-07 | Where trusted records, locks and sign-offs live, and how their integrity is protected (§3.1, §6.1) | A store behind the push broker | Phase 1 | Closed (2026-12-08): The trusted records of Phase 1 live in an on-device append-only store whose records form a hash chain: every record carries the hash of the record before it, and a removed or a changed record is detected by `verifyChain()`. The store behind the push broker takes over from Phase 2, when the broker exists; the locks and the sign-off records move with it, because both are written by the trusted transfer path of Phase 4. |
 | V31-OI-08 | Secret scanner and version, and file size, type, binary, symlink and submodule limits (§3.5 F10, §5.6) | Reject binaries, symlinks and submodules; `gitleaks@8.24.2` + Android preflight scanner and limits proposed in `v3.1/phase-0-contract-and-baseline-spec.md` §9.2 | Phase 1 | Closed (2026-12-08): The authoritative scanner is `gitleaks@v8.24.2` in the trusted validation runner, with `--no-git`, `--redact` and the default ruleset; an exit code other than zero or a missing binary fails the gate closed. The on-device pre-flight scanner is `gitana-secret-preflight@1` (`SecretPreflight`), which refuses the obvious credentials before the dossier leaves the device. Binaries, symlinks (mode 120000) and submodules (mode 160000) are refused, an individual patch is capped at 2097152 bytes and a patch set at 40 distinct paths. |
-| V31-OI-09 | Where isolated patch application and build or test checks run (§5.5) | In-memory application in Gitana; build and tests in CI | Phase 3 | Open |
+| V31-OI-09 | Where isolated patch application and build or test checks run (§5.5) | In-memory application in Gitana; build and tests in CI | Phase 3 | Closed (2026-12-08): The patch of a response is applied in memory by Gitana, against the tree of the revision that the response is based on (`InMemoryPatchApplier`), and the result is inspected by the gate before anything is transferred. The build and the acceptance checks run in CI, as the CI job of the repository does; the gate proves that the patch applies and that the result is authorised, and it does not compile the result itself. |
 | V31-OI-10 | Operator authentication for sign-off (§6.1) | GitHub identity verified by the trusted store | Phase 4 | Open |
 | V31-OI-11 | Dependency model: terminal states, output identity and whether `blocks` is kept (§6.4) | Keep `requires` only | Phase 4 | Open |
 | V31-OI-12 | Stale-`main` policy (§7.2) | Strict-base | Phase 5 | Open |
