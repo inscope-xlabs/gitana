@@ -108,6 +108,13 @@ fun ReviewStep(
                 value = draft.repository,
                 modifier = Modifier.testTag("bbranch_setup_review_repository"),
             )
+            if (draft.description.isNotBlank()) {
+                SetupLabelledValue(
+                    label = stringResource(R.string.bbranch_setup_review_description),
+                    value = draft.description,
+                    modifier = Modifier.testTag("bbranch_setup_review_description"),
+                )
+            }
             SetupLabelledValue(
                 label = stringResource(R.string.bbranch_setup_review_branch),
                 value = contract.repository.branch,

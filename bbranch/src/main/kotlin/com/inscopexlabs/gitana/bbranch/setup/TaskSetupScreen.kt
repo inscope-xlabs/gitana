@@ -166,6 +166,7 @@ fun TaskSetupScreen(
                 issues = TaskSetupValidation.issuesIn(state.issues, SetupStep.TASK),
                 onTitleChanged = viewModel::onTitleChanged,
                 onObjectiveChanged = viewModel::onObjectiveChanged,
+                onDescriptionChanged = viewModel::onDescriptionChanged,
                 onTemplateApplied = viewModel::applyTemplate,
                 onCopyFromDraft = viewModel::copyFromDraft,
                 onCriterionAdded = viewModel::onSuccessCriterionAdded,

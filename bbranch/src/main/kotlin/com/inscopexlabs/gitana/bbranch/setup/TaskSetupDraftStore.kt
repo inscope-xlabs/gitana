@@ -135,6 +135,7 @@ object TaskSetupDraftCodec {
         "repository" to draft.repository.toJson(),
         "title" to draft.title.toJson(),
         "objective" to draft.objective.toJson(),
+        "description" to draft.description.toJson(),
         "success_criteria" to draft.successCriteria.toJson(),
         "deliverables" to jsonArray(
             draft.deliverables.map { deliverable ->
@@ -193,6 +194,7 @@ object TaskSetupDraftCodec {
             repository = root.string("repository").orEmpty(),
             title = root.string("title").orEmpty(),
             objective = root.string("objective").orEmpty(),
+            description = root.string("description").orEmpty(),
             successCriteria = root.array("success_criteria")?.mapNotNull { it.asString() }.orEmpty(),
             deliverables = root.array("deliverables")?.mapNotNull { item ->
                 val deliverable = item.asObject() ?: return@mapNotNull null

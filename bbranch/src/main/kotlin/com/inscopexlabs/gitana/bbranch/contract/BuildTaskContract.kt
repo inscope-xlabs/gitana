@@ -48,6 +48,7 @@ data class ContractBlock(
  * @property attempt the number of the attempt, one for the first run.
  * @property title the short title of the task.
  * @property objective what the agent has to do.
+ * @property description the guided description of the task: requirements, constraints and context.
  * @property successCriteria the statements that the operator confirms at the collection.
  */
 data class TaskBlock(
@@ -56,6 +57,7 @@ data class TaskBlock(
     val attempt: Int,
     val title: String,
     val objective: String,
+    val description: String = "",
     val successCriteria: List<String>,
 )
 
@@ -256,6 +258,7 @@ data class BuildTaskContract(
             "attempt" to task.attempt.toJson(),
             "title" to task.title.toJson(),
             "objective" to task.objective.toJson(),
+            "description" to task.description.toJson(),
             "success_criteria" to task.successCriteria.toJson(),
         ),
         "repository" to jsonObject(
@@ -444,6 +447,7 @@ data class BuildTaskContract(
                     attempt = taskBlock.long("attempt")?.toInt() ?: 1,
                     title = taskBlock.string("title").orEmpty(),
                     objective = taskBlock.string("objective").orEmpty(),
+                    description = taskBlock.string("description").orEmpty(),
                     successCriteria = taskBlock.array("success_criteria")?.mapNotNull { it.asString() }.orEmpty(),
                 ),
                 repository = RepositoryBlock(

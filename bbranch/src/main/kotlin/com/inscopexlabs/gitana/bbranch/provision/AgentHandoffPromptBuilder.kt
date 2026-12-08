@@ -43,6 +43,12 @@ object AgentHandoffPromptBuilder {
         lines += ""
         lines += contract.task.objective
         lines += ""
+        if (contract.task.description.isNotBlank()) {
+            lines += "## Description"
+            lines += ""
+            lines += contract.task.description
+            lines += ""
+        }
         lines += "## Where the work goes"
         lines += ""
         lines += "- Repository: " + contract.repository.repository
@@ -106,6 +112,10 @@ object AgentHandoffPromptBuilder {
         lines += ""
         lines += contract.task.objective
         lines += ""
+        if (contract.task.description.isNotBlank()) {
+            lines += contract.task.description
+            lines += ""
+        }
         lines += "Reply with the envelope below and with nothing else. Do not add a greeting," +
             " an explanation or a code fence around it."
         lines += ""
@@ -179,6 +189,12 @@ object AgentHandoffPromptBuilder {
         lines += ""
         lines += contract.task.objective
         lines += ""
+        if (contract.task.description.isNotBlank()) {
+            lines += "## Description"
+            lines += ""
+            lines += contract.task.description
+            lines += ""
+        }
         lines += "## Task binding and pinned baseline"
         lines += ""
         lines += "- Task ID: " + contract.task.taskId

@@ -27,7 +27,8 @@ import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraft
 import com.inscopexlabs.gitana.bbranch.setup.TaskTemplate
 
 /**
- * The second step of the wizard: the title, the objective, the template and the checklist.
+ * The second step of the wizard: the title, the objective, the description, the template
+ * and the checklist.
  */
 @Composable
 fun TaskStep(
@@ -37,6 +38,7 @@ fun TaskStep(
     issues: List<SetupIssue>,
     onTitleChanged: (String) -> Unit,
     onObjectiveChanged: (String) -> Unit,
+    onDescriptionChanged: (String) -> Unit,
     onTemplateApplied: (String) -> Unit,
     onCopyFromDraft: (String) -> Unit,
     onCriterionAdded: (String) -> Unit,
@@ -76,6 +78,16 @@ fun TaskStep(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("bbranch_setup_objective_field"),
+            )
+            OutlinedTextField(
+                value = draft.description,
+                onValueChange = onDescriptionChanged,
+                label = { Text(stringResource(R.string.bbranch_setup_task_description_label)) },
+                supportingText = { Text(stringResource(R.string.bbranch_setup_task_description_help)) },
+                minLines = 4,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bbranch_setup_task_description_field"),
             )
         }
 

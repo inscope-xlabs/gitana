@@ -343,6 +343,9 @@ class TaskSetupViewModel(
     /** Records the objective the operator typed. */
     fun onObjectiveChanged(value: String) = update { it.copy(objective = value) }
 
+    /** Records the guided description of the task (requirements, constraints, context). */
+    fun onDescriptionChanged(value: String) = update { it.copy(description = value) }
+
     /** Records the time the agent may take. */
     fun onExecutionDurationChanged(value: String) = update { draft ->
         val seconds = value.trim().toIntOrNull() ?: draft.executionMaxDurationSeconds
@@ -420,6 +423,7 @@ class TaskSetupViewModel(
                     repository = source.repository,
                     title = source.title,
                     objective = source.objective,
+                    description = source.description,
                     successCriteria = source.successCriteria,
                     deliverables = source.deliverables,
                     inputs = source.inputs,
