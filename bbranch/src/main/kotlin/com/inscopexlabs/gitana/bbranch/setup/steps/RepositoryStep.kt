@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +46,7 @@ import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraft
  * bottom sheet that lists them, fills the field from an entry and removes entries. The
  * field itself stays freely editable.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RepositoryStep(
     draft: TaskSetupDraft,

@@ -2,6 +2,7 @@ package com.inscopexlabs.gitana.bbranch.setup
 
 import com.inscopexlabs.gitana.bbranch.contract.Json
 import com.inscopexlabs.gitana.bbranch.contract.JsonValue
+import com.inscopexlabs.gitana.bbranch.contract.array
 import com.inscopexlabs.gitana.bbranch.contract.asObject
 import com.inscopexlabs.gitana.bbranch.contract.jsonArray
 import com.inscopexlabs.gitana.bbranch.contract.jsonObject
@@ -107,7 +108,7 @@ class FileRepositoryHistoryStore(
             .filter { it.repository != name }
             .sortedByDescending { it.lastUsedAtMillis }
             .take(capacity - 1)
-        writeEntries(RepositoryHistoryEntry(name, clock()) + kept)
+        writeEntries(listOf(RepositoryHistoryEntry(name, clock())) + kept)
     }
 
     override suspend fun delete(repository: String) = withContext(dispatcher) {
