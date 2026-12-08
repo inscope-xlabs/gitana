@@ -83,6 +83,11 @@
     <string name="bbranch_setup_test_connection">Test connection</string>
     <string name="bbranch_setup_token_missing">No token yet. Paste one to check the repository.</string>
     <string name="bbranch_setup_last_repository">The last repository is remembered. The token is not.</string>
+    <string name="bbranch_setup_repository_history_open">Repository history</string>
+    <string name="bbranch_setup_repository_history_title">Previous repositories</string>
+    <string name="bbranch_setup_repository_history_empty">No repository has been used yet.</string>
+    <string name="bbranch_setup_repository_history_delete">Remove from the history</string>
+    <string name="bbranch_setup_repository_history_help">Pick a repository to fill the field, or type a new one above.</string>
 
     <string name="bbranch_setup_title_label">Title of the task</string>
     <string name="bbranch_setup_objective_label">What should the agent achieve?</string>

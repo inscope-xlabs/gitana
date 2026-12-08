@@ -131,6 +131,7 @@ data class SetupFailure(
  * @property issues the problems of the draft, each one pointing at the step that owns it.
  * @property drafts the drafts that are stored, for the list on the home screen.
  * @property templates the templates that the operator can start from.
+ * @property repositoryHistory the repositories the operator used before, most recent first.
  * @property access the result of the last connection check.
  * @property busy true while an operation is running.
  * @property notice what the last successful operation did.
@@ -155,6 +156,7 @@ data class TaskSetupUiState(
     val issues: List<SetupIssue> = emptyList(),
     val drafts: List<DraftSummary> = emptyList(),
     val templates: List<TaskTemplate> = emptyList(),
+    val repositoryHistory: List<RepositoryHistoryEntry> = emptyList(),
     val access: RepositoryAccess? = null,
     val busy: Boolean = false,
     val notice: SetupNotice? = null,
@@ -205,6 +207,7 @@ class TaskSetupViewModel(
     private val draftStore: TaskSetupDraftStore,
     private val publishedStore: PublishedContractStore,
     private val templateStore: TemplateStore,
+    private val repositoryHistory: RepositoryHistoryStore? = null,
     private val gitHub: BBranchGitHubPort,
     private val tokenSource: GitHubTokenSource,
     private val identity: TaskIdentityGenerator,
@@ -282,7 +285,16 @@ class TaskSetupViewModel(
                 return@launch
             }
             val existing = draftId?.let { id -> draftStore.load(id) }
-            val draft = existing ?: newDraft()
+            val base = existing ?: newDraft()
+            // A new task starts with the repository the operator used last, so that the
+            // first step of the wizard is already filled for the common case. The token
+            // is never remembered (spec v3, section 8.7), so the field stays freely
+            // editable and a resumed draft is never overwritten.
+            val draft = if (existing == null && base.repository.isBlank()) {
+                lastUsedRepository()?.let { base.copy(repository = it) } ?: base
+            } else {
+                base
+            }
             val published = publishedStore.load(draft.id)
             // The saved step belongs to the draft it was saved for. A new draft starts at
             // the first step, whatever step the previous task ended on.
@@ -336,6 +348,26 @@ class TaskSetupViewModel(
 
     /** Records the repository the operator typed, in the owner/name form. */
     fun onRepositoryChanged(value: String) = update { it.copy(repository = value) }
+
+    /** Fills the repository field from an entry of the history. */
+    fun onRepositorySelected(repository: String) = update { it.copy(repository = repository) }
+
+    /** Removes one entry of the repository history. The draft itself is not touched. */
+    fun onHistoryEntryDeleted(repository: String) {
+        val store = repositoryHistory ?: return
+        viewModelScope.launch {
+            runCatching { store.delete(repository) }
+                .onFailure { failure ->
+                    report(
+                        SetupFailure(
+                            "HISTORY_NOT_DELETED",
+                            "The repository could not be removed from the history: " + failure.message,
+                        ),
+                    )
+                }
+            refreshLists()
+        }
+    }
 
     /** Records the title the operator typed. */
     fun onTitleChanged(value: String) = update { it.copy(title = value) }
@@ -1431,6 +1463,11 @@ class TaskSetupViewModel(
             report(SetupFailure("STEP_BLOCKED", "Fix the problems of this step before you go on."))
             return
         }
+        // Leaving the first step is the moment the repository was used deliberately, so
+        // the wizard remembers it for the next task.
+        if (state.step == SetupStep.REPOSITORY) {
+            recordRepository(state.draft)
+        }
         goTo(target)
     }
 
@@ -1487,8 +1524,39 @@ class TaskSetupViewModel(
     private suspend fun refreshLists() {
         val drafts = runCatching { draftStore.list() }.getOrDefault(emptyList())
         val templates = runCatching { templateStore.list() }.getOrDefault(emptyList())
-        _state.value = _state.value.copy(drafts = drafts, templates = templates)
+        val history = repositoryHistory
+            ?.let { store -> runCatching { store.list() }.getOrDefault(emptyList()) }
+            ?: emptyList()
+        _state.value = _state.value.copy(drafts = drafts, templates = templates, repositoryHistory = history)
     }
+
+    /**
+     * Remembers the repository of the draft for the next task, when it is a readable
+     * owner/name pair.
+     */
+    private fun recordRepository(draft: TaskSetupDraft) {
+        val store = repositoryHistory ?: return
+        val reference = draft.repositoryRef ?: return
+        viewModelScope.launch {
+            runCatching { store.record(reference.first + "/" + reference.second) }
+                .onFailure { failure ->
+                    report(
+                        SetupFailure(
+                            "HISTORY_NOT_SAVED",
+                            "The repository could not be remembered: " + failure.message,
+                        ),
+                    )
+                }
+            refreshLists()
+        }
+    }
+
+    /** The repository the operator used last, when the history holds one. */
+    private suspend fun lastUsedRepository(): String? =
+        repositoryHistory
+            ?.let { store -> runCatching { store.list() }.getOrNull() }
+            ?.firstOrNull()
+            ?.repository
 
     private fun report(failure: SetupFailure) {
         _state.value = _state.value.copy(failure = failure)

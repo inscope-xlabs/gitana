@@ -15,9 +15,11 @@ import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
 import com.inscopexlabs.gitana.bbranch.provision.FileOperationJournal
 import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
 import com.inscopexlabs.gitana.bbranch.setup.FilePublishedContractStore
+import com.inscopexlabs.gitana.bbranch.setup.FileRepositoryHistoryStore
 import com.inscopexlabs.gitana.bbranch.setup.FileTaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.setup.FileTemplateStore
 import com.inscopexlabs.gitana.bbranch.setup.PublishedContractStore
+import com.inscopexlabs.gitana.bbranch.setup.RepositoryHistoryStore
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupViewModel
 import com.inscopexlabs.gitana.bbranch.setup.TemplateStore
@@ -101,6 +103,11 @@ class BuildBranchGraph(
         dispatcher = dispatcher,
     )
 
+    private val repositoryHistory: RepositoryHistoryStore = FileRepositoryHistoryStore(
+        rootDirectory = File(appContext.filesDir, "bbranch"),
+        dispatcher = dispatcher,
+    )
+
     private val journal: OperationJournal = FileOperationJournal(
         rootDirectory = File(appContext.filesDir, "bbranch"),
         dispatcher = dispatcher,
@@ -167,6 +174,7 @@ class BuildBranchGraph(
         draftStore = drafts,
         publishedStore = publishedContracts,
         templateStore = templates,
+        repositoryHistory = repositoryHistory,
         gitHub = gitHub,
         tokenSource = tokenSource,
         identity = identity,
