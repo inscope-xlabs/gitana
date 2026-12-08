@@ -890,7 +890,7 @@ The POC is accepted only when all mandatory phases have passed.
 
 ### Phase 0 — Baseline
 
-- [ ] Contract schema and canonicalization rules are versioned.
+- [x] Contract schema and canonicalization rules are versioned.
 - [ ] Repository identity and task base SHA are recorded.
 - [ ] Hashes are reproducible.
 
@@ -1013,8 +1013,8 @@ Each issue MUST be closed before the phase in the **Blocks** column starts. Clos
 
 | ID | Open issue | Proposed default | Blocks | Status |
 |---|---|---|---|---|
-| V31-OI-01 | How v3.1 maps onto BTC 1.1: schema version, YAML (§2.3) against the existing canonical JSON, and digest compatibility | Extend BTC; keep canonical JSON as the hashed form | Phase 0 exit | Open |
-| V31-OI-02 | No normative schema, identifier syntax or canonicalization rule exists (§2.3, §8) | Write them as Phase 0 deliverables | Phase 0 exit | Open |
+| V31-OI-01 | How v3.1 maps onto BTC 1.1: schema version, YAML (§2.3) against the existing canonical JSON, and digest compatibility | Extend BTC; keep canonical JSON as the hashed form | Phase 0 exit | Closed (2026-12-07): Extend `BuildTaskContract` as `contract.name = "build-task"`, `contract.version = "1.2"` (`delivery.mode = "pull_request"`, `delivery.transport` restricted to `unified_diff_v1`); YAML 1.2 Core JSON-compatible subset is permitted for authoring, while canonical JSON UTF-8 bytes remain the sole hashed representation (`contract_sha`, `dossier_manifest_sha`), preserving BTC 1.1 digest compatibility. See [`v3.1/phase-0-contract-and-baseline-spec.md`](v3.1/phase-0-contract-and-baseline-spec.md). |
+| V31-OI-02 | No normative schema, identifier syntax or canonicalization rule exists (§2.3, §8) | Write them as Phase 0 deliverables | Phase 0 exit | Closed (2026-12-07): Normative Draft 2020-12 JSON Schemas (`btc-1.2-v3.1.schema.json`, `context-manifest-v1.schema.json`, `exit-report-v1.schema.json`, `task-baseline-record-v1.schema.json`), bounded identifier regexes, safe YAML parsing rules, canonical JSON byte rules, and path/symlink normalization rules published in [`v3.1/phase-0-contract-and-baseline-spec.md`](v3.1/phase-0-contract-and-baseline-spec.md) and [`v3.1/schemas/`](v3.1/schemas/). |
 | V31-OI-03 | Enforcing one-branch write access (§4.3) | A trusted push broker, for example on the Cloudflare relay | Phase 2 | Open |
 | V31-OI-04 | How an agent with no write access submits a patch response | Gitana writes the response branch from pasted or shared input and records the agent as unverified | Phase 2 | Open |
 | V31-OI-05 | Namespace and branch names: `.build-branch/` and `task/<task-id>` against the existing `.bbranch/` and task branches. The current default denied paths do not include `.build-branch/` | Adopt `.build-branch/` for v3.1 tasks and add it to the denied paths | Phase 1 | Open |

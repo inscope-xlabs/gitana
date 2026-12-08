@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inscopexlabs.com/schemas/build-branch/exit-report-v1.schema.json",
+  "title": "Build Branch Response Exit Report v1",
+  "description": "Normative schema for .build-branch/response/reports/exit.yaml (reports_schema: exit-report/v1). Treated as untrusted agent-reported metadata until independently verified.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "report_version",
+    "task_id",
+    "response_id",
+    "assignment_id",
+    "contract_sha",
+    "issue_base_sha",
+    "transport",
+    "status",
+    "deliverables",
+    "summary",
+    "generated_at"
+  ],
+  "properties": {
+    "report_version": {
+      "const": 1
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^task-[a-z0-9]{10,32}$"
+    },
+    "response_id": {
+      "type": "string",
+      "pattern": "^resp-[0-9]{4}-[a-z0-9]{8,16}$"
+    },
+    "assignment_id": {
+      "type": "string",
+      "pattern": "^asgn-[a-z0-9]{10,32}$"
+    },
+    "contract_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "issue_base_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "transport": {
+      "const": "unified_diff_v1"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "partial",
+        "blocked",
+        "failed"
+      ]
+    },
+    "deliverables": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "deliverable_path",
+          "sha256",
+          "size_bytes"
+        ],
+        "properties": {
+          "deliverable_path": {
+            "type": "string",
+            "minLength": 42,
+            "maxLength": 512,
+            "pattern": "^\\.build-branch/response/deliverables/(?!.*\\\\)(?!.*%)(?!.*:)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^\\u0000-\\u001F\\u007F]+\\.patch$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10485760
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "checks_claimed": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "outcome"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed",
+              "skipped",
+              "not_run"
+            ]
+          },
+          "details": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        }
+      }
+    },
+    "generated_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    }
+  }
+}

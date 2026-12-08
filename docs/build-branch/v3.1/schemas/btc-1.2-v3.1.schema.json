@@ -1,0 +1,834 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inscopexlabs.com/schemas/build-branch/btc-1.2-v3.1.schema.json",
+  "title": "Build Task Contract (BTC) v1.2 — POC v3.1 Profile",
+  "description": "Normative schema for a POC v3.1 Build Task Contract extending BTC 1.1 with immutable dossier boundaries, category budgets, dependency graph, context self-containment, and acceptance invariants.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "task",
+    "repository",
+    "policy",
+    "execution",
+    "delivery",
+    "budgets",
+    "dossier",
+    "context",
+    "acceptance"
+  ],
+  "properties": {
+    "contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "created_by",
+        "created_at"
+      ],
+      "properties": {
+        "name": {
+          "const": "build-task"
+        },
+        "version": {
+          "const": "1.2"
+        },
+        "created_by": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "created_at": {
+          "$ref": "#/$defs/utcTimestamp"
+        },
+        "supersedes_task_id": {
+          "$ref": "#/$defs/taskId"
+        },
+        "supersedes_contract_sha": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "title",
+        "objective",
+        "description",
+        "success_criteria"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "#/$defs/taskId"
+        },
+        "execution_id": {
+          "$ref": "#/$defs/executionId"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "objective": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 16000
+        },
+        "success_criteria": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        }
+      }
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "repository",
+        "repository_id",
+        "branch",
+        "base_sha",
+        "template_revision"
+      ],
+      "properties": {
+        "provider": {
+          "const": "github"
+        },
+        "repository": {
+          "$ref": "#/$defs/repositorySlug"
+        },
+        "repository_id": {
+          "$ref": "#/$defs/repositoryId"
+        },
+        "branch": {
+          "type": "string",
+          "pattern": "^task/task-[a-z0-9]{10,32}$",
+          "maxLength": 255
+        },
+        "base_sha": {
+          "$ref": "#/$defs/gitSha"
+        },
+        "target_branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^[A-Za-z0-9._/-]+$"
+        },
+        "template_revision": {
+          "type": "string",
+          "pattern": "^build-branch-dossier/3\\.1(\\.[0-9]+)?$",
+          "maxLength": 64
+        }
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "path",
+          "media_type",
+          "trust",
+          "digest"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/scopedItemId"
+          },
+          "path": {
+            "$ref": "#/$defs/dossierContextFilePath"
+          },
+          "media_type": {
+            "$ref": "#/$defs/mediaType"
+          },
+          "trust": {
+            "const": "untrusted"
+          },
+          "digest": {
+            "$ref": "#/$defs/sha256"
+          }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approved_write_paths",
+        "denied_paths",
+        "protected_actions"
+      ],
+      "properties": {
+        "approved_write_paths": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/repoRelativePathOrDir"
+          }
+        },
+        "denied_paths": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true,
+          "contains": {
+            "const": ".build-branch/"
+          },
+          "items": {
+            "$ref": "#/$defs/repoRelativePathOrDir"
+          }
+        },
+        "protected_actions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "merge",
+              "bypass_checks",
+              "change_policy",
+              "delete_protected_branch",
+              "force_push",
+              "modify_dossier",
+              "create_delivery_pr"
+            ]
+          }
+        },
+        "allow_delete": {
+          "type": "boolean"
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_duration_seconds",
+        "max_attempts"
+      ],
+      "properties": {
+        "max_duration_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400
+        },
+        "max_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      }
+    },
+    "delivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "transport",
+        "reports_schema",
+        "required_artifacts",
+        "limits",
+        "archive_before_cleanup"
+      ],
+      "properties": {
+        "mode": {
+          "const": "pull_request"
+        },
+        "transport": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "allowed",
+            "preferred",
+            "fallback_order"
+          ],
+          "properties": {
+            "allowed": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "const": "unified_diff_v1"
+              }
+            },
+            "preferred": {
+              "const": "unified_diff_v1"
+            },
+            "fallback_order": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "const": "unified_diff_v1"
+              }
+            }
+          }
+        },
+        "deliverables_schema": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+/v[0-9]+(\\.[0-9]+)?$",
+          "maxLength": 64
+        },
+        "reports_schema": {
+          "const": "exit-report/v1"
+        },
+        "required_artifacts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "media_type",
+              "required"
+            ],
+            "properties": {
+              "path": {
+                "$ref": "#/$defs/repoRelativeFilePath"
+              },
+              "media_type": {
+                "$ref": "#/$defs/mediaType"
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "encoding": {
+                "type": "string",
+                "enum": [
+                  "utf-8"
+                ]
+              },
+              "validation": {
+                "type": "array",
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9-]+(@[0-9]+)?$",
+                  "maxLength": 64
+                }
+              },
+              "max_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10485760
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 1024
+              }
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max_total_bytes",
+            "max_patch_bytes",
+            "max_patch_files"
+          ],
+          "properties": {
+            "max_total_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 52428800
+            },
+            "max_patch_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10485760
+            },
+            "max_patch_files": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        },
+        "archive_before_cleanup": {
+          "const": true
+        }
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requires"
+      ],
+      "properties": {
+        "requires": {
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/taskId"
+          }
+        },
+        "blocks": {
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/taskId"
+          }
+        }
+      }
+    },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dossier_bytes_total",
+        "spec_bytes",
+        "instructions_bytes",
+        "policy_bytes",
+        "invariants_bytes",
+        "context_bytes_total",
+        "context_entry_bytes_max",
+        "context_entries_max",
+        "handoff_tokens",
+        "handoff_bytes_max",
+        "report_bytes_max",
+        "deliverables_bytes"
+      ],
+      "properties": {
+        "dossier_bytes_total": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 52428800
+        },
+        "spec_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10485760
+        },
+        "instructions_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2097152
+        },
+        "policy_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2097152
+        },
+        "invariants_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10485760
+        },
+        "context_bytes_total": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20971520
+        },
+        "context_entry_bytes_max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5242880
+        },
+        "context_entries_max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "handoff_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200000
+        },
+        "handoff_bytes_max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2097152
+        },
+        "report_bytes_max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "deliverables_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 52428800
+        }
+      }
+    },
+    "dossier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "categories"
+      ],
+      "properties": {
+        "namespace": {
+          "const": ".build-branch/dossier/"
+        },
+        "categories": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "spec",
+            "invariants_checkable",
+            "invariants_prose",
+            "instructions",
+            "policy",
+            "context"
+          ],
+          "properties": {
+            "spec": {
+              "$ref": "#/$defs/optionalCategoryDecl"
+            },
+            "invariants_checkable": {
+              "$ref": "#/$defs/emptyableCategoryDecl"
+            },
+            "invariants_prose": {
+              "$ref": "#/$defs/optionalCategoryDecl"
+            },
+            "instructions": {
+              "$ref": "#/$defs/requiredCategoryDecl"
+            },
+            "policy": {
+              "$ref": "#/$defs/requiredCategoryDecl"
+            },
+            "context": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "applicable",
+                    "not_applicable",
+                    "explicitly_empty"
+                  ]
+                },
+                "manifest_path": {
+                  "const": ".build-branch/dossier/context/MANIFEST.yaml"
+                }
+              },
+              "if": {
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "applicable"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "manifest_path"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "self_contained"
+      ],
+      "properties": {
+        "self_contained": {
+          "type": "boolean"
+        }
+      }
+    },
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checkable_invariants",
+        "criteria",
+        "target_paths"
+      ],
+      "properties": {
+        "checkable_invariants": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "path",
+              "version"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/scopedItemId"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 44,
+                "pattern": "^\\.build-branch/dossier/invariants/checkable/(?!.*\\\\)(?!.*%)(?!.*:)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*/$)[^\\u0000-\\u001F\\u007F]+$",
+                "maxLength": 512
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$",
+                "maxLength": 32
+              },
+              "sha256": {
+                "$ref": "#/$defs/sha256"
+              }
+            }
+          }
+        },
+        "criteria": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "target_paths": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/repoRelativePathOrDir"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "taskId": {
+      "type": "string",
+      "pattern": "^task-[a-z0-9]{10,32}$"
+    },
+    "executionId": {
+      "type": "string",
+      "pattern": "^exec-[a-z0-9]{10,32}$"
+    },
+    "scopedItemId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]$"
+    },
+    "subjectId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,31}:[A-Za-z0-9._:@-]{1,128}$",
+      "maxLength": 160
+    },
+    "repositorySlug": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9._-]{1,100}$",
+      "maxLength": 201
+    },
+    "repositoryId": {
+      "type": "string",
+      "pattern": "^github:[1-9][0-9]{0,19}$",
+      "maxLength": 32
+    },
+    "gitSha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "utcTimestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "mediaType": {
+      "type": "string",
+      "pattern": "^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$",
+      "maxLength": 128
+    },
+    "repoRelativeFilePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^(?!/)(?!.*\\\\)(?!.*%)(?!.*:)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*/$)[^\\u0000-\\u001F\\u007F]+$"
+    },
+    "repoRelativePathOrDir": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^(?!/)(?!.*\\\\)(?!.*%)(?!.*:)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^\\u0000-\\u001F\\u007F]+$"
+    },
+    "dossierContextFilePath": {
+      "type": "string",
+      "minLength": 37,
+      "maxLength": 512,
+      "pattern": "^\\.build-branch/dossier/context/files/(?!.*\\\\)(?!.*%)(?!.*:)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*/$)[^\\u0000-\\u001F\\u007F]+$"
+    },
+    "dossierRelativeFilePath": {
+      "type": "string",
+      "minLength": 23,
+      "maxLength": 512,
+      "pattern": "^\\.build-branch/dossier/(?!.*\\\\)(?!.*%)(?!.*:)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*/$)[^\\u0000-\\u001F\\u007F]+$"
+    },
+    "requiredCategoryDecl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "files"
+      ],
+      "properties": {
+        "status": {
+          "const": "applicable"
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/dossierRelativeFilePath"
+          }
+        }
+      }
+    },
+    "optionalCategoryDecl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "applicable",
+            "not_applicable"
+          ]
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/dossierRelativeFilePath"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "applicable"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "files": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    "emptyableCategoryDecl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "applicable",
+            "not_applicable",
+            "explicitly_empty"
+          ]
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/dossierRelativeFilePath"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "applicable"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "files": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  }
+}

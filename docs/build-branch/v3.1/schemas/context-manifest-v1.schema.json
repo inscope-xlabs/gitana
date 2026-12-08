@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inscopexlabs.com/schemas/build-branch/context-manifest-v1.schema.json",
+  "title": "Build Branch Dossier Context Manifest v1",
+  "description": "Normative schema for .build-branch/dossier/context/MANIFEST.yaml in POC v3.1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_version",
+    "entries"
+  ],
+  "properties": {
+    "manifest_version": {
+      "const": 1
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/contextEntry"
+      }
+    }
+  },
+  "$defs": {
+    "contextEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "resolution",
+        "required",
+        "rationale"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "file",
+            "ref"
+          ]
+        },
+        "resolution": {
+          "type": "string",
+          "enum": [
+            "captured",
+            "unstable",
+            "unresolved",
+            "not_required"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "path": {
+          "$ref": "#/$defs/contextFilesPath"
+        },
+        "captured_path": {
+          "$ref": "#/$defs/contextFilesPath"
+        },
+        "uri": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 2048,
+          "pattern": "^https://[^\\s\\u0000-\\u001F\\u007F]+$"
+        },
+        "resolved_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5242880
+        },
+        "media_type": {
+          "type": "string",
+          "pattern": "^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$",
+          "maxLength": 128
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "kind",
+              "resolution"
+            ],
+            "properties": {
+              "kind": {
+                "const": "file"
+              },
+              "resolution": {
+                "const": "captured"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "path",
+              "sha256",
+              "size_bytes"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind",
+              "resolution"
+            ],
+            "properties": {
+              "kind": {
+                "const": "ref"
+              },
+              "resolution": {
+                "const": "captured"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "uri",
+              "resolved_at",
+              "captured_path",
+              "sha256",
+              "size_bytes"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "ref"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "uri"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "resolution"
+            ],
+            "properties": {
+              "resolution": {
+                "enum": [
+                  "unstable",
+                  "unresolved"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "sha256"
+                  ]
+                },
+                {
+                  "required": [
+                    "captured_path"
+                  ]
+                },
+                {
+                  "required": [
+                    "resolved_at"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "resolution"
+            ],
+            "properties": {
+              "resolution": {
+                "const": "not_required"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "required": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "contextFilesPath": {
+      "type": "string",
+      "minLength": 37,
+      "maxLength": 512,
+      "pattern": "^\\.build-branch/dossier/context/files/(?!.*\\\\)(?!.*%)(?!.*:)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*/$)[^\\u0000-\\u001F\\u007F]+$"
+    }
+  }
+}

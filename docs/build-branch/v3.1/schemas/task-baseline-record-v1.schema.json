@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inscopexlabs.com/schemas/build-branch/task-baseline-record-v1.schema.json",
+  "title": "Build Branch Task Creation & Baseline Record v1",
+  "description": "Normative schema for the immutable trusted baseline record created at task creation and freeze (POC v3.1 §2.2, §3.5 F2).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_version",
+    "task_id",
+    "repository_id",
+    "repository",
+    "base_sha",
+    "contract_schema_version",
+    "contract_sha",
+    "dossier_manifest_sha",
+    "created_by",
+    "created_at",
+    "state"
+  ],
+  "properties": {
+    "record_version": {
+      "const": 1
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^task-[a-z0-9]{10,32}$"
+    },
+    "repository_id": {
+      "type": "string",
+      "pattern": "^github:[1-9][0-9]{0,19}$",
+      "maxLength": 32
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9._-]{1,100}$",
+      "maxLength": 201
+    },
+    "base_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "contract_schema_version": {
+      "const": "1.2"
+    },
+    "contract_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "dossier_manifest_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "dossier_tree_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "task_branch": {
+      "type": "string",
+      "pattern": "^task/task-[a-z0-9]{10,32}$",
+      "maxLength": 255
+    },
+    "created_by": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,31}:[A-Za-z0-9._:@-]{1,128}$",
+      "maxLength": 160
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "frozen_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "frozen",
+        "active",
+        "collecting",
+        "delivering",
+        "complete",
+        "aborted"
+      ]
+    }
+  }
+}
