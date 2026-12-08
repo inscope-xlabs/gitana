@@ -13,6 +13,10 @@ export interface Env {
   DEVICE_REGISTRY: KVNamespace;
   /** Capability hash to device id and expiry. Never a capability value. */
   CAPABILITY_REGISTRY: KVNamespace;
+  /** The grant of every response that the broker enforces. */
+  GRANT_REGISTRY: KVNamespace;
+  /** The token that the broker pushes with. A response never holds it. */
+  GITHUB_TOKEN?: string;
 }
 
 /** Relay envelope types (`schemas/relay-envelope.v1.json`). */

@@ -898,19 +898,37 @@ The POC is accepted only when all mandatory phases have passed.
 
 ### Phase 1 — Dossier
 
-- [ ] Dossier layout matches the immutable namespace model.
-- [ ] Freeze gate F1–F10 passes for a valid task.
-- [ ] Invalid budgets, context hashes, paths and invariants fail closed.
-- [ ] Handoff is deterministically rendered and hashed.
-- [ ] Post-freeze dossier mutation is rejected or detected.
+- [x] Dossier layout matches the immutable namespace model.
+- [x] Freeze gate F1–F10 passes for a valid task.
+- [x] Invalid budgets, context hashes, paths and invariants fail closed.
+- [x] Handoff is deterministically rendered and hashed.
+- [x] Post-freeze dossier mutation is rejected or detected.
+
+### Phase 1 — Baseline
+
+The implementation of the baseline landed with phase 1, as the Phase 0 specification
+planned: the contract of the task, the canonical bytes and the digests, the inventory of
+the dossier, the identity of the tree and the trusted baseline record are all written by
+the module now.
+
+- [x] Repository identity and task base SHA are recorded.
+- [x] Hashes are reproducible.
 
 ### Phase 2 — Response isolation
 
-- [ ] Response is created from its recorded issue base.
-- [ ] Agent can read required dossier content.
-- [ ] Agent can write only to its assigned response branch.
+- [x] Response is created from its recorded issue base.
+- [x] Agent can read required dossier content.
+- [x] Agent can write only to its assigned response branch.
 - [ ] Unauthorized branch pushes, force-push and deletion are rejected server-side.
 - [ ] Agent cannot modify task, delivery, main or another response branch.
+
+The two open checks wait for one thing only: the deployment of the broker. The rules are
+in place on the device and in the broker, and the tests of both prove that a write that
+leaves the grant is refused and never reaches the provider. What is missing is the
+deployment, so that the provider itself refuses the write. The sandbox holds no Cloudflare
+account, so the operator has to run `wrangler secret put GITHUB_TOKEN`, to create the
+`GRANT_REGISTRY` namespace and to deploy the worker before these two checks can be
+marked.
 
 ### Phase 3 — Submission
 
@@ -1019,8 +1037,8 @@ Each issue MUST be closed before the phase in the **Blocks** column starts. Clos
 |---|---|---|---|---|
 | V31-OI-01 | How v3.1 maps onto BTC 1.1: schema version, YAML (§2.3) against the existing canonical JSON, and digest compatibility | Extend BTC; keep canonical JSON as the hashed form | Phase 0 exit | Closed (2026-12-07): Extend `BuildTaskContract` as `contract.name = "build-task"`, `contract.version = "1.2"` (`delivery.mode = "pull_request"`, `delivery.transport` restricted to `unified_diff_v1`); YAML 1.2 Core JSON-compatible subset is permitted for authoring, while canonical JSON UTF-8 bytes remain the sole hashed representation (`contract_sha`, `dossier_manifest_sha`), preserving BTC 1.1 digest compatibility. See [`v3.1/phase-0-contract-and-baseline-spec.md`](v3.1/phase-0-contract-and-baseline-spec.md). |
 | V31-OI-02 | No normative schema, identifier syntax or canonicalization rule exists (§2.3, §8) | Write them as Phase 0 deliverables | Phase 0 exit | Closed (2026-12-07): Normative Draft 2020-12 JSON Schemas (`btc-1.2-v3.1.schema.json`, `context-manifest-v1.schema.json`, `exit-report-v1.schema.json`, `task-baseline-record-v1.schema.json`), bounded identifier regexes, safe YAML parsing rules, canonical JSON byte rules, and path/symlink normalization rules published in [`v3.1/phase-0-contract-and-baseline-spec.md`](v3.1/phase-0-contract-and-baseline-spec.md) and [`v3.1/schemas/`](v3.1/schemas/). |
-| V31-OI-03 | Enforcing one-branch write access (§4.3) | A trusted push broker, for example on the Cloudflare relay | Phase 2 | Open |
-| V31-OI-04 | How an agent with no write access submits a patch response | Gitana writes the response branch from pasted or shared input and records the agent as unverified | Phase 2 | Open |
+| V31-OI-03 | Enforcing one-branch write access (§4.3) | A trusted push broker, for example on the Cloudflare relay | Phase 2 | Closed (2026-12-08): A trusted push broker on the Cloudflare relay. The broker holds the grant of every response in its own registry, decides every write against that grant, and pushes with its own token; a response never holds a token that could write to the repository. The rules are a pure function of the grant and of the write, so the device (`BrokerPolicy.kt`), the broker (`relay/worker/src/broker.ts`) and the tests of both decide the same way. **Limitation:** the broker is not deployed, because the sandbox holds no Cloudflare account, so the live proof of the adversarial tests A1 to A4 is still open. The operator has to run `wrangler secret put GITHUB_TOKEN` and to create the `GRANT_REGISTRY` namespace before the broker serves a real write. |
+| V31-OI-04 | How an agent with no write access submits a patch response | Gitana writes the response branch from pasted or shared input and records the agent as unverified | Phase 2 | Closed (2026-12-08): Gitana writes the branch of the response from the input that the agent handed over (`ResponseIntake`) and records that the agent was not verified (`Build-Branch-Agent-Verified: false`). The intake still refuses a response that writes outside the roots of the response and a response that changed the inherited dossier, and it still checks the response against the recorded issue base, so an unverified agent changes nothing of the trust chain. |
 | V31-OI-05 | Namespace and branch names: `.build-branch/` and `task/<task-id>` against the existing `.bbranch/` and task branches. The current default denied paths do not include `.build-branch/` | Adopt `.build-branch/` for v3.1 tasks and add it to the denied paths | Phase 1 | Closed (2026-12-08): The v3.1 namespace is `.build-branch/` and it is denied. The four mandatory prefixes (`.git/`, `.github/workflows/`, `.bbranch/`, `.build-branch/`) are the defaults of every v3.1 task and the contract schema refuses a policy that misses one of them. The defaults live in `V31.DENIED_PATHS`; BTC 1.1 keeps its own three prefixes, so the base POC is unchanged. See `bbranch/docs/integration/10-v3.1-phase-1-dossier-freeze.md` section 4. |
 | V31-OI-06 | Budget values and units (§3.3) | Set per category in the schema; count raw bytes, and define the token counter (concrete defaults and `ceil(utf8_bytes / 4)` counter proposed in `v3.1/phase-0-contract-and-baseline-spec.md` §9.1) | Phase 1 | Closed (2026-12-08): Byte budgets count raw octets, `context_entries_max` counts the entries of the manifest, and `handoff_tokens` counts the pinned counter `ceil(utf8_bytes / 4)`. The default values are those of section 9.1 of the Phase 0 specification and live in `Budgets.DEFAULT`; they satisfy every inequality of section 5.2. The measured content is never taken from the declared sizes. |
 | V31-OI-07 | Where trusted records, locks and sign-offs live, and how their integrity is protected (§3.1, §6.1) | A store behind the push broker | Phase 1 | Closed (2026-12-08): The trusted records of Phase 1 live in an on-device append-only store whose records form a hash chain: every record carries the hash of the record before it, and a removed or a changed record is detected by `verifyChain()`. The store behind the push broker takes over from Phase 2, when the broker exists; the locks and the sign-off records move with it, because both are written by the trusted transfer path of Phase 4. |
