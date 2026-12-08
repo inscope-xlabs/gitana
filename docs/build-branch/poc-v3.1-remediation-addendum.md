@@ -947,13 +947,21 @@ declared by a task.
 
 ### Phase 4 — Sign-off and transfer
 
-- [ ] Authenticated operator sign-off binds to the exact response SHA.
-- [ ] Transfer includes only accepted, validated deliverables.
-- [ ] Reports are not automatically promoted into context.
-- [ ] Dossier identity remains unchanged.
-- [ ] Two non-conflicting responses transfer successfully.
-- [ ] An induced conflict is recorded and routed for explicit resolution.
-- [ ] Stale but valid issue-base responses are handled through revalidation, not incorrectly rejected solely for being stale.
+- [x] Authenticated operator sign-off binds to the exact response SHA.
+- [x] Transfer includes only accepted, validated deliverables.
+- [x] Reports are not automatically promoted into context.
+- [x] Dossier identity remains unchanged.
+- [x] Two non-conflicting responses transfer successfully.
+- [x] An induced conflict is recorded and routed for explicit resolution.
+- [x] Stale but valid issue-base responses are handled through revalidation, not incorrectly rejected solely for being stale.
+
+The transfer takes the lock of the task, reads the head of the task branch and applies
+the accepted patches to that head in a copy of the tree: the isolated worktree of the POC
+is a tree in memory, as the decision of V31-OI-09 already decided for the validation of
+the response. A patch that does not apply is a conflict, and the conflict is recorded
+and routed for an explicit resolution; it is never resolved by the machine. The commit
+writes the accepted content and the trusted ledger of the task in one step, and the
+branch of the response is never merged into the branch of the task.
 
 ### Phase 5 — Delivery
 
@@ -1042,10 +1050,10 @@ Each issue MUST be closed before the phase in the **Blocks** column starts. Clos
 
 **Execution record:** the phases are delivered as one pull request each, each branch on the
 branch of the phase before it, so that they merge in the order of the table: phase 1
-(PR #81), phase 2 (PR #82), phase 3 (PR #83). The integration guide of every phase is in
-`bbranch/docs/integration/`. The live proof of the adversarial tests A1 to A4 waits for
-the deployment of the broker, which the sandbox cannot do; the checks of section 14 that
-depend on it stay open and say so.
+(PR #81), phase 2 (PR #82), phase 3 (PR #83), phase 4 (PR #84). The integration guide of
+every phase is in `bbranch/docs/integration/`. The live proof of the adversarial tests
+A1 to A4 waits for the deployment of the broker, which the sandbox cannot do; the checks
+of section 14 that depend on it stay open and say so.
 
 | ID | Open issue | Proposed default | Blocks | Status |
 |---|---|---|---|---|
@@ -1058,7 +1066,7 @@ depend on it stay open and say so.
 | V31-OI-07 | Where trusted records, locks and sign-offs live, and how their integrity is protected (§3.1, §6.1) | A store behind the push broker | Phase 1 | Closed (2026-12-08): The trusted records of Phase 1 live in an on-device append-only store whose records form a hash chain: every record carries the hash of the record before it, and a removed or a changed record is detected by `verifyChain()`. The store behind the push broker takes over from Phase 2, when the broker exists; the locks and the sign-off records move with it, because both are written by the trusted transfer path of Phase 4. |
 | V31-OI-08 | Secret scanner and version, and file size, type, binary, symlink and submodule limits (§3.5 F10, §5.6) | Reject binaries, symlinks and submodules; `gitleaks@8.24.2` + Android preflight scanner and limits proposed in `v3.1/phase-0-contract-and-baseline-spec.md` §9.2 | Phase 1 | Closed (2026-12-08): The authoritative scanner is `gitleaks@v8.24.2` in the trusted validation runner, with `--no-git`, `--redact` and the default ruleset; an exit code other than zero or a missing binary fails the gate closed. The on-device pre-flight scanner is `gitana-secret-preflight@1` (`SecretPreflight`), which refuses the obvious credentials before the dossier leaves the device. Binaries, symlinks (mode 120000) and submodules (mode 160000) are refused, an individual patch is capped at 2097152 bytes and a patch set at 40 distinct paths. |
 | V31-OI-09 | Where isolated patch application and build or test checks run (§5.5) | In-memory application in Gitana; build and tests in CI | Phase 3 | Closed (2026-12-08): The patch of a response is applied in memory by Gitana, against the tree of the revision that the response is based on (`InMemoryPatchApplier`), and the result is inspected by the gate before anything is transferred. The build and the acceptance checks run in CI, as the CI job of the repository does; the gate proves that the patch applies and that the result is authorised, and it does not compile the result itself. |
-| V31-OI-10 | Operator authentication for sign-off (§6.1) | GitHub identity verified by the trusted store | Phase 4 | Open |
-| V31-OI-11 | Dependency model: terminal states, output identity and whether `blocks` is kept (§6.4) | Keep `requires` only | Phase 4 | Open |
+| V31-OI-10 | Operator authentication for sign-off (§6.1) | GitHub identity verified by the trusted store | Phase 4 | Closed (2026-12-08): The identity of the operator is verified by the provider and the result is written into the trusted record store as a record of its own. The sign-off names that record, so a name in a trailer is never proof of an authorisation. The sign-off binds to the exact commit that carries the response, and it is refused when the commit, the contract, the dossier or the validation record do not agree with it. The authorisation half is the directory of the operators: an operator that is not in the directory may sign nothing, and a rejection needs a reason. |
+| V31-OI-11 | Dependency model: terminal states, output identity and whether `blocks` is kept (§6.4) | Keep `requires` only | Phase 4 | Closed (2026-12-08): The dependency model keeps the required tasks only. The blocked tasks are not a supported mechanism: a contract that declares them is refused rather than half honoured, a task that requires itself is refused, and the graph of the tasks has to be acyclic. The allowed terminal state of a dependency is `complete` alone; a dependency that failed, that was aborted, that was rejected or that was superseded is terminal but not allowed, and a dependency that is still running is not terminal. The output identity of a dependency is the commit that carries its accepted work together with the trusted record of the transfer that accepted it; a dependency that is complete but whose output is not available may not be used. The dependencies may not change after the freeze, and the cross repository dependencies are not supported. |
 | V31-OI-12 | Stale-`main` policy (§7.2) | Strict-base | Phase 5 | Open |
 | V31-OI-13 | Retention periods (§10.4) | Decide finite periods per record type | Phase 6 | Open |
