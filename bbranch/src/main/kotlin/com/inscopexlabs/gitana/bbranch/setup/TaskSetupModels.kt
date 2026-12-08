@@ -11,7 +11,7 @@ enum class SetupStep {
     /** The repository and the token of the operator. */
     REPOSITORY,
 
-    /** The title, the objective, the template and the success criteria of the task. */
+    /** The title, the objective, the description, the template and the success criteria of the task. */
     TASK,
 
     /** The list of the files the task has to deliver. */
@@ -125,6 +125,7 @@ data class DraftInput(
  * @property repository the repository in the owner/name form.
  * @property title the short title of the task.
  * @property objective what the agent has to achieve.
+ * @property description the guided description of the task: requirements, constraints and context.
  * @property successCriteria the checklist that the operator confirms at the end.
  * @property deliverables the files the task has to deliver.
  * @property inputs the small files the operator attached.
@@ -148,6 +149,7 @@ data class TaskSetupDraft(
     val repository: String = "",
     val title: String = "",
     val objective: String = "",
+    val description: String = "",
     val successCriteria: List<String> = emptyList(),
     val deliverables: List<DraftDeliverable> = emptyList(),
     val inputs: List<DraftInput> = emptyList(),

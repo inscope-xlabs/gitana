@@ -91,6 +91,8 @@
 
     <string name="bbranch_setup_title_label">Title of the task</string>
     <string name="bbranch_setup_objective_label">What should the agent achieve?</string>
+    <string name="bbranch_setup_task_description_label">Task description</string>
+    <string name="bbranch_setup_task_description_help">Requirements, constraints and context for the agent. Optional.</string>
     <string name="bbranch_setup_template_heading">Start from a template</string>
     <string name="bbranch_setup_template_single_document">Single document</string>
     <string name="bbranch_setup_template_source_file_and_config">Source file + config</string>
@@ -150,6 +152,7 @@
     <string name="bbranch_setup_delivery_outputs_only">Outputs only</string>
     <string name="bbranch_setup_delivery_pull_request">Pull request</string>
 
+    <string name="bbranch_setup_review_description">Description</string>
     <string name="bbranch_setup_review_repository">Repository</string>
     <string name="bbranch_setup_review_branch">Branch</string>
     <string name="bbranch_setup_review_files">Files</string>

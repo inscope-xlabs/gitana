@@ -51,6 +51,7 @@ object TaskSetupContractBuilder {
                 attempt = 1,
                 title = draft.title.trim(),
                 objective = draft.objective.trim(),
+                description = draft.description.trim(),
                 successCriteria = draft.successCriteria.map { it.trim() }.filter { it.isNotEmpty() },
             ),
             repository = RepositoryBlock(
