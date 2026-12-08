@@ -14,7 +14,6 @@
     "issue_base_sha",
     "transport",
     "status",
-    "deliverables",
     "summary",
     "generated_at"
   ],
@@ -56,15 +55,13 @@
     },
     "deliverables": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 0,
       "maxItems": 200,
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "deliverable_path",
-          "sha256",
-          "size_bytes"
+          "deliverable_path"
         ],
         "properties": {
           "deliverable_path": {
@@ -73,14 +70,9 @@
             "maxLength": 512,
             "pattern": "^\\.build-branch/response/deliverables/(?!.*\\\\)(?!.*%)(?!.*:)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^\\u0000-\\u001F\\u007F]+\\.patch$"
           },
-          "sha256": {
+          "description": {
             "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
-          },
-          "size_bytes": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 10485760
+            "maxLength": 512
           }
         }
       }
@@ -125,6 +117,29 @@
     "generated_at": {
       "type": "string",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    }
+  },
+  "if": {
+    "required": [
+      "status"
+    ],
+    "properties": {
+      "status": {
+        "enum": [
+          "complete",
+          "partial"
+        ]
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "deliverables"
+    ],
+    "properties": {
+      "deliverables": {
+        "minItems": 1
+      }
     }
   }
 }

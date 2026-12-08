@@ -12,6 +12,7 @@
     "policy",
     "execution",
     "delivery",
+    "dependencies",
     "budgets",
     "dossier",
     "context",
@@ -190,12 +191,31 @@
         },
         "denied_paths": {
           "type": "array",
-          "minItems": 1,
+          "minItems": 4,
           "maxItems": 200,
           "uniqueItems": true,
-          "contains": {
-            "const": ".build-branch/"
-          },
+          "allOf": [
+            {
+              "contains": {
+                "const": ".git/"
+              }
+            },
+            {
+              "contains": {
+                "const": ".github/workflows/"
+              }
+            },
+            {
+              "contains": {
+                "const": ".bbranch/"
+              }
+            },
+            {
+              "contains": {
+                "const": ".build-branch/"
+              }
+            }
+          ],
           "items": {
             "$ref": "#/$defs/repoRelativePathOrDir"
           }
@@ -555,6 +575,25 @@
                 "required": [
                   "manifest_path"
                 ]
+              },
+              "else": {
+                "if": {
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "const": "not_applicable"
+                    }
+                  }
+                },
+                "then": {
+                  "not": {
+                    "required": [
+                      "manifest_path"
+                    ]
+                  }
+                }
               }
             }
           }
@@ -656,7 +695,7 @@
     },
     "repositorySlug": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9._-]{1,100}$",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/(?!\\.\\.?$)(?!.*\\.git$)[A-Za-z0-9._-]{1,100}$",
       "maxLength": 201
     },
     "repositoryId": {
@@ -705,6 +744,28 @@
       "maxLength": 512,
       "pattern": "^\\.build-branch/dossier/(?!.*\\\\)(?!.*%)(?!.*:)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*/$)[^\\u0000-\\u001F\\u007F]+$"
     },
+    "dossierFileRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "size_bytes"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/dossierRelativeFilePath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10485760
+        }
+      }
+    },
     "requiredCategoryDecl": {
       "type": "object",
       "additionalProperties": false,
@@ -720,9 +781,8 @@
           "type": "array",
           "minItems": 1,
           "maxItems": 100,
-          "uniqueItems": true,
           "items": {
-            "$ref": "#/$defs/dossierRelativeFilePath"
+            "$ref": "#/$defs/dossierFileRef"
           }
         }
       }
@@ -744,9 +804,8 @@
         "files": {
           "type": "array",
           "maxItems": 100,
-          "uniqueItems": true,
           "items": {
-            "$ref": "#/$defs/dossierRelativeFilePath"
+            "$ref": "#/$defs/dossierFileRef"
           }
         }
       },
@@ -796,9 +855,8 @@
         "files": {
           "type": "array",
           "maxItems": 100,
-          "uniqueItems": true,
           "items": {
-            "$ref": "#/$defs/dossierRelativeFilePath"
+            "$ref": "#/$defs/dossierFileRef"
           }
         }
       },

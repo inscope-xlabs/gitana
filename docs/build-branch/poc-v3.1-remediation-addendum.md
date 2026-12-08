@@ -535,7 +535,9 @@ Trailers are searchable metadata only. P7 verifies them against trusted task, re
 
 ### 8.1 Contract schema outline
 
-The following is an illustrative shape, not a substitute for the normative schema file, which does not exist yet and is a Phase 0 deliverable. The zero budget values are placeholders and would fail the positive-value rule in §3.3. Implementation MUST create and validate against a formal schema with required fields, types, bounds, enums, formats, and cross-field rules.
+The normative Phase 0 contract schema is published at [`v3.1/schemas/btc-1.2-v3.1.schema.json`](v3.1/schemas/btc-1.2-v3.1.schema.json) and specified alongside its BTC 1.1 → 1.2 block mapping, canonicalization rules, and cross-field constraints in [`v3.1/phase-0-contract-and-baseline-spec.md`](v3.1/phase-0-contract-and-baseline-spec.md) (companion schemas: [`context-manifest-v1.schema.json`](v3.1/schemas/context-manifest-v1.schema.json), [`exit-report-v1.schema.json`](v3.1/schemas/exit-report-v1.schema.json), and [`task-baseline-record-v1.schema.json`](v3.1/schemas/task-baseline-record-v1.schema.json)).
+
+The snippet below is the original pre-Phase-0 illustrative outline retained for traceability only; the zero budget values are placeholders and fail the positive-value rule in §3.3. Implementation MUST validate against the normative Phase 0 schemas and cross-field rules.
 
 ```yaml
 schema_version: 3.1
@@ -1018,9 +1020,9 @@ Each issue MUST be closed before the phase in the **Blocks** column starts. Clos
 | V31-OI-03 | Enforcing one-branch write access (§4.3) | A trusted push broker, for example on the Cloudflare relay | Phase 2 | Open |
 | V31-OI-04 | How an agent with no write access submits a patch response | Gitana writes the response branch from pasted or shared input and records the agent as unverified | Phase 2 | Open |
 | V31-OI-05 | Namespace and branch names: `.build-branch/` and `task/<task-id>` against the existing `.bbranch/` and task branches. The current default denied paths do not include `.build-branch/` | Adopt `.build-branch/` for v3.1 tasks and add it to the denied paths | Phase 1 | Open |
-| V31-OI-06 | Budget values and units (§3.3) | Set per category in the schema; count raw bytes, and define the token counter | Phase 1 | Open |
+| V31-OI-06 | Budget values and units (§3.3) | Set per category in the schema; count raw bytes, and define the token counter (concrete defaults and `ceil(utf8_bytes / 4)` counter proposed in `v3.1/phase-0-contract-and-baseline-spec.md` §9.1) | Phase 1 | Open |
 | V31-OI-07 | Where trusted records, locks and sign-offs live, and how their integrity is protected (§3.1, §6.1) | A store behind the push broker | Phase 1 | Open |
-| V31-OI-08 | Secret scanner and version, and file size, type, binary, symlink and submodule limits (§3.5 F10, §5.6) | Reject binaries, symlinks and submodules; choose the scanner in Phase 0 | Phase 1 | Open |
+| V31-OI-08 | Secret scanner and version, and file size, type, binary, symlink and submodule limits (§3.5 F10, §5.6) | Reject binaries, symlinks and submodules; `gitleaks@8.24.2` + Android preflight scanner and limits proposed in `v3.1/phase-0-contract-and-baseline-spec.md` §9.2 | Phase 1 | Open |
 | V31-OI-09 | Where isolated patch application and build or test checks run (§5.5) | In-memory application in Gitana; build and tests in CI | Phase 3 | Open |
 | V31-OI-10 | Operator authentication for sign-off (§6.1) | GitHub identity verified by the trusted store | Phase 4 | Open |
 | V31-OI-11 | Dependency model: terminal states, output identity and whether `blocks` is kept (§6.4) | Keep `requires` only | Phase 4 | Open |

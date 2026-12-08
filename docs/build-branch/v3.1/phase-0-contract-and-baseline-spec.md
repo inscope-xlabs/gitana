@@ -53,11 +53,11 @@ POC v3.1 extends `BuildTaskContract` (`contract.name = "build-task"`). It MUST N
 | `delivery.mode` (illustrative `"unified_diff_v1"`) | `delivery.mode: "pull_request"` + `delivery.transport.allowed: ["unified_diff_v1"]` | Resolves §8.1 vs `build-branch-v3-specification-extension-git-patch-delivery.md` §4.1: `mode` is PR vs outputs-only; `transport` is how changes arrive |
 | `delivery.deliverables_schema` | `delivery.deliverables_schema` | Optional for `unified_diff_v1`; MUST be present if a structured deliverable transport is ever enabled |
 | `delivery.reports_schema` | `delivery.reports_schema` (`"exit-report/v1"`) | Mandatory for every enabled mode/transport (§8.2) |
-| `dependencies.*` | `dependencies.requires`, `dependencies.blocks` (optional) | `requires` mandatory (may be `[]`); `blocks` optional pending `V31-OI-11` |
+| `dependencies.*` | `dependencies.requires`, `dependencies.blocks` (optional) | `dependencies` block and `requires` mandatory (may be `[]`); `blocks` optional pending `V31-OI-11` |
 | `budgets.*` | `budgets.*` | All 12 positive-integer budgets (§3.3) |
 | `context.self_contained` | `context.self_contained` + `dossier.categories.context` | Validator-derived; `contract.yaml` value cannot override Freeze Gate F6 |
 | `acceptance.*` | `acceptance.checkable_invariants`, `acceptance.criteria`, `acceptance.target_paths` | `acceptance.criteria` MUST match `task.success_criteria` |
-| Dossier layout & empty-dir rules (§3.4) | `dossier.namespace` + `dossier.categories.*` | Explicit category applicability declarations replace empty-directory inference |
+| Dossier layout & empty-dir rules (§3.4) | `dossier.namespace` + `dossier.categories.*` | Explicit category applicability declarations and per-file `{ path, sha256, size_bytes }` digests replace empty-directory inference |
 
 ### 2.3 Delivery Mode and Transport Restriction in POC v3.1
 
@@ -106,13 +106,14 @@ All identifiers MUST be ASCII-only (unless explicitly noted), bounded in length,
 | Task branch | Per task | `^task/task-[a-z0-9]{10,32}$` | 255 | `task/task-k9m2p4q7x1` |
 | Response branch | Per response | `^response/task-[a-z0-9]{10,32}/resp-[0-9]{4}-[a-z0-9]{8,16}$` | 255 | `response/task-k9m2p4q7x1/resp-0001-7f3a9c2e` |
 | Delivery branch | Per task | `^delivery/task-[a-z0-9]{10,32}$` | 255 | `delivery/task-k9m2p4q7x1` |
-| Context external `uri` | External reference | `^https://[^\s\u0000-\u001F\u007F]+$` (no userinfo, no fragment-only, no private/loopback IP literals) | 2048 | `https://example.invalid/spec` |
+| `Context external uri` | External reference | `^https://[^/?#@\s\u0000-\u001F\u007F]+(?:[/?#][^\s\u0000-\u001F\u007F]*)?$` (schema rejects non-HTTPS, URI userinfo `@` in authority, and common credential query parameters; validator additionally rejects private/loopback/link-local literal IPs and hosts) | 2048 | `https://example.invalid/spec` |
 
-### 3.1 Timestamp Rules
+### 3.1 Timestamp Rules & Schema vs. Validator Enforcement
 
 - Timestamps MUST use UTC RFC 3339 format ending in `Z` (uppercase).
 - Non-UTC offsets (`+00:00`, `-08:00`) MUST be rejected at validation boundaries.
-- Calendar dates and times MUST be valid (e.g., month `01..12`, valid day for month/leap year, hour `00..23`, minute `00..59`, second `00..59`).
+- **Schema vs. validator boundary:** The JSON Schema `pattern` enforces the `YYYY-MM-DDTHH:MM:SS(.fffffffff)?Z` syntax. Strict calendar validity (e.g., rejecting `2026-02-30T25:99:99Z`) MUST be enforced by the validator's RFC 3339 parser.
+- Similarly, JSON Schema enforces `repository` slug syntax (including no `.`, `..`, or `.git` suffix), `uri` scheme/no-userinfo/no-credential-param patterns, and structural bounds; semantic checks (such as NFC Unicode normalization, UTF-8 byte limits, private/loopback IP rejection, case-insensitive uniqueness, and cross-field rules) MUST be enforced by the validator (see §4.4 and §5.2).
 
 ---
 
@@ -161,32 +162,27 @@ Every digest (`contract_sha`, `dossier_manifest_sha`) MUST be computed over the 
 
 ### 4.3 Deterministic Handoff Canonicalization
 
-For `.build-branch/dossier/handoff/<agent-assignment-id>.md` and `.sha256` (used in Phase 1 Freeze Gate F9):
+For `.build-branch/dossier/handoff/<agent-assignment-id>.md` and `<agent-assignment-id>.sha256` (used in Phase 1 Freeze Gate F9):
 
 1. UTF-8 without BOM.
 2. LF (`\n`) line endings only (no `\r\n`).
 3. No trailing spaces/tabs on any line; file ends with exactly one trailing `\n`.
-4. `.sha256` stores `<64-hex-sha256>  <agent-assignment-id>.md\n` (or exact lowercase 64-hex digest verified against the exact UTF-8 bytes of `<agent-assignment-id>.md`).
+4. `<agent-assignment-id>.sha256` MUST use the single `sha256sum`-compatible format:
+   `<64-lowercase-hex-sha256>  <agent-assignment-id>.md\n`
+   (64 lowercase hex characters, exactly two ASCII spaces `0x20 0x20`, the exact basename `<agent-assignment-id>.md`, and a single trailing LF `\n`, UTF-8 without BOM; matching `^[0-9a-f]{64}  asgn-[a-z0-9]{10,32}\.md\n$`).
 
 ### 4.4 Path Normalization and Security Rules
 
 Matching and extending `PathPolicy.kt`:
 
 1. **Repository-relative POSIX paths only:** Forward slash `/` separator only. Backslash `\` MUST be rejected in canonical contracts, manifests, patches, and reports (never silently treated as valid inside a frozen artifact).
-2. **Length and depth limits:** Maximum 512 characters (and max 1024 UTF-8 bytes), max 64 path segments, max 255 UTF-8 bytes per segment.
+2. **Length and depth limits:** Maximum 512 characters and max 1024 UTF-8 bytes, max 64 path segments, max 255 UTF-8 bytes per segment. *(Note: JSON Schema `maxLength` checks character length `<= 512`; UTF-8 byte counts, segment counts, and per-segment byte bounds are enforced by `PathPolicy`/the validator.)*
 3. **Rejected forms (fail closed):**
-   - Empty or whitespace-only paths.
-   - Leading `/` (absolute paths).
-   - `..` or `.` segments anywhere in the path.
-   - Empty segments (`//`).
-   - NUL bytes (`\u0000`), C0 (`< 0x20`), DEL (`0x7F`), C1 control characters (`U+0080..U+009F`), `U+2028`, `U+2029`.
-   - Drive letters or Windows stream syntax (`:`).
-   - Percent-encoded characters (`%`).
-   - Non-NFC Unicode strings (`Normalizer.Form.NFC(path) != path` MUST be rejected rather than silently re-encoded).
-   - Trailing `/` on any field typed as a file path (trailing `/` is allowed only on directory roots in `policy.approved_write_paths`, `policy.denied_paths`, and `acceptance.target_paths`).
-4. **Case-insensitive collision detection:** Duplicate detection across deliverables, manifest file paths, and effective patch target paths MUST compare `canonical(path).lowercase(Locale.ROOT)`.
-5. **Directory containment:** Checking whether a file path lies inside an approved or denied directory root MUST compare **normalized path segments** (not raw string prefix): `docs-evil/a.md` is NOT inside `docs/`.
-6. **Symlinks and submodules:** Git tree modes `120000` (symlink) and `160000` (submodule/gitlink) MUST be rejected by default. If a symlink is ever inspected in a worktree or archive, its target MUST resolve inside the designated root (`dossier/` or repository root) and any escaping symlink MUST be rejected.
+   - Enforced by both JSON Schema patterns and `PathPolicy`: empty/blank paths, leading `/`, `\`, `..` or `.` segments, empty segments (`//`), control chars (`< 0x20`, `0x7F`), `:`, `%`, and trailing `/` on file-path fields.
+   - Enforced by `PathPolicy` / validator (NOT by JSON Schema regexes): C1 control characters (`U+0080..U+009F`), `U+2028`, `U+2029`, and non-NFC Unicode strings (`Normalizer.Form.NFC(path) != path` MUST be rejected rather than silently re-encoded).
+4. **Case-insensitive collision detection:** Enforced by the validator (`PathPolicy.duplicateKey`), NOT by JSON Schema `uniqueItems` (which checks exact string equality only). Duplicate detection across deliverables, dossier category files, manifest file paths, and effective patch target paths MUST compare `canonical(path).lowercase(Locale.ROOT)`.
+5. **Directory containment:** Enforced by `PathPolicy` / validator. Checking whether a file path lies inside an approved or denied directory root MUST compare **normalized path segments** (not raw string prefix): `docs-evil/a.md` is NOT inside `docs/`.
+6. **Symlinks and submodules:** Enforced by repository/patch validators (not JSON Schema). Git tree modes `120000` (symlink) and `160000` (submodule/gitlink) MUST be rejected by default. If a symlink is ever inspected in a worktree or archive, its target MUST resolve inside the designated root (`dossier/` or repository root) and any escaping symlink MUST be rejected.
 
 ---
 
@@ -215,33 +211,32 @@ All 12 fields in `budgets` MUST be integers `>= 1`. Declared sizes in manifests 
 
 ### 5.2 Normative Cross-Field Rules (Contract)
 
-Because JSON Schema Draft 2020-12 does not express cross-property arithmetic or set containment across distinct properties, the validator MUST enforce all of the following rules in addition to schema validation:
+JSON Schema Draft 2020-12 enforces field presence, types, `additionalProperties: false`, regex formats, and `policy.denied_paths` inclusion of all four mandatory prefixes (`".git/"`, `".github/workflows/"`, `".bbranch/"`, `".build-branch/"`). Because JSON Schema does not express cross-property arithmetic, string equality across fields, or segment-based path containment, the validator MUST enforce all of the following rules in addition to schema validation:
 
 1. **Branch binding:** `repository.branch` MUST equal `"task/" + task.task_id`.
-2. **Denied-paths baseline:** `policy.denied_paths` MUST contain all four mandatory protected prefixes: `".git/"`, `".github/workflows/"`, `".bbranch/"`, and `".build-branch/"`.
-3. **Deliverable path authorization:** Every `delivery.required_artifacts[i].path` MUST:
+2. **Deliverable path authorization:** Every `delivery.required_artifacts[i].path` MUST:
    - pass §4.4 path validation,
    - be unique under case-insensitive comparison (`lowercase`),
    - NOT match any entry in `policy.denied_paths`, and
    - lie within at least one entry of `policy.approved_write_paths` (segment-based containment).
-4. **Acceptance target path consistency:** Every path in `acceptance.target_paths` MUST lie within `policy.approved_write_paths` and MUST NOT match `policy.denied_paths`.
-5. **Criteria synchronization:** `acceptance.criteria` MUST equal `task.success_criteria` (same elements in the same order).
-6. **Budget consistency:**
+3. **Acceptance target path consistency:** Every path in `acceptance.target_paths` MUST lie within `policy.approved_write_paths` and MUST NOT match `policy.denied_paths`.
+4. **Criteria synchronization:** `acceptance.criteria` MUST equal `task.success_criteria` (same elements in the same order).
+5. **Budget consistency:**
    - `budgets.context_entry_bytes_max <= budgets.context_bytes_total`
    - Each of `spec_bytes`, `instructions_bytes`, `policy_bytes`, `invariants_bytes`, `context_bytes_total`, `handoff_bytes_max` MUST be `<= budgets.dossier_bytes_total`
    - `budgets.deliverables_bytes <= delivery.limits.max_total_bytes`
    - `delivery.limits.max_patch_bytes <= budgets.deliverables_bytes`
    - Every `delivery.required_artifacts[i].max_bytes` (when present) MUST be `<= budgets.deliverables_bytes`
    - The sum of `delivery.required_artifacts[i].max_bytes` (for entries where set) MUST be `<= delivery.limits.max_total_bytes`.
-7. **Dependency self-reference & overlap:**
+6. **Dependency self-reference & overlap:**
    - `task.task_id` MUST NOT appear in `dependencies.requires` or `dependencies.blocks`.
    - `dependencies.requires` and `dependencies.blocks` (if present) MUST be disjoint.
-8. **Supersession consistency:** If either `contract.supersedes_task_id` or `contract.supersedes_contract_sha` is present, BOTH MUST be present and `contract.supersedes_task_id != task.task_id`.
-9. **Dossier category & invariant alignment:**
-   - Every `acceptance.checkable_invariants[i].path` MUST be listed in `dossier.categories.invariants_checkable.files`.
+7. **Supersession consistency:** If either `contract.supersedes_task_id` or `contract.supersedes_contract_sha` is present, BOTH MUST be present and `contract.supersedes_task_id != task.task_id`.
+8. **Dossier category & invariant alignment:**
+   - Every `acceptance.checkable_invariants[i].path` MUST appear in `dossier.categories.invariants_checkable.files[].path` (and if `checkable_invariants[i].sha256` is present, it MUST match that file's `sha256`).
    - If `acceptance.checkable_invariants` is non-empty, `dossier.categories.invariants_checkable.status` MUST be `"applicable"`.
    - Every `inputs[i].path` MUST appear as a `"captured"` `"file"` entry in `MANIFEST.yaml` with matching `sha256` (`digest`), and `dossier.categories.context.status` MUST be `"applicable"`.
-   - All file paths across `dossier.categories.*` MUST have no case-insensitive duplicates and MUST reside in their respective category subdirectory (`spec/`, `invariants/checkable/`, `invariants/prose/`, `instructions/`, `policy/`).
+   - All `path` values across `dossier.categories.*.files[]` MUST have no case-insensitive duplicates, MUST reside in their respective category subdirectory (`spec/`, `invariants/checkable/`, `invariants/prose/`, `instructions/`, `policy/`), and their `sha256` and `size_bytes` MUST match the actual frozen dossier files on disk/in Git.
 
 ---
 
@@ -275,7 +270,7 @@ For `.build-branch/dossier/context/MANIFEST.yaml` (`context-manifest-v1.schema.j
 
 ---
 
-## 7. Task Creation & Baseline Record (§2.2)
+## 7. Task Creation, Freeze Coverage, and Baseline Record (§2.2)
 
 At task creation and freeze, the trusted system records an immutable baseline record conforming to [`schemas/task-baseline-record-v1.schema.json`](schemas/task-baseline-record-v1.schema.json):
 
@@ -283,22 +278,79 @@ At task creation and freeze, the trusted system records an immutable baseline re
 - `repository_id`: Canonical `github:<numeric-id>` repository identity (plus `repository` slug).
 - `base_sha`: Full immutable commit SHA on which the task is based.
 - `contract_schema_version`: `"1.2"`.
-- `contract_sha`: Lowercase 64-hex SHA-256 of canonical JSON of the frozen contract.
+- `contract_sha`: Lowercase 64-hex SHA-256 of canonical JSON of the frozen contract (which itself includes `sha256` and `size_bytes` for every authored file under `spec/`, `invariants/`, `instructions/`, and `policy/`).
 - `dossier_manifest_sha`: Lowercase 64-hex SHA-256 of canonical JSON of `MANIFEST.yaml` (if `context` is `not_applicable`, computed over `{"entries":[],"manifest_version":1}`).
 - `created_by`: Authenticated operator or authorized system `subjectId`.
 - `created_at`: UTC RFC 3339 timestamp.
-- `state`: Lifecycle state starting at `"draft"`, transitioning irreversibly to `"frozen"` at Freeze Gate F2 (with `frozen_at` and `dossier_tree_sha` recorded).
+- `state`: Lifecycle state starting at `"draft"`, transitioning irreversibly to `"frozen"` at Freeze Gate F2.
 
-`contract_sha` and `dossier_manifest_sha` are recorded in this external/trusted baseline record rather than inside `contract.yaml` itself, avoiding self-referential hash cycles.
+### 7.1 Freeze Completeness (Required Once `state` Is `frozen` or Later)
+
+Once `state` is `"frozen"`, `"active"`, `"collecting"`, `"delivering"`, or `"complete"`, [`schemas/task-baseline-record-v1.schema.json`](schemas/task-baseline-record-v1.schema.json) REQUIRES:
+
+1. `frozen_at`: UTC RFC 3339 timestamp of Freeze Gate F2/F9 completion.
+2. `task_branch`: Exact `task/<task_id>` branch name.
+3. `dossier_tree_sha`: Exact Git tree SHA of `.build-branch/dossier/` at freeze.
+4. `dossier_files`: Exhaustive inventory sorted lexicographically by canonical `path`, containing `{ path, sha256, size_bytes }` for **every** file under `.build-branch/dossier/` (`contract.yaml`, `spec/*`, `invariants/*`, `instructions/*`, `policy/*`, `context/MANIFEST.yaml`, `context/files/*`, and `handoff/*`).
+5. `dossier_digest_sha`: Lowercase 64-hex SHA-256 over the canonical JSON serialization of `dossier_files`.
+
+`contract_sha`, `dossier_manifest_sha`, `dossier_digest_sha`, and `dossier_tree_sha` are recorded in this trusted baseline record rather than inside `contract.yaml` itself, avoiding self-referential hash cycles while ensuring cryptographic coverage of every dossier file.
 
 ---
 
-## 8. Phase 0 Exit Criteria Verification
+## 8. Response Exit Report (`exit.yaml`)
 
-| Criterion (§2.4 & §14) | Phase 0 Design Status | Notes |
+`.build-branch/response/reports/exit.yaml` MUST validate against [`schemas/exit-report-v1.schema.json`](schemas/exit-report-v1.schema.json) (`reports_schema: "exit-report/v1"`):
+
+- `status: "complete"` or `"partial"` REQUIRES `deliverables` with `minItems: 1`, each naming a normalized `.patch` file under `.build-branch/response/deliverables/`.
+- `status: "blocked"` or `"failed"` MAY omit `deliverables` or supply `deliverables: []` (zero patches).
+- Agents do NOT supply patch `sha256` digests or `size_bytes` in `exit.yaml`. **Gitana** (trusted intake/validation at Gates R4, R5, and R10) reads the submitted patch bytes under `.build-branch/response/deliverables/` and computes authoritative `sha256` digests and byte sizes into its trusted validation record.
+- `checks_claimed` and `summary` remain untrusted agent assertions per §0.3.7 and §6.2.
+
+---
+
+## 9. Proposed Defaults Pending Operator Approval (`V31-OI-06`, `V31-OI-08`)
+
+> **Status:** **PROPOSED ONLY — NOT YET APPROVED.** Both `V31-OI-06` and `V31-OI-08` remain **Open** in [`../poc-v3.1-remediation-addendum.md`](../poc-v3.1-remediation-addendum.md) §18 and block Phase 1 until explicitly approved by the operator.
+
+### 9.1 Proposed Budget Defaults and Token Counter (`V31-OI-06`)
+
+- **Unit policy:** All byte budgets count raw file octet lengths (`bytes.size`); `context_entries_max` counts manifest array entries; `handoff_tokens` uses the deterministic offline token counter `ceil(utf8_bytes / 4)` over the canonical rendered `<agent-assignment-id>.md` UTF-8 bytes.
+- **Proposed default values (all satisfy §5.2 cross-field inequalities and align with BTC 1.1 `LimitsBlock` defaults):**
+
+| Budget field | Proposed default | Unit | Notes |
+|---|---|---|---|
+| `dossier_bytes_total` | `2097152` (2 MiB) | Raw bytes | Exceeds sum of category ceilings (`1.6 MiB`) with headroom for `contract.yaml` and `MANIFEST.yaml` |
+| `spec_bytes` | `262144` (256 KiB) | Raw bytes | Specification documents |
+| `instructions_bytes` | `65536` (64 KiB) | Raw bytes | Operator instructions |
+| `policy_bytes` | `32768` (32 KiB) | Raw bytes | Policy definitions |
+| `invariants_bytes` | `131072` (128 KiB) | Raw bytes | Checkable + prose invariants |
+| `context_bytes_total` | `1048576` (1 MiB) | Raw bytes | `MANIFEST.yaml` + captured context files |
+| `context_entry_bytes_max` | `262144` (256 KiB) | Raw bytes | Single context entry ceiling (`<= context_bytes_total`) |
+| `context_entries_max` | `25` | Count | Maximum entries in `MANIFEST.yaml` |
+| `handoff_bytes_max` | `131072` (128 KiB) | Raw UTF-8 bytes | Rendered handoff ceiling |
+| `handoff_tokens` | `32768` | Tokens | Matches `ceil(131072 / 4)` |
+| `report_bytes_max` | `65536` (64 KiB) | Raw bytes | `exit.yaml` and `reports/` cap |
+| `deliverables_bytes` | `2097152` (2 MiB) | Raw bytes | Aligns with BTC 1.1 `LimitsBlock.DEFAULT_MAX_PATCH_BYTES` (`<= max_total_bytes` 10 MiB) |
+
+### 9.2 Proposed Secret Scanner and Artifact Limits (`V31-OI-08`)
+
+- **Authoritative secret scanner (Freeze Gate F10 & Response Gate R7):** `gitleaks` pinned at **`v8.24.2`** executed in the trusted CI / validation runner with `--no-git` (or explicit commit-range scan), `--redact`, and default ruleset; exit `0` = pass, exit `1` = leak detected (fail), any other exit code, timeout, or missing binary = **fail closed** (§5.6).
+- **On-device pre-flight scanner (Gitana `:bbranch`):** Deterministic built-in regex + Shannon-entropy pre-check (`gitana-secret-preflight@1`) covering GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `github_pat_`), cloud keys (`AKIA`, `ASIA`, `AIza`), generic bearer/private-key headers (`-----BEGIN .* PRIVATE KEY-----`), and high-entropy assignments, to fail fast before upload without substituting for authoritative CI `gitleaks` scanning.
+- **File type, binary, symlink, and submodule policy:**
+  - Reject all symlinks (`120000`), submodules (`160000`), and non-regular/executable file mode changes.
+  - Reject all binary files and `GIT binary patch` sections in `unified_diff_v1` deliverables (regular valid UTF-8 text files only, no NUL bytes).
+  - Restrict dossier `context/files/` to valid UTF-8 text files in the POC (reject binaries by default; `context_entry_bytes_max = 262144` bytes).
+  - Cap individual response patch files at `2097152` bytes (2 MiB) and distinct changed paths per patch set at `40` (`LimitsBlock.DEFAULT_MAX_PATCH_FILES`).
+
+---
+
+## 10. Phase 0 Exit Criteria Verification
+
+| Criterion (§2.4 & §14) | Phase 0 Design Status | Enforcement Boundary |
 |---|---|---|
-| Task repository (`repository_id`, `repository`) and `base_sha` unambiguously specified | Complete | Defined in `btc-1.2-v3.1.schema.json` and `task-baseline-record-v1.schema.json` |
-| Contract schema and canonicalization rules versioned | Complete | `btc-1.2-v3.1.schema.json` (`1.2`), `context-manifest-v1.schema.json`, `exit-report-v1.schema.json`, §4 of this spec |
-| Deterministic computation & verification of contract and manifest hashes defined | Complete | Canonical JSON UTF-8 + SHA-256 (`V31-OI-01`, §4.2) |
-| No credentials/secrets permitted in contract, dossier, or handoff | Complete | Enforced by strict schemas (`additionalProperties: false`), HTTPS-only no-userinfo URIs, and Freeze Gate F10 |
+| Task repository (`repository_id`, `repository`) and `base_sha` unambiguously specified | Complete | Schema enforces formats and `.git`/`.`/`..` exclusions; provider lookup confirms immutable `repository_id` & `base_sha` |
+| Contract schema and canonicalization rules versioned | Complete | `btc-1.2-v3.1.schema.json` (`1.2`), `context-manifest-v1.schema.json`, `exit-report-v1.schema.json`, `task-baseline-record-v1.schema.json`, §4 of this spec |
+| Deterministic computation & verification of contract, manifest, and full dossier hashes defined | Complete | Canonical JSON UTF-8 + SHA-256 (`contract_sha`, `dossier_manifest_sha`, `dossier_digest_sha`, `dossier_files`) + Git `dossier_tree_sha` |
+| No credentials/secrets permitted in contract, dossier, or handoff | Complete | Schema rejects unknown fields, non-HTTPS URIs, URI authority `@` userinfo, and common credential query keys; Freeze Gate F10 / Response Gate R7 secret scanner (`V31-OI-08`) inspects free-text fields and file contents |
 | `V31-OI-01` and `V31-OI-02` closed | Complete | Recorded in `poc-v3.1-remediation-addendum.md` §18 |
