@@ -78,6 +78,40 @@ jobs:
           AAPT2="$(ls "${ANDROID_HOME}"/build-tools/*/aapt2 | sort -V | tail -1)"
           "$AAPT2" dump badging app/build/outputs/apk/debug/*.apk | grep -E "^package:" | grep -o "versionCode='[0-9]*' versionName='[^']*'"
 
+      - name: Cache Robolectric Android jars
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/robolectric-deps
+          key: robolectric-android-all-v2-14-10818077-15-12650502
+
+      - name: Fetch Robolectric Android jars
+        # Robolectric downloads these jars from Maven Central at test time, and Maven answers HTTP 429
+        # to shared CI runners. Fetch them once, with retries, verify checksums, cache them, and point
+        # the tests at the directory so they never download anything themselves. SDK 34 is what the
+        # tests pin; SDK 35 is what Robolectric also asks for in some tests (the pin is not honoured
+        # everywhere), so both are provided.
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/robolectric-deps"
+          mkdir -p "$DIR"
+          for V in 14-robolectric-10818077-i7 15-robolectric-12650502-i7; do
+            NAME="android-all-instrumented-$V"
+            BASE="https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$V"
+            if [ -s "$DIR/$NAME.jar" ] && [ -s "$DIR/$NAME.jar.sha1" ] \
+               && [ "$(sha1sum "$DIR/$NAME.jar" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$DIR/$NAME.jar.sha1")" ]; then
+              echo "$NAME cached and verified."
+              continue
+            fi
+            for f in "$NAME.jar.sha1" "$NAME.jar"; do
+              curl --fail --location --silent --show-error \
+                --retry 8 --retry-delay 20 --retry-max-time 600 --retry-all-errors \
+                -o "$DIR/$f" "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$V/$f"
+            done
+            [ "$(sha1sum "$DIR/$NAME.jar" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$DIR/$NAME.jar.sha1")" ] \
+              || { echo "Checksum mismatch for $NAME.jar"; exit 1; }
+          done
+          ls -l "$DIR"
+
       - name: Unit tests
         # --continue runs every module's tests, and the init script prints each failure's full
         # exception and cause chain in the log, so a failing test can be read without the HTML report.
@@ -91,6 +125,8 @@ jobs:
                 showStackTraces true
                 showCauses true
               }
+              systemProperty "robolectric.offline", "true"
+              systemProperty "robolectric.dependency.dir", System.getenv("RUNNER_TEMP") + "/robolectric-deps"
             }
           }
           EOF
