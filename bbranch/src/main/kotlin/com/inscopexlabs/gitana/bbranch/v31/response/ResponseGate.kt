@@ -4,6 +4,7 @@ import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchParseResult
 import com.inscopexlabs.gitana.bbranch.delivery.patch.UnifiedDiffParser
 import com.inscopexlabs.gitana.bbranch.v31.V31
 import com.inscopexlabs.gitana.bbranch.v31.contract.Btc12Contract
+import com.inscopexlabs.gitana.bbranch.v31.delivery.SecretScanStatus
 import com.inscopexlabs.gitana.bbranch.v31.dossier.DossierTree
 import com.inscopexlabs.gitana.bbranch.v31.patch.InMemoryPatchApplier
 import com.inscopexlabs.gitana.bbranch.v31.patch.ResponsePatchPolicy
@@ -43,6 +44,7 @@ data class ResponseGateInput(
     val baseTree: Map<String, ByteArray>,
     val ancestry: List<String>,
     val changedPaths: List<String>,
+    val secretScanStatus: SecretScanStatus = SecretScanStatus.CLEAN,
 )
 
 /**
@@ -301,6 +303,13 @@ object ResponseGate {
         patches: Map<String, com.inscopexlabs.gitana.bbranch.delivery.patch.ParsedPatch>,
         failures: MutableList<ResponseGateFailure>,
     ) {
+        if (input.secretScanStatus != SecretScanStatus.CLEAN) {
+            failures += ResponseGateFailure(
+                R7,
+                "SECRET_SCANNER_NOT_CLEAN",
+                "Authoritative secret scanner status is ${input.secretScanStatus.name}; failing closed.",
+            )
+        }
         for ((path, bytes) in input.deliverables) {
             val patch = patches[path]
             if (patch != null) {

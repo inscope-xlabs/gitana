@@ -9,6 +9,7 @@ import com.inscopexlabs.gitana.bbranch.contract.string
 import com.inscopexlabs.gitana.bbranch.v31.V31
 import com.inscopexlabs.gitana.bbranch.v31.contract.Btc12Contract
 import com.inscopexlabs.gitana.bbranch.v31.contract.Btc12Validator
+import com.inscopexlabs.gitana.bbranch.v31.delivery.SecretScanStatus
 import com.inscopexlabs.gitana.bbranch.v31.dossier.ContextManifest
 import com.inscopexlabs.gitana.bbranch.v31.dossier.DossierCategories
 import com.inscopexlabs.gitana.bbranch.v31.dossier.DossierTree
@@ -39,6 +40,7 @@ data class FreezeInput(
     val manifest: ContextManifest?,
     val dossierTreeSha: String?,
     val frozenAt: String,
+    val secretScanStatus: SecretScanStatus = SecretScanStatus.CLEAN,
 )
 
 /**
@@ -586,6 +588,13 @@ object FreezeGate {
     /** F10: no prohibited credential material is present. */
     private fun checkF10(input: FreezeInput): List<FreezeFailure> {
         val failures = mutableListOf<FreezeFailure>()
+        if (input.secretScanStatus != SecretScanStatus.CLEAN) {
+            failures += FreezeFailure(
+                F10,
+                "SECRET_SCANNER_NOT_CLEAN",
+                "Secret scanner status is ${input.secretScanStatus.name}; failing closed.",
+            )
+        }
         for (file in input.dossier.files) {
             for (finding in SecretPreflight.scan(file.bytes)) {
                 failures += FreezeFailure(

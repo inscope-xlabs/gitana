@@ -27,13 +27,14 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,7 +50,7 @@ fun AuditScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var showClearDialog by remember { mutableStateOf(false) }
+    var showClearDialog by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -107,6 +108,7 @@ fun AuditScreen(
             shape = MaterialTheme.shapes.medium,
             modifier = Modifier
                 .fillMaxWidth()
+                .semantics(mergeDescendants = true) {}
                 .testTag("audit_retention_banner"),
         ) {
             Text(
@@ -124,10 +126,11 @@ fun AuditScreen(
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {}
                     .testTag("audit_failure_banner"),
             ) {
                 Text(
-                    text = "Audit emitter reported ${state.failureCount} storage write failure(s).",
+                    text = stringResource(R.string.audit_failure_banner, state.failureCount),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.padding(12.dp),
@@ -141,6 +144,7 @@ fun AuditScreen(
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {}
                     .testTag("audit_error_banner"),
             ) {
                 Text(
@@ -158,6 +162,7 @@ fun AuditScreen(
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {}
                     .testTag("audit_status_banner"),
             ) {
                 Text(

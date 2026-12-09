@@ -2,6 +2,9 @@ package com.inscopexlabs.gitana.gitbridge.approval
 
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
 import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.DeleteFileArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalDeadlines
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
@@ -40,6 +43,7 @@ class ApprovalCoordinator(
     private val relayWindowMillis: Long = ApprovalDeadlines.RELAY_APPROVAL_WINDOW_MILLIS,
     private val localWindowMillis: Long = ApprovalDeadlines.LOCAL_APPROVAL_WINDOW_MILLIS,
     private val tokenGenerator: () -> String = { UUID.randomUUID().toString() },
+    private val baselineReader: BranchFileBaselineReader? = null,
 ) : ApprovalGate, ApprovalDecider {
 
     private class PendingEntry(
@@ -130,6 +134,15 @@ class ApprovalCoordinator(
             return if (now >= request.expiresAtMillis) ApprovalResult.EXPIRED else ApprovalResult.TIMED_OUT
         }
 
+        val baseline = readBaselineSafely(request, remainingMillis)
+        val afterBaselineNow = clock.nowMillis()
+        if (afterBaselineNow >= request.expiresAtMillis) {
+            return ApprovalResult.EXPIRED
+        }
+        if (afterBaselineNow >= deadlineMillis) {
+            return ApprovalResult.TIMED_OUT
+        }
+
         val summary = ApprovalSummary.from(
             request = request,
             reason = reason,
@@ -137,7 +150,7 @@ class ApprovalCoordinator(
             acceptedAtMillis = acceptedAtMillis,
             deadlineMillis = deadlineMillis,
         )
-        val changePreview = ApprovalChangePreview.from(request)
+        val changePreview = ApprovalChangePreview.from(request, baseline)
         val entry = PendingEntry(summary = summary, changePreview = changePreview)
 
         // Never overwrite an already-live waiter for the same requestId.
@@ -275,10 +288,37 @@ class ApprovalCoordinator(
         }
     }
 
+    private suspend fun readBaselineSafely(
+        request: RequestEnvelope,
+        remainingMillis: Long,
+    ): BranchFileBaseline? {
+        val reader = baselineReader ?: return null
+        val (repo, path, branch) = when (val args = request.arguments) {
+            is WriteFileArgs -> if (request.operation == ToolOperation.WRITE_FILE) Triple(args.repo, args.path, args.branch) else return null
+            is DeleteFileArgs -> if (request.operation == ToolOperation.DELETE_FILE) Triple(args.repo, args.path, args.branch) else return null
+            else -> return null
+        }
+        val lookupWindow = minOf(remainingMillis, BASELINE_LOOKUP_TIMEOUT_MILLIS)
+        if (lookupWindow <= 0L) return BranchFileBaseline.Unavailable("Insufficient approval window")
+        return try {
+            withTimeoutOrNull(lookupWindow) {
+                reader.readFile(repo, path, branch)
+            } ?: BranchFileBaseline.Unavailable("Baseline lookup timed out")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            BranchFileBaseline.Unavailable(e.message ?: e::class.simpleName ?: "Lookup failed")
+        }
+    }
+
     private fun publishSnapshot() {
         _pendingApprovals.value = pending.values
             .filter { !it.isResolved() }
             .map { it.snapshot() }
             .sortedBy { it.summary.acceptedAtMillis }
+    }
+
+    private companion object {
+        const val BASELINE_LOOKUP_TIMEOUT_MILLIS: Long = 5_000L
     }
 }

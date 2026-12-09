@@ -1,7 +1,7 @@
 # POC v3.1 Addendum — Phased Dossier, Response and Delivery Branch Model
 
 **Document status:** Implementation ready, stage by stage. A phase may start once the open issues in §18 that block it are closed.  
-**Implementation status:** Phases 0, 1, 3, 4, and 5 are implemented in `bbranch/.../v31/`; Phase 2 is implemented locally and awaits Cloudflare broker deployment; Phase 6 is pending.  
+**Implementation status:** Phases 0, 1, 3, 4, 5, and 6 are implemented and verified in `bbranch/.../v31/` (`Phase6VerificationTest`, 417 unit tests passing); Phase 2 & `A1–A4` push-broker enforcement are implemented and tested against shared rules locally (`BrokerPolicy.kt` / `broker.ts`) and await operator Cloudflare worker deployment (`relay-deploy.yml`) for live provider-side proof.  
 **Version:** 3.1  
 **Supersedes:** POC v3 addendum only where this document explicitly corrects or extends it  
 **Scope:** Minimum end-to-end proof of concept for the dossier/response/delivery branch model  
@@ -981,11 +981,13 @@ the pull request, and appends `DeliveryRecord` to the hash-chained `TrustedRecor
 
 ### Phase 6 — Adversarial and audit
 
-- [ ] Required adversarial tests A1–A24 have recorded outcomes.
-- [ ] Failure and retry behavior is demonstrated.
-- [ ] Audit chain is reconstructable.
-- [ ] Retention policy is documented.
-- [ ] No unresolved P0 issue remains.
+- [x] Required adversarial tests A1–A24 have recorded outcomes.
+- [x] Failure and retry behavior is demonstrated.
+- [x] Audit chain is reconstructable.
+- [x] Retention policy is documented.
+- [x] No unresolved P0 issue remains.
+
+`Phase6VerificationTest` exercises positive E2E steps #1–#10 (§13.1), failure/retry/replay/revocation recovery (`TransferExecutor`, `ResponseSubmissionRegistry`, `CredentialRevocationRegistry`), end-to-end provenance verification (`AuditChainReconstructor`), finite `V31-OI-13` retention validation (`RetentionPolicy.DEFAULT`), fail-closed scanner enforcement (`A21`), and generates structured §13.3 evidence for all 24 tests `A1–A24` (`AdversarialSuiteReport`). As recorded under Phase 2 and `V31-OI-03`, tests `A1–A4` verify the shared policy rules (`BrokerPolicy.kt` / `broker.ts`) locally; live provider-side Cloudflare push tests await operator deployment of `relay-deploy.yml`. All open issues `V31-OI-01`..`V31-OI-13` in §18 are closed. See `bbranch/docs/integration/15-v3.1-phase-6-adversarial-audit.md`.
 
 ---
 

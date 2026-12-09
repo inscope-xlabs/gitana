@@ -20,7 +20,7 @@ this register records what is known to be missing, deviating or unfinished.
 | [IR-003](#ir-003-standard-2-for-phase-d-is-not-started) | Standard 2 for Phase D is not started | D1 to D3 | Outstanding work | Open | 4 December 2026 |
 | [IR-004](#ir-004-s5-is-not-yet-tested-through-either-transport-end-to-end) | S5 is not yet tested through either transport end to end | S5, D3, F1 | Outstanding work | Open | 4 December 2026 |
 | [IR-005](#ir-005-a-live-session-outlives-a-voided-plan-approval) | A live session outlives a voided plan approval | S2, S4, S5 | Outstanding work | Open | 4 December 2026 |
-| [IR-006](#ir-006-the-plan-review-screen-omits-fields-the-approval-covers) | The plan review screen omits fields the approval covers | S2, F5 | Outstanding work | Open | 4 December 2026 |
+| [IR-006](#ir-006-the-plan-review-screen-omits-fields-the-approval-covers) | The plan review screen omits fields the approval covers | S2, F5 | Outstanding work | Closed | 4 December 2026 |
 | [IR-007](#ir-007-formal-acceptance-testing-for-phase-s-is-pending) | Formal acceptance testing for Phase S is pending | S1 to S6 | Outstanding work | Open | 4 December 2026 |
 | [IR-008](#ir-008-the-relay-refuses-the-identical-retry-before-the-phone-sees-it) | The relay refuses the identical retry before the phone sees it (fix merged 7 December 2026, CI green; awaiting a deployed-relay check) | E2, E8 | Defect | Open | 5 December 2026 |
 | [IR-009](#ir-009-agent-written-content-cannot-be-enabled-in-the-app) | Agent-written content cannot be enabled in the app | E7, E9 | Outstanding work | Closed | 5 December 2026 |
@@ -28,7 +28,7 @@ this register records what is known to be missing, deviating or unfinished.
 | [IR-011](#ir-011-limits-of-the-relay-navigation-adapter) | Limits of the relay navigation adapter | E, G1, G2 | Outstanding work | Open | 5 December 2026 |
 | [IR-012](#ir-012-the-approval-of-o5-and-o6-is-recorded-inconsistently) | The approval of O5 and O6 is recorded inconsistently | A11, E | Outstanding work | Open | 5 December 2026 |
 | [IR-013](#ir-013-saved-resource-limits-are-not-applied) | Saved resource limits are not applied | F1 | Defect | Open | 5 December 2026 |
-| [IR-014](#ir-014-phase-f-work-still-open) | Phase F work still open | F3, F4, F5 | Outstanding work | Open | 5 December 2026 |
+| [IR-014](#ir-014-phase-f-work-still-open) | Phase F work still open (F5 line diff closed 9 December 2026; F3 device check & F4 suspending DAO open) | F3, F4 | Outstanding work | Open | 5 December 2026 |
 
 ## Entries
 
@@ -110,12 +110,10 @@ this register records what is known to be missing, deviating or unfinished.
 
 - **Requirement:** v2 §8.5 (`RTB-D19`): the operator approves the plan on the device; approval is bound to a digest of
   the whole plan.
-- **Current state:** the review screen shows repository, branches, task directory, operations, readable paths and
-  lifetime, and since 5 December 2026 the channel. It does not show the task revision, steps or limits, which the digest
-  also covers.
-- **Impact:** the operator approves values they were not shown. The app drafts steps and limits with default options, so
-  those are the defaults.
-- **Proposed path:** add the remaining three fields to `PlanView` and the review card, with a screen test.
+- **Current state:** **Closed (9 December 2026).** `PlanView`, `GraphSessionFlowPort`, and `SessionFlowScreen` now
+  surface `taskRevision`, ordered `steps`, and limits (`maxMutations`, `maxCommands`, `maxDraftBytes`) alongside
+  repository, base/task branches, task directory, operations, readable paths, lifetime, relay channel, and SHA-256
+  digest, verified by `SessionFlowViewModelTest`, `GraphSessionFlowPortTest`, and `SessionFlowScreenTest`.
 - **Decision needed:** none.
 - **Closes when:** every digested field is shown or derivable from what is shown, and tested.
 
@@ -213,11 +211,14 @@ this register records what is known to be missing, deviating or unfinished.
 ### IR-014: Phase F work still open
 
 - **Requirement:** plan tasks F3, F4 and F5.
-- **Current state:** the F3 encryption fix has not been confirmed on a device or emulator, because JVM tests cannot use
-  Android Keystore. The audit screen's port is synchronous and the database allows main-thread queries, to be assessed under
-  Standard 2 with formal acceptance of F4. The F5 approval preview shows the new content, size and digest, not a line difference from the current file.
-- **Impact:** F3 to F5 cannot be accepted yet.
-- **Proposed path:** store and read a token on a device; make the audit port suspending in the Standard 2 pass; add the
-  line difference with the file read used for IR-010.
+- **Current state:** **F5 closed (9 December 2026):** `BranchFileDiff.kt`, `ApprovalSummary.kt`,
+  `ApprovalCoordinator.kt`, `BridgeGraph.kt`, and `ApprovalsScreen.kt` now read the target branch file baseline and
+  display a real unified line difference (`+added / -removed` metrics and semantic diff hunks, degrading safely to the
+  submitted content preview when unavailable without blocking approval), verified by `ApprovalCoordinatorB6Test` and
+  `ApprovalsScreenTest`. Remaining items are outside F5: the F3 encryption fix has not been confirmed on a device or
+  emulator (`G5`, because JVM tests cannot use Android Keystore), and the audit screen's port / Room DAO remain
+  blocking behind `allowMainThreadQueries()` for `F4` Standard 2 assessment.
+- **Impact:** F3 and F4 still have non-F5 acceptance items open.
+- **Proposed path:** store and read a token on a device (`G5`), and make the audit port suspending in the F4 Standard 2 pass.
 - **Decision needed:** who runs the device check.
-- **Closes when:** each point is done and recorded in the plan.
+- **Closes when:** each remaining F3/F4 point is done and recorded in the plan.

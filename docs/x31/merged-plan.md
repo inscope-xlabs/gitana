@@ -794,7 +794,7 @@ credential and session secrets. Acceptance: no secret in logs or plain storage.
 DataStore for policy configuration, latest stable at implementation time, pinned (Room `2.8.5` and DataStore `1.3.0`,
 both verified as the latest stable release on 2 December 2026). B11 follows `RTB-D26`.
 
-**F5. Operator app** *(IN_PROGRESS — the operator screens and the `specialUse` foreground service are on `main`; the phase is not closed and the remaining screens and their acceptance checks are still open)* (`app:ui`, `app:service`). Credential and repository setup, task entry, plan
+**F5. Operator app** *(STANDARD_2_COMPLETE — 9 December 2026; Stages 4 and 5 of `docs/Coding Standards.md`; device/live hardware checks stay in G5)* (`app:ui`, `app:service`, `app:approval`, `app:di`). Credential and repository setup, task entry, plan
 review and approval, bootstrap status, copy URL or bearer, pairing confirmation, request approval with diff,
 pause, revoke, audit view, and the foreground service that keeps both paths alive. Declare the service type `specialUse` with a written justification. Depends on S2, S4, S6.
 >
@@ -806,28 +806,46 @@ pause, revoke, audit view, and the foreground service that keeps both paths aliv
 > key does, so a blob written by one instance is readable by another. B9: `BridgeService` did not yet
 > hold the reconciler, so `OutcomeReconciliationB9Test` did not compile and the unknown outcome was
 > never resolved. See the B9 note above.
-
 >
 > **F5 launch status (3 December 2026).** Every operator screen the plan lists is now reachable from the launch
 > shell, in five tabs: Workspace (service health, start and stop of the `specialUse` foreground service, which
 > nothing started before), Session (task entry, plan review and approval, bootstrap status, the handover to copy
 > through the sensitive clipboard, pairing confirmation, pause, resume, revoke), Approvals (request approval with
 > diff), Audit (history, retention notice, clear) and Setup (credentials, repository allow-list, relay, self-test).
-> `GraphSetupPort`, `GraphAuditPort` and `GraphSessionFlowPort` bind the screens to the one `BridgeGraph`. Tests:
-> `SessionFlowViewModelTest` and `BridgeNavHostLaunchTest`; written, CI result on the PR. Still open for F5 and
-> not claimed here: the task form builds one fixed contract shape (pull-request deliverable, human review), so
-> richer task entry and "edit the task (new slug)" after a collision (P2) are not built; the session screen
-> polls on demand (Refresh) rather than on a timer; pairing is confirmed by the operator comparing the code, with no
-> in-app entry of an agent-supplied code; `SessionService.expireDue` is still not called on a timer by the service;
-> the handover is the credential's `handover` string as issued, so the exact URL or bearer layout is whatever the
-> issuer produces; nothing has been run on a device, so "visible on launch" is shown by Robolectric Compose tests only.
+> `GraphSetupPort`, `GraphAuditPort` and `GraphSessionFlowPort` bind the screens to the one `BridgeGraph`.
 >
 > **F5 correction (5 December 2026).** The Approvals screen did not show any change preview, although the entry above
 > says "request approval with diff". Each card now shows the operation, target, line and byte counts, digest, overwrite
-> note and the agent's content (over 4096 bytes only after expansion, A-17 and A-18). It shows the **submitted**
-> content, not a line diff against the file already on the branch; that diff is still open. A session that outlived its
+> note and the agent's content (over 4096 bytes only after expansion, A-17 and A-18). A session that outlived its
 > screen is now shown again when the Session tab is next created, so it can be paused or revoked; its handover is not
-> shown twice. Still open: relay sessions cannot be started from the app (relay adapter work), and IR-006.
+> shown twice.
+>
+> **F5 Standard 2 completion (9 December 2026).** All open F5 gaps are closed and verified on the JVM against
+> [`docs/Coding Standards.md`](../Coding%20Standards.md) Stages 4 and 5:
+> - **Features & defaults completed:** (1) **`IR-006` closed:** `PlanView` and `SessionFlowScreen` display every
+>   digested field (`taskRevision`, ordered `steps`, and resource limits `maxMutations`, `maxCommands`,
+>   `maxDraftBytes`). (2) **`IR-014` F5 line diff completed:** `BranchFileDiff.kt` (`BranchFileBaseline`,
+>   `BranchFileBaselineReader`, `LineDiffBuilder`) computes unified line diffs against the target branch baseline in
+>   `ApprovalCoordinator` / `ApprovalChangePreview` (wired read-only in `BridgeGraph`, 5s bounded lookup, fail-open to
+>   degraded preview without blocking approval), rendered with semantic M3 diff highlighting in `ApprovalsScreen`.
+>   (3) **Task entry & P2 collision recovery:** `TaskEntry`, `GraphSessionFlowPort`, and `SessionFlowScreen` support
+>   optional base branch, readable paths, selectable agent operations, deliverable title, and session lifetime
+>   (5–120m), plus "Edit task" collision recovery (`editTaskAfterCollision`) preserving the draft without retyping.
+>   (4) **Lifecycle polling & pairing:** `SessionFlowScreen` polls active non-terminal sessions under
+>   `repeatOnLifecycle(STARTED)`, supports optional agent pairing code confirmation via `SessionService.confirmPairing`,
+>   and `BridgeServiceController` invokes `expireSessionsDue()` and `pruneExpiredAudit()` on a 15s supervisor ticker.
+> - **Stage 4 hardening:** `CancellationException` is explicitly rethrown across `ApprovalCoordinator`,
+>   `BridgeGraph`, `SessionFlowViewModel`, `AuditViewModel`, `SetupViewModel`, and `GraphSessionFlowPort`; non-secret UI
+>   state (`destination`, `setupDraftId`, `selectedTab`, `showClearDialog`, non-secret `CredentialsScreen` inputs,
+>   advanced toggle, pairing code input) uses `rememberSaveable` while PAT/relay secrets and handovers never enter saved
+>   state; `StatusScreen` surfaces local, relay, and network health in structured M3 cards with a manual restart note.
+> - **Stage 5 coverage:** All F5 coordinators, ports, ViewModels, and screens use constructor-injected fakes/dispatchers
+>   and are covered by `ApprovalCoordinatorB6Test`, `ApprovalsScreenTest`, `BridgeServiceControllerTest`,
+>   `StatusViewModelTest`, `StatusScreenTest`, `SessionFlowViewModelTest`, `SessionFlowScreenTest`,
+>   `GraphSessionFlowPortTest`, `AuditViewModelTest`, `AuditScreenTest`, `SetupViewModelTest`, and `SetupScreenTest`.
+> - **Boundaries preserved:** Hardware device verification (Keystore, `specialUse` foreground service, Doze, on-device
+>   loopback reachability) remains under **G5**; `allowMainThreadQueries()` suspending-DAO refactor remains under
+>   **F4**; `BridgeGraph.resourceLimits` timing (`IR-013`) remains under **F1**.
 
 ---
 

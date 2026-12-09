@@ -2,11 +2,15 @@ package com.inscopexlabs.gitana.gitbridge.ui.session
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Summary of a recorded E9 channel qualification available to bind to a relay session. */
 data class QualifiedChannelRef(
@@ -17,19 +21,42 @@ data class QualifiedChannelRef(
     val agentContentEnabled: Boolean,
 )
 
-/** What the operator types to define a task. Everything else on the contract is fixed by the app. */
+/** What the operator types to define a task. */
 data class TaskEntry(
-    val taskId: String,
-    val repository: String,
-    val title: String,
-    val objective: String,
+    val taskId: String = "",
+    val repository: String = "",
+    val title: String = "",
+    val objective: String = "",
     /** True when the agent will reach this session through the relay instead of this device. */
     val overRelay: Boolean = false,
     /** Optional E9 chat channel bound for relay sessions; null keeps write_file disabled. */
     val channel: QualifiedChannelRef? = null,
-)
+    /** Optional base branch name; blank uses repository default branch. */
+    val baseBranch: String = "",
+    /** Optional comma-separated readable paths in addition to tasks/<slug>. */
+    val readablePathsRaw: String = "",
+    /** Operations requested for the session plan (`IR-006`). */
+    val allowedOperations: Set<String> = DEFAULT_OPERATIONS,
+    /** Primary deliverable title recorded on the task contract. */
+    val deliverableTitle: String = "Pull request",
+    /** Requested session lifetime in minutes (clamped to 5..120). */
+    val lifetimeMinutes: Int = 120,
+) {
+    companion object {
+        val DEFAULT_OPERATIONS: Set<String> = setOf("read_file", "create_branch", "write_file", "create_pull_request")
+        val AGENT_SELECTABLE_OPERATIONS: List<String> = listOf(
+            "list_branches",
+            "read_file",
+            "write_file",
+            "create_pull_request",
+        )
+    }
+}
 
-/** The plan the operator reviews. It is a display copy; approval is made against [digest]. */
+/**
+ * The plan the operator reviews (`IR-006`). It is a display copy showing all digested
+ * parameters; approval is bound strictly to [digest].
+ */
 data class PlanView(
     val taskId: String,
     val repository: String,
@@ -42,6 +69,11 @@ data class PlanView(
     val digest: String,
     val overRelay: Boolean = false,
     val channel: QualifiedChannelRef? = null,
+    val taskRevision: Int = 1,
+    val steps: List<String> = emptyList(),
+    val maxMutations: Int = 20,
+    val maxCommands: Int = 512,
+    val maxDraftBytes: Int = 64 * 1024,
 )
 
 /** A branch created and a task file committed, shown as bootstrap status. */
@@ -67,7 +99,7 @@ data class SessionStateView(
 
 sealed class FlowResult<out T> {
     data class Ok<T>(val value: T) : FlowResult<T>()
-    data class Failed(val message: String) : FlowResult<Nothing>()
+    data class Failed(val message: String, val isCollision: Boolean = false) : FlowResult<Nothing>()
 }
 
 /** Everything the session screens need from the bridge, behind one seam so it can be faked. */
@@ -86,6 +118,8 @@ interface SessionFlowPort {
     suspend fun openSession(): FlowResult<SessionStateView?>
     suspend fun sessionState(sessionId: String): FlowResult<SessionStateView>
     suspend fun confirmPairing(sessionId: String): FlowResult<SessionStateView>
+    suspend fun confirmPairing(sessionId: String, candidateCode: String?): FlowResult<SessionStateView> =
+        confirmPairing(sessionId)
     suspend fun pause(sessionId: String): FlowResult<SessionStateView>
     suspend fun resume(sessionId: String): FlowResult<SessionStateView>
     suspend fun revoke(sessionId: String): FlowResult<SessionStateView>
@@ -95,6 +129,8 @@ enum class SessionStage { ENTRY, PLAN_REVIEW, SESSION }
 
 data class SessionFlowUiState(
     val stage: SessionStage = SessionStage.ENTRY,
+    val taskDraft: TaskEntry = TaskEntry(),
+    val collisionPendingEdit: Boolean = false,
     val availableChannels: List<QualifiedChannelRef> = emptyList(),
     val plan: PlanView? = null,
     val planApproved: Boolean = false,
@@ -116,8 +152,14 @@ data class SessionFlowUiState(
  *                       handover secret is cleared when the operator has copied it and when the
  *                       session ends. A session that outlived its screen is shown again, so it can
  *                       always be paused or revoked; its handover is never shown twice.
+ * Standard 2 – Stage 4: port work runs on injected [ioDispatcher] in [viewModelScope], always
+ *                       propagating [CancellationException] and keeping [taskDraft] recoverable
+ *                       across P2 collision edits.
  */
-class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
+class SessionFlowViewModel(
+    private val port: SessionFlowPort,
+    private val ioDispatcher: CoroutineDispatcher? = null,
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SessionFlowUiState())
     val uiState: StateFlow<SessionFlowUiState> = _uiState.asStateFlow()
@@ -129,31 +171,49 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
         }
     }
 
+    private suspend fun <T> runPort(block: suspend () -> T): T =
+        if (ioDispatcher != null) withContext(ioDispatcher) { block() } else block()
+
+    fun updateTaskDraft(draft: TaskEntry) {
+        _uiState.update { it.copy(taskDraft = draft) }
+    }
+
     fun refreshChannels() {
         viewModelScope.launch {
-            runCatching { port.availableChannels() }
-                .onSuccess { channels -> _uiState.update { it.copy(availableChannels = channels) } }
+            loadAvailableChannels()
         }
     }
 
     private suspend fun loadAvailableChannels() {
-        runCatching { port.availableChannels() }
-            .onSuccess { channels -> _uiState.update { it.copy(availableChannels = channels) } }
+        val channels = try {
+            runPort { port.availableChannels() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+        _uiState.update { it.copy(availableChannels = channels) }
     }
 
     fun submitTask(entry: TaskEntry) = launchBusy {
+        _uiState.update { it.copy(taskDraft = entry) }
         // Asked again here in case the first look failed: only one session may be open.
         if (showOpenSession()) return@launchBusy
         val selectedChannel = if (entry.overRelay) entry.channel else null
-        when (val submitted = port.submitTask(entry)) {
-            is FlowResult.Failed -> fail(submitted.message)
-            is FlowResult.Ok -> when (val drafted = port.draftPlan(submitted.value, entry.overRelay, selectedChannel)) {
-                is FlowResult.Failed -> fail(drafted.message)
+        when (val submitted = runPort { port.submitTask(entry) }) {
+            is FlowResult.Failed -> fail(submitted.message, submitted.isCollision)
+            is FlowResult.Ok -> when (
+                val drafted = runPort {
+                    port.draftPlan(submitted.value, entry.overRelay, selectedChannel)
+                }
+            ) {
+                is FlowResult.Failed -> fail(drafted.message, drafted.isCollision)
                 is FlowResult.Ok -> _uiState.update {
                     it.copy(
                         stage = SessionStage.PLAN_REVIEW,
                         plan = drafted.value,
                         planApproved = false,
+                        collisionPendingEdit = false,
                         errorMessage = null,
                         statusMessage = null,
                     )
@@ -165,20 +225,26 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
     /** Approves the plan on screen, then bootstraps and starts the session. */
     fun approvePlanAndStart() = launchBusy {
         val plan = _uiState.value.plan ?: return@launchBusy fail("There is no plan to approve.")
-        when (val approved = port.approvePlan(plan.taskId, plan.digest)) {
-            is FlowResult.Failed -> return@launchBusy fail(approved.message)
+        when (val approved = runPort { port.approvePlan(plan.taskId, plan.digest) }) {
+            is FlowResult.Failed -> return@launchBusy fail(approved.message, approved.isCollision)
             is FlowResult.Ok -> _uiState.update {
-                it.copy(plan = approved.value, planApproved = true, bootstrapStatus = "Creating the task branch", errorMessage = null)
+                it.copy(
+                    plan = approved.value,
+                    planApproved = true,
+                    collisionPendingEdit = false,
+                    bootstrapStatus = "Creating the task branch",
+                    errorMessage = null,
+                )
             }
         }
-        when (val boot = port.bootstrap(plan.taskId)) {
-            is FlowResult.Failed -> return@launchBusy fail(boot.message)
+        when (val boot = runPort { port.bootstrap(plan.taskId) }) {
+            is FlowResult.Failed -> return@launchBusy fail(boot.message, boot.isCollision)
             is FlowResult.Ok -> _uiState.update { it.copy(bootstrap = boot.value, bootstrapStatus = "Task branch ready") }
         }
-        when (val started = port.startSession(plan.taskId)) {
-            is FlowResult.Failed -> fail(started.message)
-            is FlowResult.Ok -> when (val state = port.sessionState(started.value.sessionId)) {
-                is FlowResult.Failed -> fail(state.message)
+        when (val started = runPort { port.startSession(plan.taskId) }) {
+            is FlowResult.Failed -> fail(started.message, started.isCollision)
+            is FlowResult.Ok -> when (val state = runPort { port.sessionState(started.value.sessionId) }) {
+                is FlowResult.Failed -> fail(state.message, state.isCollision)
                 is FlowResult.Ok -> _uiState.update {
                     it.copy(
                         stage = SessionStage.SESSION,
@@ -191,22 +257,85 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
         }
     }
 
-    /** Throws the plan away and returns to task entry. */
+    /**
+     * P2 recovery after a task-directory/branch collision: discards any staged plan but preserves
+     * the operator's [SessionFlowUiState.taskDraft] so they can adjust the task id without retyping.
+     */
+    fun editTaskAfterCollision() = launchBusy {
+        val plan = _uiState.value.plan
+        if (plan != null) {
+            runPort { port.discardPlan(plan.taskId) }
+        }
+        loadAvailableChannels()
+        _uiState.update {
+            it.copy(
+                stage = SessionStage.ENTRY,
+                plan = null,
+                planApproved = false,
+                bootstrap = null,
+                bootstrapStatus = null,
+                collisionPendingEdit = true,
+                errorMessage = null,
+                statusMessage = null,
+            )
+        }
+    }
+
+    /** Throws the plan away and returns to a clean task entry form. */
     fun rejectPlan() = launchBusy {
         val plan = _uiState.value.plan
         if (plan != null) {
-            val discarded = port.discardPlan(plan.taskId)
-            if (discarded is FlowResult.Failed) return@launchBusy fail(discarded.message)
+            val discarded = runPort { port.discardPlan(plan.taskId) }
+            if (discarded is FlowResult.Failed) return@launchBusy fail(discarded.message, discarded.isCollision)
         }
-        val channels = runCatching { port.availableChannels() }.getOrDefault(_uiState.value.availableChannels)
-        _uiState.value = SessionFlowUiState(
-            availableChannels = channels,
-            statusMessage = "Plan discarded.",
-        )
+        loadAvailableChannels()
+        _uiState.update { current ->
+            SessionFlowUiState(
+                availableChannels = current.availableChannels,
+                statusMessage = "Plan discarded.",
+            )
+        }
     }
 
     fun refreshSession() = sessionStep { port.sessionState(it) }
-    fun confirmPairing() = sessionStep { port.confirmPairing(it) }
+
+    /** Background poll invoked while the session screen is visible; never interrupts user taps. */
+    fun refreshSessionQuietly() {
+        val current = _uiState.value
+        val activeSession = current.session ?: return
+        if (current.stage != SessionStage.SESSION || activeSession.terminal || current.isBusy) return
+        viewModelScope.launch {
+            val result = try {
+                runPort { port.sessionState(activeSession.sessionId) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@launch
+            }
+            if (result is FlowResult.Ok) {
+                _uiState.update { state ->
+                    if (state.stage == SessionStage.SESSION && state.session?.sessionId == result.value.sessionId) {
+                        state.copy(
+                            session = result.value,
+                            handover = if (result.value.terminal) null else state.handover,
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    fun confirmPairing(candidateCode: String? = null) = sessionStep { id ->
+        val trimmed = candidateCode?.trim()?.takeIf { it.isNotEmpty() }
+        if (trimmed != null) {
+            port.confirmPairing(id, trimmed)
+        } else {
+            port.confirmPairing(id)
+        }
+    }
+
     fun pause() = sessionStep { port.pause(it) }
     fun resume() = sessionStep { port.resume(it) }
     fun revoke() = sessionStep { port.revoke(it) }
@@ -225,9 +354,9 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
 
     /** True when there is nothing more to do here: an open session is on screen, or the look failed. */
     private suspend fun showOpenSession(): Boolean =
-        when (val found = port.openSession()) {
+        when (val found = runPort { port.openSession() }) {
             is FlowResult.Failed -> {
-                fail(found.message)
+                fail(found.message, found.isCollision)
                 true
             }
             is FlowResult.Ok -> found.value?.let { open ->
@@ -245,8 +374,8 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
 
     private fun sessionStep(call: suspend (String) -> FlowResult<SessionStateView>) = launchBusy {
         val id = _uiState.value.session?.sessionId ?: return@launchBusy fail("There is no session.")
-        when (val result = call(id)) {
-            is FlowResult.Failed -> fail(result.message)
+        when (val result = runPort { call(id) }) {
+            is FlowResult.Failed -> fail(result.message, result.isCollision)
             is FlowResult.Ok -> _uiState.update {
                 it.copy(
                     session = result.value,
@@ -257,8 +386,8 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
         }
     }
 
-    private fun fail(message: String) {
-        _uiState.update { it.copy(errorMessage = message) }
+    private fun fail(message: String, isCollision: Boolean = false) {
+        _uiState.update { it.copy(errorMessage = message, collisionPendingEdit = isCollision) }
     }
 
     private fun launchBusy(block: suspend () -> Unit) {
@@ -267,7 +396,7 @@ class SessionFlowViewModel(private val port: SessionFlowPort) : ViewModel() {
         viewModelScope.launch {
             try {
                 block()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
                 fail("The step failed: ${e::class.simpleName}")

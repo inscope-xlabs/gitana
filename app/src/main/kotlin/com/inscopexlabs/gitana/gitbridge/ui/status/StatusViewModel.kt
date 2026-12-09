@@ -17,6 +17,10 @@ interface ServiceControl {
  * Standard 1 – Stage 2: the health is the controller's own flow, so the screen cannot disagree with it.
  * Standard 1 – Stage 3: local and relay health stay separate states; a relay fault is never shown as a
  *                       local fault (RTB-53).
+ * Standard 2 – Stage 4: holds only an immutable reference to [health] and delegates control actions
+ *                       without launching background work of its own.
+ * Standard 2 – Stage 5: [health] and [control] are constructor-injected, verified in StatusViewModelTest
+ *                       and StatusScreenTest.
  */
 class StatusViewModel(
     val health: StateFlow<ServiceHealth>,

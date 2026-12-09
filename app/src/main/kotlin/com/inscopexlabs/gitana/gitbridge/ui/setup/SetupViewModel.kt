@@ -12,6 +12,7 @@ import com.inscopexlabs.gitana.gitbridge.core.session.ProbeObservation
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConfig
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConfigValidation
 import com.inscopexlabs.gitana.gitbridge.selftest.SelfTestReport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -82,11 +83,11 @@ class SetupViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             val loaded = withContext(ioDispatcher) {
-                val pat = runCatching { port.isGitHubPatProvisioned() }.getOrDefault(false)
+                val pat = safeCall { port.isGitHubPatProvisioned() }.getOrDefault(false)
                 val policyResult = port.loadPolicyConfig()
-                val relayCfg = runCatching { port.loadRelayConfig() }.getOrDefault(RelayConfig())
-                val relaySec = runCatching { port.isRelaySecretProvisioned() }.getOrDefault(false)
-                val channels = runCatching { port.listChannelQualifications() }.getOrDefault(emptyList())
+                val relayCfg = safeCall { port.loadRelayConfig() }.getOrDefault(RelayConfig())
+                val relaySec = safeCall { port.isRelaySecretProvisioned() }.getOrDefault(false)
+                val channels = safeCall { port.listChannelQualifications() }.getOrDefault(emptyList())
                 LoadedSetup(pat, policyResult, relayCfg, relaySec, channels)
             }
             val policy = when (val r = loaded.policyResult) {
@@ -119,7 +120,7 @@ class SetupViewModel(
             val result = withContext(ioDispatcher) {
                 val chars = trimmed.toCharArray()
                 try {
-                    runCatching {
+                    safeCall {
                         port.storeGitHubPat(chars)
                         port.isGitHubPatProvisioned()
                     }
@@ -151,7 +152,7 @@ class SetupViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
             val result = withContext(ioDispatcher) {
-                runCatching {
+                safeCall {
                     port.revokeGitHubPat()
                     port.isGitHubPatProvisioned()
                 }
@@ -294,7 +295,7 @@ class SetupViewModel(
             val result = withContext(ioDispatcher) {
                 val chars = trimmed.toCharArray()
                 try {
-                    runCatching {
+                    safeCall {
                         port.provisionRelaySecret(chars)
                         port.isRelaySecretProvisioned()
                     }
@@ -327,7 +328,7 @@ class SetupViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
             val result = withContext(ioDispatcher) {
-                runCatching {
+                safeCall {
                     val once = port.generateRelaySecret()
                     val provisioned = port.isRelaySecretProvisioned()
                     once to provisioned
@@ -358,7 +359,7 @@ class SetupViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
             val result = withContext(ioDispatcher) {
-                runCatching {
+                safeCall {
                     val once = port.rotateRelaySecret()
                     val provisioned = port.isRelaySecretProvisioned()
                     once to provisioned
@@ -389,7 +390,7 @@ class SetupViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
             val result = withContext(ioDispatcher) {
-                runCatching {
+                safeCall {
                     port.revokeRelaySecret()
                     port.isRelaySecretProvisioned()
                 }
@@ -423,7 +424,7 @@ class SetupViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
             val report = withContext(ioDispatcher) {
-                runCatching { port.runSelfTest(probeRelayHealth) }
+                safeCall { port.runSelfTest(probeRelayHealth) }
             }
             report.onSuccess { r ->
                 _uiState.update {
@@ -458,7 +459,7 @@ class SetupViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
             val result = withContext(ioDispatcher) {
-                runCatching {
+                safeCall {
                     val recorded = port.recordChannelQualification(
                         applicationId = trimmedApp,
                         plan = plan.trim(),
@@ -504,6 +505,15 @@ class SetupViewModel(
         _uiState.update { it.copy(generatedRelaySecret = null) }
         super.onCleared()
     }
+
+    private suspend inline fun <T> safeCall(crossinline block: suspend () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
 
     private data class LoadedSetup(
         val patProvisioned: Boolean,

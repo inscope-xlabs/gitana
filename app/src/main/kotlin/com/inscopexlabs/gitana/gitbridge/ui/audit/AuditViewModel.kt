@@ -3,6 +3,7 @@ package com.inscopexlabs.gitana.gitbridge.ui.audit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.inscopexlabs.gitana.gitbridge.contracts.audit.AuditEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,14 +49,12 @@ class AuditViewModel(
     fun refresh() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val result = withContext(ioDispatcher) {
-                runCatching {
+            try {
+                val (items, failures) = withContext(ioDispatcher) {
                     val items = auditPort.listRecent()
                     val failures = auditPort.failureCount()
                     items to failures
                 }
-            }
-            result.onSuccess { (items, failures) ->
                 _uiState.update {
                     it.copy(
                         events = items,
@@ -64,7 +63,9 @@ class AuditViewModel(
                         errorMessage = null,
                     )
                 }
-            }.onFailure { err ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Exception) {
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -78,15 +79,13 @@ class AuditViewModel(
     fun clearAll() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, statusMessage = null) }
-            val result = withContext(ioDispatcher) {
-                runCatching {
+            try {
+                val (removed, items, failures) = withContext(ioDispatcher) {
                     val removed = auditPort.clearAll()
                     val items = auditPort.listRecent()
                     val failures = auditPort.failureCount()
                     Triple(removed, items, failures)
                 }
-            }
-            result.onSuccess { (removed, items, failures) ->
                 _uiState.update {
                     it.copy(
                         events = items,
@@ -96,7 +95,9 @@ class AuditViewModel(
                         statusMessage = "Cleared $removed audit event(s).",
                     )
                 }
-            }.onFailure { err ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Exception) {
                 _uiState.update {
                     it.copy(
                         isLoading = false,

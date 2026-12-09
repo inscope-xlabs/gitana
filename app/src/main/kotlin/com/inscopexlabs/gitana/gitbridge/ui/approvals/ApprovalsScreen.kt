@@ -260,8 +260,13 @@ private fun ChangePreview(requestId: String, preview: ApprovalChangePreview?) {
         preview.baseBranch?.let { Text("Base branch: $it", style = MaterialTheme.typography.bodyMedium) }
         Text(preview.overwriteNote, style = MaterialTheme.typography.bodyMedium)
         preview.contentSha256?.let { digest ->
+            val lineSummary = if (preview.removedLines > 0) {
+                "+${preview.addedLines} / -${preview.removedLines} lines, ${preview.contentBytes} bytes"
+            } else {
+                "${preview.addedLines} lines, ${preview.contentBytes} bytes"
+            }
             Text(
-                text = "${preview.addedLines} lines, ${preview.contentBytes} bytes",
+                text = lineSummary,
                 style = MaterialTheme.typography.bodySmall,
             )
             Text(
@@ -305,10 +310,10 @@ private fun ChangePreview(requestId: String, preview: ApprovalChangePreview?) {
     }
 }
 
-/** Agent content as plain text in a box of bounded height. Long content is laid out in pieces. */
+/** Agent/diff content as plain text in a box of bounded height. Long content is laid out in pieces. */
 @Composable
 private fun UntrustedContent(requestId: String, content: String) {
-    val pieces = remember(content) { content.lineSequence().flatMap { it.chunkedOrEmpty() }.toList() }
+    val lines = remember(content) { content.lineSequence().flatMap { it.chunkedOrEmpty() }.toList() }
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = MaterialTheme.shapes.small,
@@ -320,8 +325,20 @@ private fun UntrustedContent(requestId: String, content: String) {
                 .padding(8.dp)
                 .testTag("approval_content_$requestId"),
         ) {
-            items(pieces) { piece ->
-                Text(piece, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            items(lines) { line ->
+                val color = when {
+                    line.startsWith("+ ") -> MaterialTheme.colorScheme.primary
+                    line.startsWith("- ") -> MaterialTheme.colorScheme.error
+                    line.startsWith("@@") || line.startsWith("--- ") || line.startsWith("+++ ") ->
+                        MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = color,
+                    fontFamily = FontFamily.Monospace,
+                )
             }
         }
     }

@@ -23,12 +23,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -51,9 +53,9 @@ fun CredentialsScreen(
     modifier: Modifier = Modifier,
 ) {
     var patInput by remember { mutableStateOf("") }
-    var relayEnabled by remember(uiState.relayConfig.enabled) { mutableStateOf(uiState.relayConfig.enabled) }
-    var relayUrl by remember(uiState.relayConfig.connectUrl) { mutableStateOf(uiState.relayConfig.connectUrl) }
-    var relayDeviceId by remember(uiState.relayConfig.deviceId) { mutableStateOf(uiState.relayConfig.deviceId) }
+    var relayEnabled by rememberSaveable(uiState.relayConfig.enabled) { mutableStateOf(uiState.relayConfig.enabled) }
+    var relayUrl by rememberSaveable(uiState.relayConfig.connectUrl) { mutableStateOf(uiState.relayConfig.connectUrl) }
+    var relayDeviceId by rememberSaveable(uiState.relayConfig.deviceId) { mutableStateOf(uiState.relayConfig.deviceId) }
     var relaySecretInput by remember { mutableStateOf("") }
 
     Column(
@@ -83,7 +85,9 @@ fun CredentialsScreen(
                             MaterialTheme.colorScheme.errorContainer
                         },
                         shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.testTag("pat_status_badge"),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("pat_status_badge"),
                     ) {
                         Text(
                             text = if (uiState.patProvisioned) "Provisioned" else "Missing",

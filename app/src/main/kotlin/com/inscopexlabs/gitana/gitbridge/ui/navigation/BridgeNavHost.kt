@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -50,6 +51,7 @@ import com.inscopexlabs.gitana.gitbridge.service.ServiceHealth
 import com.inscopexlabs.gitana.gitbridge.ui.status.ServiceControl
 import com.inscopexlabs.gitana.gitbridge.ui.status.StatusScreen
 import com.inscopexlabs.gitana.gitbridge.ui.status.StatusViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 
 private enum class BridgeDestination {
@@ -100,7 +102,7 @@ fun BridgeNavHost(
         factory = viewModelFactory { initializer { StatusViewModel(serviceHealth, serviceControl) } },
     )
     val sessionViewModel: SessionFlowViewModel = viewModel(
-        factory = viewModelFactory { initializer { SessionFlowViewModel(sessionFlowPort) } },
+        factory = viewModelFactory { initializer { SessionFlowViewModel(sessionFlowPort, Dispatchers.IO) } },
     )
     val setupViewModel: SetupViewModel = viewModel(
         factory = viewModelFactory { initializer { SetupViewModel(setupPort) } },
@@ -115,9 +117,9 @@ fun BridgeNavHost(
     )
     val setupState by taskSetupViewModel.uiState.collectAsStateWithLifecycle()
     val pending by approvalsViewModel.pendingApprovals.collectAsStateWithLifecycle()
-    var destination by remember { mutableStateOf(BridgeDestination.STATUS) }
+    var destination by rememberSaveable { mutableStateOf(BridgeDestination.STATUS) }
     // The draft the wizard opens: null starts a new task, an id resumes that draft.
-    var setupDraftId by remember { mutableStateOf<String?>(null) }
+    var setupDraftId by rememberSaveable { mutableStateOf<String?>(null) }
     // A text shared into the app, waiting until the wizard is open to receive it.
     var pendingSharedText by remember { mutableStateOf<String?>(null) }
 

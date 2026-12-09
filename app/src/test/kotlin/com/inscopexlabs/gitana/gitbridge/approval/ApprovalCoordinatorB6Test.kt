@@ -441,6 +441,103 @@ class ApprovalCoordinatorB6Test {
         assertEquals(300_000L, ApprovalDeadlines.RELAY_APPROVAL_WINDOW_MILLIS)
         assertEquals(600_000L, ApprovalDeadlines.LOCAL_APPROVAL_WINDOW_MILLIS)
     }
+
+    @Test
+    fun `write approval computes real line diff against branch baseline and sanitizes repo content`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val clock = VirtualClock(testScheduler)
+            val notifier = FakeNotifier()
+            val coordinator = ApprovalCoordinator(
+                notifier = notifier,
+                clock = clock,
+                baselineReader = BranchFileBaselineReader { _, _, _ ->
+                    BranchFileBaseline.Found(
+                        content = "line1\nold\u202Eline\nline3",
+                        sha = "abc123def",
+                    )
+                },
+            )
+            val viewModel = ApprovalsViewModel(coordinator)
+
+            val job = async {
+                coordinator.requestApproval(
+                    writeRequest(
+                        clock = clock,
+                        id = "req-diff-1",
+                        secretContent = "line1\nnew line\nline3\nline4",
+                    ),
+                    reason = "Confirm update",
+                )
+            }
+            while (!coordinator.isPending("req-diff-1")) {
+                delay(5L)
+            }
+
+            val preview = viewModel.pendingApprovals.value.single().changePreview
+            assertNotNull(preview)
+            assertEquals(2, preview!!.addedLines)
+            assertEquals(1, preview.removedLines)
+            val body = preview.inlineUntrustedContent!!
+            assertTrue(body.contains("--- a/docs/hello.md"))
+            assertTrue(body.contains("+++ b/docs/hello.md"))
+            assertTrue(body.contains("- old\\u202eline"))
+            assertTrue(body.contains("+ new line"))
+            assertTrue(body.contains("+ line4"))
+            assertFalse(body.contains('\u202E'))
+
+            assertTrue(coordinator.approve("req-diff-1"))
+            assertEquals(ApprovalResult.APPROVED, job.await())
+        }
+
+    @Test
+    fun `baseline lookup failure degrades preview without blocking approval while cancellation propagates`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val clock = VirtualClock(testScheduler)
+            val failingCoordinator = ApprovalCoordinator(
+                notifier = FakeNotifier(),
+                clock = clock,
+                baselineReader = BranchFileBaselineReader { _, _, _ ->
+                    throw IllegalStateException("GitHub offline")
+                },
+            )
+            val failingVm = ApprovalsViewModel(failingCoordinator)
+            val approveJob = async {
+                failingCoordinator.requestApproval(
+                    writeRequest(clock, id = "req-baseline-err", secretContent = "a\nb"),
+                    "Confirm",
+                )
+            }
+            while (!failingCoordinator.isPending("req-baseline-err")) {
+                delay(5L)
+            }
+            val degradedPreview = failingVm.pendingApprovals.value.single().changePreview!!
+            assertTrue(degradedPreview.overwriteNote.contains("Line diff unavailable", ignoreCase = true))
+            assertTrue(degradedPreview.overwriteNote.contains("GitHub offline"))
+            assertTrue(failingCoordinator.approve("req-baseline-err"))
+            assertEquals(ApprovalResult.APPROVED, approveJob.await())
+
+            val cancellingCoordinator = ApprovalCoordinator(
+                notifier = FakeNotifier(),
+                clock = clock,
+                baselineReader = BranchFileBaselineReader { _, _, _ ->
+                    delay(10_000L)
+                    BranchFileBaseline.Missing
+                },
+            )
+            val cancelled = AtomicBoolean(false)
+            val cancelledJob = launch {
+                try {
+                    cancellingCoordinator.requestApproval(writeRequest(clock, id = "req-baseline-cancel"), "Confirm")
+                } catch (_: CancellationException) {
+                    cancelled.set(true)
+                }
+            }
+            delay(5L)
+            cancelledJob.cancel()
+            cancelledJob.join()
+            assertTrue(cancelled.get())
+            assertFalse(cancellingCoordinator.isPending("req-baseline-cancel"))
+        }
 }
 
 /** A guard that narrows nothing, so these tests exercise approval and not the session grant. */

@@ -278,14 +278,43 @@ class TransferExecutor(
             }
 
             val operationId = "transfer-" + input.taskId + "-" + input.responseId + "-" + head.sha
-            val commit = committer.commit(
-                taskId = input.taskId,
-                files = files,
-                deletedPaths = deletedPaths,
-                message = message(input, acceptedWork),
-                parentSha = head.sha,
-                operationId = operationId,
-            )
+            val commit = try {
+                committer.commit(
+                    taskId = input.taskId,
+                    files = files,
+                    deletedPaths = deletedPaths,
+                    message = message(input, acceptedWork),
+                    parentSha = head.sha,
+                    operationId = operationId,
+                )
+            } catch (error: Exception) {
+                val failureRecord = store.append(
+                    TransferRecord.FAILURE_KIND,
+                    jsonObject(
+                        "task_id" to JsonValue.Text(input.taskId),
+                        "response_id" to JsonValue.Text(input.responseId),
+                        "response_commit_sha" to JsonValue.Text(input.submission.commitSha),
+                        "prior_task_head_sha" to JsonValue.Text(head.sha),
+                        "reason" to JsonValue.Text(error.message ?: "Transfer commit failed."),
+                        "recorded_at" to JsonValue.Text(input.at),
+                    ),
+                    input.at,
+                )
+                return TransferOutcome(
+                    status = TransferStatus.FAILED,
+                    failures = listOf(
+                        TransferFailure(
+                            TransferGate.T7,
+                            "TRANSFER_COMMIT_FAILED",
+                            "Transfer commit failed without modifying task head: " + (error.message ?: ""),
+                        ),
+                    ),
+                    conflicts = emptyList(),
+                    record = null,
+                    tree = head.tree,
+                    evidence = gate.evidence + mapOf("failure_record_id" to failureRecord.id),
+                )
+            }
 
             val record = TransferRecord(
                 taskId = input.taskId,

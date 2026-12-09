@@ -48,6 +48,15 @@ class SessionFlowViewModelTest {
         override suspend fun confirmPairing(sessionId: String): FlowResult<SessionStateView> {
             calls += "confirm"; state = state.copy(state = "ACTIVE", pairingChallenge = null); return FlowResult.Ok(state)
         }
+        override suspend fun confirmPairing(sessionId: String, candidateCode: String?): FlowResult<SessionStateView> {
+            calls += "confirm:$candidateCode"
+            return if (candidateCode == state.pairingChallenge) {
+                state = state.copy(state = "ACTIVE", pairingChallenge = null)
+                FlowResult.Ok(state)
+            } else {
+                FlowResult.Failed("Invalid pairing challenge.")
+            }
+        }
         override suspend fun pause(sessionId: String): FlowResult<SessionStateView> {
             calls += "pause"; state = state.copy(state = "SUSPENDED"); return FlowResult.Ok(state)
         }
@@ -70,7 +79,7 @@ class SessionFlowViewModelTest {
     @Test
     fun `a submitted task is drafted and shown for review`() {
         val port = FakePort()
-        val vm = SessionFlowViewModel(port)
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
 
         vm.submitTask(entry)
 
@@ -84,7 +93,7 @@ class SessionFlowViewModelTest {
     @Test
     fun `the plan is drafted for the path the operator chose`() {
         val port = FakePort()
-        val vm = SessionFlowViewModel(port)
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
 
         vm.submitTask(entry.copy(overRelay = true))
 
@@ -95,7 +104,7 @@ class SessionFlowViewModelTest {
     @Test
     fun `a refused task stays on entry and shows the reason`() {
         val port = FakePort().apply { submit = FlowResult.Failed("repository: malformed") }
-        val vm = SessionFlowViewModel(port)
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
 
         vm.submitTask(entry)
 
@@ -107,7 +116,7 @@ class SessionFlowViewModelTest {
     @Test
     fun `approving the plan approves its digest, bootstraps and starts a session awaiting pairing`() {
         val port = FakePort()
-        val vm = SessionFlowViewModel(port)
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
         vm.submitTask(entry)
 
         vm.approvePlanAndStart()
@@ -124,7 +133,7 @@ class SessionFlowViewModelTest {
     @Test
     fun `a failed bootstrap leaves the plan on screen and starts no session`() {
         val port = FakePort().apply { bootstrapResult = FlowResult.Failed("Bootstrap failed at CREATE_BRANCH") }
-        val vm = SessionFlowViewModel(port)
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
         vm.submitTask(entry)
 
         vm.approvePlanAndStart()
@@ -138,7 +147,7 @@ class SessionFlowViewModelTest {
 
     @Test
     fun `copying the handover clears the secret from the state`() {
-        val vm = SessionFlowViewModel(FakePort())
+        val vm = SessionFlowViewModel(FakePort(), Dispatchers.Main)
         vm.submitTask(entry)
         vm.approvePlanAndStart()
 
@@ -150,7 +159,7 @@ class SessionFlowViewModelTest {
     @Test
     fun `pairing, pause, resume and revoke each reach the port and end the session on revoke`() {
         val port = FakePort()
-        val vm = SessionFlowViewModel(port)
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
         vm.submitTask(entry)
         vm.approvePlanAndStart()
 
@@ -172,7 +181,7 @@ class SessionFlowViewModelTest {
     @Test
     fun `discarding the plan returns to entry`() {
         val port = FakePort()
-        val vm = SessionFlowViewModel(port)
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
         vm.submitTask(entry)
 
         vm.rejectPlan()
@@ -189,7 +198,7 @@ class SessionFlowViewModelTest {
             open = FlowResult.Ok(state)
         }
 
-        val vm = SessionFlowViewModel(port)
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
 
         assertEquals(SessionStage.SESSION, vm.uiState.value.stage)
         assertEquals("sess-1", vm.uiState.value.session?.sessionId)
@@ -205,7 +214,7 @@ class SessionFlowViewModelTest {
     @Test
     fun `a task is not submitted until it is known that no session is open`() {
         val port = FakePort().apply { open = FlowResult.Failed("unreadable") }
-        val vm = SessionFlowViewModel(port)
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
 
         vm.submitTask(entry)
 
@@ -218,6 +227,59 @@ class SessionFlowViewModelTest {
 
         assertEquals(SessionStage.SESSION, vm.uiState.value.stage)
         assertTrue(port.calls.isEmpty())
+    }
+
+    @Test
+    fun `collision marks collisionPendingEdit and editTaskAfterCollision keeps taskDraft across retry`() {
+        val port = FakePort().apply {
+            bootstrapResult = FlowResult.Failed("Bootstrap stopped with nothing overwritten", isCollision = true)
+        }
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
+        vm.submitTask(entry)
+
+        vm.approvePlanAndStart()
+
+        assertTrue(vm.uiState.value.collisionPendingEdit)
+        vm.editTaskAfterCollision()
+
+        assertEquals(SessionStage.ENTRY, vm.uiState.value.stage)
+        assertNull(vm.uiState.value.plan)
+        assertTrue(vm.uiState.value.collisionPendingEdit)
+        assertEquals(entry.repository, vm.uiState.value.taskDraft.repository)
+        assertEquals(entry.title, vm.uiState.value.taskDraft.title)
+        assertEquals(entry.objective, vm.uiState.value.taskDraft.objective)
+    }
+
+    @Test
+    fun `optional pairing code verification rejects wrong code and confirms matching code`() {
+        val port = FakePort()
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
+        vm.submitTask(entry)
+        vm.approvePlanAndStart()
+
+        vm.confirmPairing("000000")
+        assertEquals("AWAITING_PIN", vm.uiState.value.session?.state)
+        assertEquals("Invalid pairing challenge.", vm.uiState.value.errorMessage)
+
+        vm.confirmPairing("123456")
+        assertEquals("ACTIVE", vm.uiState.value.session?.state)
+        assertNull(vm.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun `quiet polling updates session state and clears handover when terminal`() {
+        val port = FakePort()
+        val vm = SessionFlowViewModel(port, Dispatchers.Main)
+        vm.submitTask(entry)
+        vm.approvePlanAndStart()
+        assertNotNull(vm.uiState.value.handover)
+
+        port.state = port.state.copy(state = "EXPIRED", terminal = true, pairingChallenge = null)
+        vm.refreshSessionQuietly()
+
+        assertEquals("EXPIRED", vm.uiState.value.session?.state)
+        assertTrue(vm.uiState.value.session?.terminal == true)
+        assertNull(vm.uiState.value.handover)
     }
 
     @Test

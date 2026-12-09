@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalChangePreview
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalDecider
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalSummary
+import com.inscopexlabs.gitana.gitbridge.approval.BranchFileBaseline
 import com.inscopexlabs.gitana.gitbridge.approval.NotificationDeliveryState
 import com.inscopexlabs.gitana.gitbridge.approval.PendingApprovalSnapshot
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.Principal
@@ -154,8 +155,9 @@ class ApprovalsScreenTest {
     fun `characters that reorder text are shown as escapes`() {
         val preview = writePreview("safe\u202Etxt.exe")
 
-        assertFalse(preview.fullUntrustedContent!!.contains('\u202E'))
-        assertTrue(preview.fullUntrustedContent!!.contains("safe\\u202etxt.exe"))
+        val full = requireNotNull(preview.fullUntrustedContent)
+        assertFalse(full.contains('\u202E'))
+        assertTrue(full.contains("safe\\u202etxt.exe"))
     }
 
     @Test
@@ -172,5 +174,27 @@ class ApprovalsScreenTest {
         composeRule.onNodeWithTag("approvals_decline_req-ui-2").performScrollTo().performClick()
 
         assertEquals(listOf("decline:req-ui-2"), decider.decisions)
+    }
+
+    @Test
+    fun `unified line difference against branch baseline is displayed in preview`() {
+        val preview = ApprovalChangePreview.from(
+            RequestEnvelope(
+                contractVersion = ContractVersion.CURRENT,
+                requestId = "req-ui-diff",
+                issuedAtMillis = 1_000L,
+                expiresAtMillis = 120_000L,
+                principal = Principal("local-agent", TransportKind.LOCALHOST),
+                operation = ToolOperation.WRITE_FILE,
+                arguments = WriteFileArgs("acme/widgets", "docs/hello.md", "alpha\nbeta-new\ngamma", "feature/test", "message"),
+            ),
+            baseline = BranchFileBaseline.Found("alpha\nbeta-old\ngamma", "sha-old"),
+        )
+        show(preview)
+
+        composeRule.onNodeWithText("+1 / -1 lines, ", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("approval_content_req-ui-3").performScrollTo()
+        composeRule.onNodeWithText("- beta-old", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("+ beta-new", substring = true).performScrollTo().assertIsDisplayed()
     }
 }

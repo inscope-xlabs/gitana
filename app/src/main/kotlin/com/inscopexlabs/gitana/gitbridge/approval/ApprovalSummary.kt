@@ -117,13 +117,57 @@ data class ApprovalChangePreview(
         const val END_DELIMITER: String =
             "--- END UNTRUSTED DATA ---"
 
-        fun from(request: RequestEnvelope): ApprovalChangePreview {
+        fun from(request: RequestEnvelope): ApprovalChangePreview =
+            from(request, baseline = null)
+
+        fun from(
+            request: RequestEnvelope,
+            baseline: BranchFileBaseline?,
+        ): ApprovalChangePreview {
             return when (val args = request.arguments) {
                 is WriteFileArgs -> {
                     val rawBytes = args.content.toByteArray(StandardCharsets.UTF_8)
                     val digest = sha256Hex(rawBytes)
-                    val lines = countLines(args.content)
-                    val sanitized = sanitizeUntrusted(args.content)
+                    val (diffRaw, addedLines, removedLines, note) = when (baseline) {
+                        is BranchFileBaseline.Found -> {
+                            val diff = LineDiffBuilder.diffLines(args.path, baseline.content, args.content)
+                            Quadruple(
+                                diff.diffBody,
+                                diff.addedLines,
+                                diff.removedLines,
+                                "Modifying existing file '${args.path}' on '${args.branch}' " +
+                                    "(SHA ${baseline.sha.take(10)}): +${diff.addedLines} / -${diff.removedLines} lines.",
+                            )
+                        }
+                        BranchFileBaseline.Missing -> {
+                            val diff = LineDiffBuilder.addedFileDiff(args.path, args.content)
+                            Quadruple(
+                                diff.diffBody,
+                                diff.addedLines,
+                                0,
+                                "New file '${args.path}' on '${args.branch}': +${diff.addedLines} lines.",
+                            )
+                        }
+                        is BranchFileBaseline.TooLargeOrUnsupported -> Quadruple(
+                            args.content,
+                            countLines(args.content),
+                            0,
+                            "Line diff unavailable (${baseline.reason}). If '${args.path}' exists on '${args.branch}', approved write replaces its content.",
+                        )
+                        is BranchFileBaseline.Unavailable -> Quadruple(
+                            args.content,
+                            countLines(args.content),
+                            0,
+                            "Line diff unavailable (${baseline.reason}). If '${args.path}' exists on '${args.branch}', approved write replaces its content.",
+                        )
+                        null -> Quadruple(
+                            args.content,
+                            countLines(args.content),
+                            0,
+                            "If '${args.path}' already exists on '${args.branch}', approved write replaces its content.",
+                        )
+                    }
+                    val sanitized = sanitizeUntrusted(diffRaw)
                     val truncated = truncateUtf8(sanitized, MAX_INLINE_BYTES)
                     ApprovalChangePreview(
                         operationLabel = "Write file",
@@ -131,11 +175,11 @@ data class ApprovalChangePreview(
                         targetBranch = args.branch,
                         baseBranch = null,
                         targetPath = args.path,
-                        addedLines = lines,
-                        removedLines = 0,
+                        addedLines = addedLines,
+                        removedLines = removedLines,
                         contentBytes = rawBytes.size,
                         contentSha256 = digest,
-                        overwriteNote = "If '${args.path}' already exists on '${args.branch}', approved write replaces its content.",
+                        overwriteNote = note,
                         inlineUntrustedContent = wrapUntrusted(truncated.first),
                         fullUntrustedContent = wrapUntrusted(sanitized),
                         isInlineTruncated = truncated.second,
@@ -143,18 +187,60 @@ data class ApprovalChangePreview(
                 }
 
                 is DeleteFileArgs -> {
-                    ApprovalChangePreview(
-                        operationLabel = "Delete file",
-                        targetRepo = args.repo,
-                        targetBranch = args.branch,
-                        baseBranch = null,
-                        targetPath = args.path,
-                        addedLines = 0,
-                        removedLines = 1,
-                        contentBytes = 0,
-                        contentSha256 = null,
-                        overwriteNote = "Existing file '${args.path}' on '${args.branch}' will be removed.",
-                    )
+                    when (baseline) {
+                        is BranchFileBaseline.Found -> {
+                            val diff = LineDiffBuilder.deletedFileDiff(args.path, baseline.content)
+                            val sanitized = sanitizeUntrusted(diff.diffBody)
+                            val truncated = truncateUtf8(sanitized, MAX_INLINE_BYTES)
+                            ApprovalChangePreview(
+                                operationLabel = "Delete file",
+                                targetRepo = args.repo,
+                                targetBranch = args.branch,
+                                baseBranch = null,
+                                targetPath = args.path,
+                                addedLines = 0,
+                                removedLines = diff.removedLines,
+                                contentBytes = 0,
+                                contentSha256 = null,
+                                overwriteNote = "Existing file '${args.path}' on '${args.branch}' " +
+                                    "(SHA ${baseline.sha.take(10)}, ${diff.removedLines} lines) will be removed.",
+                                inlineUntrustedContent = wrapUntrusted(truncated.first),
+                                fullUntrustedContent = wrapUntrusted(sanitized),
+                                isInlineTruncated = truncated.second,
+                            )
+                        }
+                        BranchFileBaseline.Missing -> ApprovalChangePreview(
+                            operationLabel = "Delete file",
+                            targetRepo = args.repo,
+                            targetBranch = args.branch,
+                            baseBranch = null,
+                            targetPath = args.path,
+                            addedLines = 0,
+                            removedLines = 0,
+                            contentBytes = 0,
+                            contentSha256 = null,
+                            overwriteNote = "File '${args.path}' was not found on '${args.branch}' (may fail if absent).",
+                        )
+                        is BranchFileBaseline.TooLargeOrUnsupported, is BranchFileBaseline.Unavailable, null -> {
+                            val detail = when (baseline) {
+                                is BranchFileBaseline.TooLargeOrUnsupported -> " (${baseline.reason})"
+                                is BranchFileBaseline.Unavailable -> " (${baseline.reason})"
+                                else -> ""
+                            }
+                            ApprovalChangePreview(
+                                operationLabel = "Delete file",
+                                targetRepo = args.repo,
+                                targetBranch = args.branch,
+                                baseBranch = null,
+                                targetPath = args.path,
+                                addedLines = 0,
+                                removedLines = 1,
+                                contentBytes = 0,
+                                contentSha256 = null,
+                                overwriteNote = "Existing file '${args.path}' on '${args.branch}' will be removed$detail.",
+                            )
+                        }
+                    }
                 }
 
                 is CreateBranchArgs -> {
@@ -233,6 +319,13 @@ data class ApprovalChangePreview(
                 }
             }
         }
+
+        private data class Quadruple(
+            val body: String,
+            val added: Int,
+            val removed: Int,
+            val note: String,
+        )
 
         internal fun sanitizeUntrusted(raw: String): String {
             // Strip ANSI escape sequences and control characters (A-69) except \n and \t, and

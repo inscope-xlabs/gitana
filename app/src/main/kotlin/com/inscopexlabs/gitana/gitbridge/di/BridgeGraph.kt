@@ -6,8 +6,18 @@ import com.inscopexlabs.gitana.gitbridge.approval.AndroidApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalCoordinator
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotificationReceiver
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotifier
+import com.inscopexlabs.gitana.gitbridge.approval.BranchFileBaseline
+import com.inscopexlabs.gitana.gitbridge.approval.BranchFileBaselineReader
+import com.inscopexlabs.gitana.gitbridge.contracts.authz.Principal
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
 import com.inscopexlabs.gitana.gitbridge.contracts.credential.CredentialClass
+import com.inscopexlabs.gitana.gitbridge.contracts.envelope.RequestEnvelope
+import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeException
+import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ReadFileArgs
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
+import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
+import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
 import com.inscopexlabs.gitana.gitbridge.core.application.AuditSink
 import com.inscopexlabs.gitana.gitbridge.core.application.BridgeService
 import com.inscopexlabs.gitana.gitbridge.core.application.DuplicateDetector
@@ -89,6 +99,7 @@ import com.inscopexlabs.gitana.gitbridge.vault.KeystoreKeyProvider
 import com.inscopexlabs.gitana.gitbridge.vault.LocalClientCredentialManager
 import com.inscopexlabs.gitana.gitbridge.vault.RelayDeviceCredentialManager
 import com.inscopexlabs.gitana.gitbridge.vault.VaultKeyProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -204,25 +215,6 @@ class BridgeGraph(
 
     val policyEngine: PolicyEngine = PolicyEngineImpl(policyConfig)
 
-    val approvalNotifier: ApprovalNotifier = AndroidApprovalNotifier(appContext, clock = clock)
-
-    val approvalCoordinator: ApprovalCoordinator = ApprovalCoordinator(
-        notifier = approvalNotifier,
-        clock = clock,
-        relayWindowMillis = resourceLimits.relayApprovalWindowMillis,
-        localWindowMillis = resourceLimits.localApprovalWindowMillis,
-    )
-    val approvalGate: ApprovalGate = approvalCoordinator
-    val approvalNotificationReceiver: ApprovalNotificationReceiver =
-        ApprovalNotificationReceiver(approvalCoordinator)
-
-    /** Task intake (S1). Held strictly in memory (`Q10`), so a restart empties it. */
-    val taskRepository: TaskRepository = InMemoryTaskRepository()
-    val taskIntake: TaskIntake = TaskIntake(taskRepository)
-
-    /** Shared process-wide serialization coordinator for this bridge graph. */
-    val writeCoordinator: WriteCoordinator = InMemoryWriteCoordinator()
-
     /**
      * Keystore-backed AES-256-GCM credential vault (`F3`, `P9`). Plaintext secrets exist
      * only transiently inside callback blocks; fails closed with `AUTH_FAILED` until provisioned.
@@ -237,11 +229,65 @@ class BridgeGraph(
     val localClientCredentialManager: LocalClientCredentialManager = LocalClientCredentialManager()
     val credentialStore: CredentialStorePort = credentialVault
 
+    private val gitHubClient = GitHubHttpClient(credentialStore, resourceLimits)
+
+    private val gitHubRestAdapter = GitHubRestAdapter(
+        client = gitHubClient,
+        clock = clock::nowMillis,
+        resourceLimits = resourceLimits,
+    )
+
+    val approvalNotifier: ApprovalNotifier = AndroidApprovalNotifier(appContext, clock = clock)
+
+    val approvalCoordinator: ApprovalCoordinator = ApprovalCoordinator(
+        notifier = approvalNotifier,
+        clock = clock,
+        relayWindowMillis = resourceLimits.relayApprovalWindowMillis,
+        localWindowMillis = resourceLimits.localApprovalWindowMillis,
+        baselineReader = BranchFileBaselineReader { repo, path, branch ->
+            val now = clock.nowMillis()
+            val envelope = RequestEnvelope(
+                contractVersion = ContractVersion.CURRENT,
+                requestId = "preview_${now}_${path.hashCode()}",
+                issuedAtMillis = now,
+                expiresAtMillis = now + 5_000L,
+                principal = Principal("operator:preview", TransportKind.LOCALHOST),
+                operation = ToolOperation.READ_FILE,
+                arguments = ReadFileArgs(repo = repo, path = path, ref = branch),
+            )
+            try {
+                when (val result = gitHubRestAdapter.execute(envelope, deadlineMillis = now + 5_000L)) {
+                    is ToolResult.FileContent -> BranchFileBaseline.Found(result.content, result.sha)
+                    else -> BranchFileBaseline.Unavailable("Unexpected preview read result.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BridgeException) {
+                when (e.error.code) {
+                    ErrorCode.NOT_FOUND -> BranchFileBaseline.Missing
+                    ErrorCode.PAYLOAD_TOO_LARGE, ErrorCode.UNSUPPORTED_CONTENT ->
+                        BranchFileBaseline.TooLargeOrUnsupported(e.error.message)
+                    else -> BranchFileBaseline.Unavailable(e.error.message)
+                }
+            } catch (e: Exception) {
+                BranchFileBaseline.Unavailable(e.message ?: e::class.java.simpleName)
+            }
+        },
+    )
+    val approvalGate: ApprovalGate = approvalCoordinator
+    val approvalNotificationReceiver: ApprovalNotificationReceiver =
+        ApprovalNotificationReceiver(approvalCoordinator)
+
+    /** Task intake (S1). Held strictly in memory (`Q10`), so a restart empties it. */
+    val taskRepository: TaskRepository = InMemoryTaskRepository()
+    val taskIntake: TaskIntake = TaskIntake(taskRepository)
+
+    /** Shared process-wide serialization coordinator for this bridge graph. */
+    val writeCoordinator: WriteCoordinator = InMemoryWriteCoordinator()
+
     /**
      * Session planning (S2). Held strictly in memory (`Q10`).
      */
-    private val gitHubClient = GitHubHttpClient(credentialStore, resourceLimits)
-
     val sessionPlanRepository: SessionPlanRepository = InMemorySessionPlanRepository()
     val sessionPlanService: SessionPlanService = SessionPlanService(
         intake = taskIntake,
@@ -255,13 +301,7 @@ class BridgeGraph(
      * The one dispatch step of the pipeline and of bootstrap (F1). It sends the canonical path to
      * the GitHub REST adapter.
      */
-    private val gitHubDispatcher: GitHubAdapter = GitHostDispatcher(
-        GitHubRestAdapter(
-            client = gitHubClient,
-            clock = clock::nowMillis,
-            resourceLimits = resourceLimits,
-        ),
-    )
+    private val gitHubDispatcher: GitHubAdapter = GitHostDispatcher(gitHubRestAdapter)
 
     /**
      * Outcome reconciliation (B9). A lost acknowledgement is resolved by a strictly read-only

@@ -232,6 +232,9 @@ data class TransferRecord(
         /** The kind of the record that holds a conflict of a transfer. */
         const val CONFLICT_KIND: String = "transfer-conflict"
 
+        /** The kind of the record that holds a halfway transfer failure (A22). */
+        const val FAILURE_KIND: String = "transfer-failure"
+
         /** Reads a record from its stored form. */
         fun fromJson(value: JsonValue.Obj): TransferRecord = TransferRecord(
             taskId = value.string("task_id") ?: "",

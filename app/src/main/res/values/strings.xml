@@ -43,6 +43,20 @@
     <string name="session_revoke">Revoke</string>
     <string name="session_refresh">Refresh</string>
     <string name="session_new_task">New task</string>
+    <string name="session_advanced_options">Advanced task options</string>
+    <string name="session_base_branch_optional">Base branch (optional, defaults to repo default)</string>
+    <string name="session_readable_paths_optional">Extra readable paths (comma-separated, optional)</string>
+    <string name="session_allowed_ops">Agent operations</string>
+    <string name="session_deliverable_label">Deliverable summary</string>
+    <string name="session_lifetime_minutes">Session lifetime (minutes, 5–120)</string>
+    <string name="session_plan_revision">Task revision</string>
+    <string name="session_plan_steps">Steps</string>
+    <string name="session_plan_limits">Limits</string>
+    <string name="session_plan_digest">Digest</string>
+    <string name="session_edit_task_new_id">Edit task (new id)</string>
+    <string name="session_abandon_task">Abandon</string>
+    <string name="session_collision_banner">This task id or branch already exists. Update the task id below and submit again.</string>
+    <string name="session_pairing_code_input_label">Optional verification code from agent</string>
     <string name="nav_setup">Setup</string>
     <string name="nav_audit">Audit</string>
     <string name="nav_bbranch">Build Branch</string>
@@ -62,6 +76,9 @@
 
     <!-- Status / Workspace -->
     <string name="status_title">Bridge Workspace</string>
+    <string name="status_local_heading">Local Loopback HTTP (Path A)</string>
+    <string name="status_relay_heading">Trusted Relay (Path B)</string>
+    <string name="status_network_heading">Device Network</string>
     <string name="service_card_title">Bridge Listeners</string>
     <string name="service_start">Start Bridge</string>
     <string name="service_stop">Stop Bridge</string>
@@ -88,6 +105,7 @@
     <!-- Audit -->
     <string name="audit_title">Audit History</string>
     <string name="audit_retention_notice">Retention: 30 days. Metadata only — never file contents, request bodies, or credentials.</string>
+    <string name="audit_failure_banner">Audit emitter reported %1$d storage write failure(s).</string>
     <string name="audit_clear_action">Clear Audit</string>
     <string name="audit_refresh_action">Refresh</string>
     <string name="audit_empty_title">No audit records yet</string>
