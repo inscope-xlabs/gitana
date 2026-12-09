@@ -159,6 +159,43 @@ interface BBranchGitHubPort {
         base: String,
         head: String,
     ): List<ChangedFile>
+
+    /**
+     * Reads the tree of a commit, flattened, with the mode and the size of every entry.
+     *
+     * The tree is read through the Git Data API, so that the mode of every file is known:
+     * a symlink and a submodule can be refused before a single byte of them is read, and
+     * the size of every file is known before it is downloaded. The provider reports a
+     * truncated tree when the tree is too large to answer in one answer; the client fails
+     * closed in that case instead of handing back a part of the tree.
+     *
+     * @param commitSha the commit whose tree is read.
+     */
+    suspend fun readTreeAtCommit(
+        repository: RepositoryRef,
+        commitSha: String,
+    ): List<GitHubTreeEntry>
+
+    /**
+     * Reads the user that a credential speaks for.
+     *
+     * The credential is the one of the caller, not the token of the app: the identity of
+     * an operator is proved by the provider and never by a name that the caller supplied.
+     * The provider answers with a failure status when the credential is not valid.
+     *
+     * @param token the credential of the operator.
+     */
+    suspend fun readUser(token: String): GitHubUser
+
+    /**
+     * Opens a pull request from a branch of the repository onto another branch.
+     *
+     * @param request the title, the body and the two branches of the pull request.
+     */
+    suspend fun createPullRequest(
+        repository: RepositoryRef,
+        request: GitHubPullRequestRequest,
+    ): GitHubPullRequest
 }
 
 /**

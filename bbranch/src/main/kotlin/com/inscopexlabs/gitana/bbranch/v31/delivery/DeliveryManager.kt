@@ -30,9 +30,13 @@ data class TargetBranchHead(
 
 /**
  * Reads the current head of the target branch before materializing delivery.
+ *
+ * The reading is a suspending boundary: the provider is reached over the network, so the
+ * reading happens on the dispatcher of the provider adapter and never on the thread of
+ * the caller.
  */
 interface TargetBranchReader {
-    fun head(branch: String): TargetBranchHead
+    suspend fun head(branch: String): TargetBranchHead
 }
 
 /**

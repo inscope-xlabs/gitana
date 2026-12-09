@@ -113,7 +113,7 @@ class RebuildAuthority(
 ) {
 
     /** Authorizes rebuilding `delivery/<task-id>` against [newBaseSha]. */
-    fun authorizeRebuild(
+    suspend fun authorizeRebuild(
         taskId: String,
         originalBaseSha: String,
         newBaseSha: String,
@@ -133,7 +133,15 @@ class RebuildAuthority(
         if (!identity.verified) {
             return Result.failure(IllegalArgumentException("Operator identity is not verified."))
         }
-        if (!directory.maySignOff(identity.subject)) {
+        val maySignOff = runCatching { directory.maySignOff(identity.subject) }.getOrElse { failure ->
+            return Result.failure(
+                IllegalArgumentException(
+                    "The operator directory could not be read: " +
+                        (failure.message ?: failure::class.java.simpleName),
+                ),
+            )
+        }
+        if (!maySignOff) {
             return Result.failure(IllegalArgumentException("Operator ${identity.subject} is not authorized to approve delivery rebuilds."))
         }
         val identityRecord = store.append(

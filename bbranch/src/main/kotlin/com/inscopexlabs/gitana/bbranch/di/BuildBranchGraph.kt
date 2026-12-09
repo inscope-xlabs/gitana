@@ -37,6 +37,14 @@ import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboardReader
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchShare
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
+import com.inscopexlabs.gitana.bbranch.v31.github.GitHubDeliveryBranchCommitter
+import com.inscopexlabs.gitana.bbranch.v31.github.GitHubOperatorIdentityVerifier
+import com.inscopexlabs.gitana.bbranch.v31.github.GitHubPullRequestClient
+import com.inscopexlabs.gitana.bbranch.v31.github.GitHubTargetBranchReader
+import com.inscopexlabs.gitana.bbranch.v31.github.GitHubTaskHeadReader
+import com.inscopexlabs.gitana.bbranch.v31.github.GitHubTransferCommitter
+import com.inscopexlabs.gitana.bbranch.v31.github.RepositoryBinding
+import com.inscopexlabs.gitana.bbranch.v31.transfer.FileOperatorDirectory
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchRecovery
 import kotlinx.coroutines.CoroutineDispatcher
@@ -52,6 +60,16 @@ import java.io.File
  *
  * The provider adapter is the real GitHub client, and the artifacts are written into the
  * private storage of the app, so that a collected file survives a restart of the app.
+ *
+ * The graph builds the adapters of the trusted paths of POC v3.1 as well, and they are the
+ * real ones: the provider-backed readers and committers of the transfer and of the
+ * delivery, and the verifier of the identity of an operator that asks the provider who a
+ * credential speaks for. The operator directory is the persisted one of the private
+ * storage of the app, and it is empty until an operator is configured, so the two
+ * authorities that need a directory refuse every decision until then.
+ *
+ * @param v31Adapters the adapters of the trusted paths. When it is null, the graph builds
+ *   the real, provider-backed adapters.
  */
 class BuildBranchGraph(
     context: Context,
@@ -59,7 +77,7 @@ class BuildBranchGraph(
     private val share: BuildBranchShare = AndroidBuildBranchShare(context),
     private val clipboardReader: BuildBranchClipboardReader = AndroidBuildBranchClipboardReader(context),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
-    v31Adapters: V31Adapters = V31Adapters(),
+    v31Adapters: V31Adapters? = null,
 ) {
 
     private val appContext: Context = context.applicationContext
@@ -69,6 +87,31 @@ class BuildBranchGraph(
 
     private val gitHub: BBranchGitHubPort = BBranchGitHubClient(
         tokenSource = tokenSource,
+        dispatcher = dispatcher,
+    )
+
+    /**
+     * The repository that the adapters of POC v3.1 work in.
+     *
+     * The binding holds no secret: the owner and the name of the repository are not a
+     * credential. It starts empty, so an adapter that is used before a task named its
+     * repository refuses instead of guessing one.
+     */
+    val repositoryBinding: RepositoryBinding = RepositoryBinding()
+
+    /**
+     * The directory of the operators that may sign off and that may resolve.
+     *
+     * The directory is persisted in the private storage of the app and it is empty until
+     * an operator is configured. The authenticated user of the app is never added to it
+     * automatically.
+     *
+     * The graph exposes it, so that the host can write a role into it with
+     * [FileOperatorDirectory.grant] once it decides who may sign off. Nothing in the app
+     * calls that method on its own.
+     */
+    val operatorDirectory: FileOperatorDirectory = FileOperatorDirectory(
+        file = File(appContext.filesDir, "bbranch/v31/operators.json"),
         dispatcher = dispatcher,
     )
 
@@ -147,7 +190,23 @@ class BuildBranchGraph(
         gitHub = gitHub,
         journal = journal,
         rootDirectory = File(appContext.filesDir, "bbranch/v31"),
-        adapters = v31Adapters,
+        adapters = v31Adapters ?: V31Adapters(
+            taskHeads = GitHubTaskHeadReader(gitHub = gitHub, repository = repositoryBinding),
+            transferCommitter = GitHubTransferCommitter(
+                gitHub = gitHub,
+                journal = journal,
+                repository = repositoryBinding,
+            ),
+            targetHeads = GitHubTargetBranchReader(gitHub = gitHub, repository = repositoryBinding),
+            deliveryCommitter = GitHubDeliveryBranchCommitter(
+                gitHub = gitHub,
+                journal = journal,
+                repository = repositoryBinding,
+            ),
+            pullRequests = GitHubPullRequestClient(gitHub = gitHub, repository = repositoryBinding),
+            operatorVerifier = GitHubOperatorIdentityVerifier(gitHub = gitHub),
+            operatorDirectory = operatorDirectory,
+        ),
     )
 
     /** The coordinator that owns the workflow of the POC. */
@@ -199,5 +258,6 @@ class BuildBranchGraph(
         diffChecker = diffChecker,
         patchAdmission = patchAdmissionService,
         patchApplication = patchApplicationService,
+        repositoryBinding = repositoryBinding,
     )
 }

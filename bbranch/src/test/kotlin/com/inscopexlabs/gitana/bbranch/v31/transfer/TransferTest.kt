@@ -90,7 +90,7 @@ class TransferTest {
         ),
     ): SignOffAuthority = SignOffAuthority(
         store = store,
-        directory = OperatorDirectory(roles),
+        directory = InMemoryOperatorDirectory(roles),
         verifier = InMemoryOperatorIdentityVerifier(identities),
     )
 
@@ -116,7 +116,7 @@ class TransferTest {
         recordId = recordId,
     )
 
-    private fun signOff(
+    private suspend fun signedOff(
         validation: ValidationRecord = validation(),
         responseCommitSha: String = this.responseCommit,
         token: String = this.token,
@@ -149,10 +149,10 @@ class TransferTest {
         submittedAt = "2026-12-08T14:00:00Z",
     )
 
-    private fun input(
+    private suspend fun input(
         patches: List<ParsedPatch> = listOf(parse(gatePatch)),
         validation: ValidationRecord = validation(),
-        signOff: SignOffRecord = signOff(validation),
+        signOff: SignOffRecord? = null,
         graph: DependencyGraph = DependencyGraph(emptyMap()),
         dependencies: DependencySnapshot = DependencySnapshot(emptyMap(), emptyMap()),
         reportPaths: List<String> = listOf(ResponseGate.EXIT_REPORT_PATH),
@@ -162,7 +162,7 @@ class TransferTest {
         taskId = V31Fixture.TASK_ID,
         responseId = responseId,
         submission = submission(responseId),
-        signOff = signOff,
+        signOff = signOff ?: signedOff(validation),
         validation = validation,
         baseline = baseline(),
         contract = V31Fixture.contract(),
@@ -178,7 +178,7 @@ class TransferTest {
     private fun seed(): Unit = committer.seed(V31Fixture.TASK_ID, taskHead, taskTree())
 
     @Test
-    fun `a sign-off binds to the exact submitted response`() {
+    fun `a sign-off binds to the exact submitted response`() = runTest {
         val refused = authority().signOff(
             taskId = V31Fixture.TASK_ID,
             responseId = responseId,
@@ -216,7 +216,7 @@ class TransferTest {
     }
 
     @Test
-    fun `a sign-off without a verified identity is refused`() {
+    fun `a sign-off without a verified identity is refused`() = runTest {
         val refused = authority().signOff(
             taskId = V31Fixture.TASK_ID,
             responseId = responseId,
@@ -233,7 +233,7 @@ class TransferTest {
     }
 
     @Test
-    fun `an operator that may not sign off is refused`() {
+    fun `an operator that may not sign off is refused`() = runTest {
         val refused = authority(
             roles = mapOf(operator.subject to setOf(OperatorRole.RESOLVER)),
         ).signOff(
@@ -252,7 +252,7 @@ class TransferTest {
     }
 
     @Test
-    fun `a rejection without a reason is refused`() {
+    fun `a rejection without a reason is refused`() = runTest {
         val refused = authority().signOff(
             taskId = V31Fixture.TASK_ID,
             responseId = responseId,
@@ -336,7 +336,7 @@ class TransferTest {
             input(
                 patches = listOf(parse(helperPatch)),
                 validation = secondValidation,
-                signOff = signOff(secondValidation),
+                signOff = signedOff(secondValidation),
                 responseId = otherResponseId,
             ),
         )
@@ -363,7 +363,7 @@ class TransferTest {
             input(
                 patches = listOf(parse(conflictingPatch)),
                 validation = secondValidation,
-                signOff = signOff(secondValidation),
+                signOff = signedOff(secondValidation),
                 responseId = otherResponseId,
             ),
         )
@@ -390,7 +390,7 @@ class TransferTest {
             input(
                 patches = listOf(parse(helperPatch)),
                 validation = secondValidation,
-                signOff = signOff(secondValidation),
+                signOff = signedOff(secondValidation),
                 responseId = otherResponseId,
             ),
         )
@@ -433,7 +433,7 @@ class TransferTest {
     @Test
     fun `a transfer whose sign-off does not bind to the response is refused`() = runTest {
         seed()
-        val loose = signOff(validation()).copy(responseCommitSha = "c333333333333333333333333333333333333333")
+        val loose = signedOff(validation()).copy(responseCommitSha = "c333333333333333333333333333333333333333")
         val outcome = executor.transfer(input(signOff = loose))
         assertEquals(TransferStatus.REFUSED, outcome.status)
         assertTrue(outcome.failedGates().contains("T1"))
@@ -445,7 +445,7 @@ class TransferTest {
         seed()
         val narrow = validation(approvedPaths = listOf(helperPath))
         val outcome = executor.transfer(
-            input(validation = narrow, signOff = signOff(narrow)),
+            input(validation = narrow, signOff = signedOff(narrow)),
         )
         assertEquals(TransferStatus.REFUSED, outcome.status)
         assertTrue(outcome.failedGates().contains("T4"))
@@ -459,7 +459,7 @@ class TransferTest {
 
         private var reads = 0
 
-        override fun head(taskId: String): TaskHead {
+        override suspend fun head(taskId: String): TaskHead {
             reads++
             val sha = if (reads == 1) {
                 "1111111111111111111111111111111111111111"

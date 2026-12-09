@@ -368,6 +368,74 @@ class BBranchGitHubClient(
         }
     }
 
+    override suspend fun readTreeAtCommit(
+        repository: RepositoryRef,
+        commitSha: String,
+    ): List<GitHubTreeEntry> = withContext(dispatcher) {
+        val treeSha = readCommitTree(repository, commitSha)
+        val answer = JSONObject(
+            get(
+                "/repos/" + repository.owner + "/" + repository.name + "/git/trees/" + encodePath(treeSha) +
+                    "?recursive=1",
+            ),
+        )
+        if (answer.optBoolean("truncated", false)) {
+            // The provider answers with a part of the tree when the tree is too large. The
+            // caller has to see the whole tree or nothing, so the read fails closed here.
+            throw GitHubProviderException(
+                422,
+                "The provider truncated the tree of the commit " + commitSha + "; the tree is too large to read.",
+            )
+        }
+        val array = answer.optJSONArray("tree") ?: return@withContext emptyList()
+        (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            GitHubTreeEntry(
+                path = item.getString("path"),
+                mode = item.optString("mode", "100644"),
+                type = item.optString("type", "blob"),
+                sha = item.optString("sha", ""),
+                sizeBytes = item.optLong("size", 0L),
+            )
+        }
+    }
+
+    override suspend fun readUser(token: String): GitHubUser = withContext(dispatcher) {
+        if (token.isBlank()) {
+            throw IllegalArgumentException("No credential was given to read the operator.")
+        }
+        val answer = JSONObject(
+            execute(
+                Request.Builder().url(baseUrl + "/user").get().build(),
+                token,
+            ),
+        )
+        GitHubUser(
+            login = answer.optString("login", ""),
+            id = answer.optString("id", ""),
+        )
+    }
+
+    override suspend fun createPullRequest(
+        repository: RepositoryRef,
+        request: GitHubPullRequestRequest,
+    ): GitHubPullRequest = withContext(dispatcher) {
+        val body = JSONObject()
+            .put("title", request.title)
+            .put("body", request.body)
+            .put("head", request.head)
+            .put("base", request.base)
+        val answer = JSONObject(
+            post("/repos/" + repository.owner + "/" + repository.name + "/pulls", body),
+        )
+        GitHubPullRequest(
+            number = answer.getInt("number"),
+            url = answer.optString("html_url", ""),
+            headSha = answer.optJSONObject("head")?.optString("sha", "") ?: "",
+            baseSha = answer.optJSONObject("base")?.optString("sha", "") ?: "",
+        )
+    }
+
     private fun get(path: String): String = execute(
         Request.Builder().url(baseUrl + path).get().build(),
     )
@@ -390,8 +458,15 @@ class BBranchGitHubClient(
         Request.Builder().url(baseUrl + path).delete().build(),
     )
 
-    private fun execute(request: Request): String {
-        val token = tokenSource.currentToken()
+    /**
+     * Sends the request and reads the answer.
+     *
+     * @param credential the credential of the request. When it is null, the token of the
+     * app is used; the operator identity is read with the credential of the operator, so
+     * that the identity is proved by the provider and not by the app.
+     */
+    private fun execute(request: Request, credential: String? = null): String {
+        val token = credential ?: tokenSource.currentToken()
             ?: throw IllegalStateException("No GitHub token was set for the Build Branch task.")
         val authorized = request.newBuilder()
             .header("Authorization", "Bearer " + token)
