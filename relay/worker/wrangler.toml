@@ -3,21 +3,33 @@
 # Phase E1 (relay service) and E2 (capability routing) of docs/x31/merged-plan.md.
 # The Worker is the public entrypoint; one Durable Object holds each device's
 # WebSocket. Owner decision Q26 covers the project, its dependencies and its
-# test-only CI job. AUTH-6 (30 November 2026) authorises deployment; the CI
-# trigger and account topology are still open (O7).
+# test-only CI job. AUTH-6 (30 November 2026) authorises deployment. Deployment
+# is the manual workflow .github/workflows/relay-deploy.yml (O7: manual
+# dispatch, protected environment, dedicated account).
+#
+# The `id` of each KV namespace below is the namespace TITLE. The deploy
+# workflow swaps in the real ID in its own checkout (scripts/resolve-kv.mjs),
+# so no account ID is committed and the tests run against the same names.
 
 name = "gitana-relay"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
+
+# The proof of concept is served from the account's workers.dev hostname.
+workers_dev = true
 
 # One Durable Object per device, addressed by device id.
 [[durable_objects.bindings]]
 name = "DEVICE_SESSION"
 class_name = "DeviceSession"
 
+# SQLite-backed, because Cloudflare no longer lets a new account create a
+# key-value-backed Durable Object namespace (changelog of 9 July 2026), and the
+# Workers Free plan only supports SQLite-backed objects. The class keeps the
+# key-value storage API, so DeviceSession needs no change.
 [[migrations]]
 tag = "v1"
-new_classes = ["DeviceSession"]
+new_sqlite_classes = ["DeviceSession"]
 
 # Credential verifier -> device id. The relay stores only the verifier
 # (relay specification 11.3).

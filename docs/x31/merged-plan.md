@@ -57,8 +57,8 @@ O5 (`nav_command` and `nav_reply` payload fields) and O6 (per-message MAC) were 
 
 | ID | Open item | Blocks | Proposed default (not decided) |
 |---|---|---|---|
-| O7 | CI deployment trigger and account topology (Q27) | G5 | Manual dispatch only, protected environment, dedicated account |
-| O8 | Test repository, phone, chat apps, account owner and hostname (Q40, Q27) | G5 | Owner provides before the G5 run |
+| O7 | CI deployment trigger and account topology (Q27) | G5 | Manual dispatch only, protected environment, dedicated account. **Set up 8 December 2026:** the owner created the dedicated account and stored `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub secrets; deployment is the manual workflow [`relay-deploy.yml`](../../.github/workflows/relay-deploy.yml) ([runbook](relay-deployment.md)). Awaiting the first run. |
+| O8 | Test repository, phone, chat apps, account owner and hostname (Q40, Q27) | G5 | Owner provides before the G5 run. **Provided 8 December 2026:** account owner and hostname (`gitana-relay.gitana.workers.dev`). Still open: test repository, phone, chat apps. |
 
 ### Defaults adopted before Phase F (1 December 2026)
 

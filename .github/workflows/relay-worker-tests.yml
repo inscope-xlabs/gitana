@@ -39,5 +39,8 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      - name: Deploy script tests
+        run: node --test scripts/resolve-kv.selftest.mjs
+
       - name: Test on the Workers runtime
         run: npm test

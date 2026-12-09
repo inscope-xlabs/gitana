@@ -1,0 +1,92 @@
+name: Relay Worker Deploy
+
+# Deploys relay/worker to the dedicated Cloudflare account. Owner decision O7 / Q27:
+# manual dispatch only, a protected environment, a dedicated account. AUTH-6
+# (30 November 2026) authorises deployment.
+#
+# Nothing here runs on a push or a pull request. The job runs only for main, only when the
+# word `deploy` is typed, and only after the reviewer of the `relay-production` environment
+# approves. The Cloudflare token reaches only the two steps that call Cloudflare; the install,
+# type check and test steps never see it.
+#
+# Secrets (environment `relay-production`, or the repository): CLOUDFLARE_API_TOKEN and
+# CLOUDFLARE_ACCOUNT_ID. The relay holds no GitHub token. The broker routes fail closed (503)
+# until a GITHUB_TOKEN Worker secret is set by hand with `wrangler secret put`; this workflow
+# never sets one.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "deploy" to confirm a deployment to Cloudflare'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-worker-deploy
+  cancel-in-progress: false
+
+env:
+  # <worker name>.<account workers.dev subdomain>.workers.dev
+  RELAY_HOST: gitana-relay.gitana.workers.dev
+
+jobs:
+  deploy:
+    if: ${{ inputs.confirm == 'deploy' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: relay-production
+    defaults:
+      run:
+        working-directory: relay/worker
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: relay/worker/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Worker tests
+        run: npm test
+
+      - name: Deploy script tests
+        run: node --test scripts/resolve-kv.selftest.mjs
+
+      - name: Resolve KV namespace IDs
+        # Looks each namespace up by title and creates only gitana-grant-registry if it is missing.
+        # Edits this checkout only; nothing is committed. Prints binding and ID, never the token.
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/resolve-kv.mjs wrangler.toml
+
+      - name: Deploy Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy
+
+      - name: Check the deployed relay answers
+        # The health route holds no secret and touches no device. A failure here means the Worker
+        # is not reachable at the workers.dev hostname, for example because the account has no
+        # workers.dev subdomain yet.
+        run: |
+          set -euo pipefail
+          url="https://${RELAY_HOST}/gitana/health"
+          body="$(curl --fail --silent --show-error --max-time 20 \
+            --retry 6 --retry-delay 5 --retry-all-errors "$url")"
+          echo "GET $url -> $body"
+          test "$body" = '{"status":"ok"}'
