@@ -59,6 +59,7 @@ class BuildBranchGraph(
     private val share: BuildBranchShare = AndroidBuildBranchShare(context),
     private val clipboardReader: BuildBranchClipboardReader = AndroidBuildBranchClipboardReader(context),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    v31Adapters: V31Adapters = V31Adapters(),
 ) {
 
     private val appContext: Context = context.applicationContext
@@ -136,6 +137,17 @@ class BuildBranchGraph(
     private val patchApplicationService: PatchApplicationService = PatchApplicationService(
         gitHub = gitHub,
         journal = journal,
+    )
+
+    /**
+     * The POC v3.1 services: the trusted record store, the provisioners, the response
+     * intake, and, once their adapters exist, the sign-off, transfer and delivery paths.
+     */
+    val v31: V31Graph = V31Graph(
+        gitHub = gitHub,
+        journal = journal,
+        rootDirectory = File(appContext.filesDir, "bbranch/v31"),
+        adapters = v31Adapters,
     )
 
     /** The coordinator that owns the workflow of the POC. */
