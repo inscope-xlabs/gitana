@@ -67,20 +67,20 @@ enum class OperatorRole {
  * the operator is, and the directory proves what that operator may decide. An operator
  * that is not in the directory may sign nothing.
  *
- * @param entries the roles of every operator, by subject.
+ * The directory is read from the private storage of the app, so it is read again for
+ * every decision and a directory that is written while the app runs takes effect at once.
+ * The reading is a suspending boundary, because the directory is read from the disk.
  */
-class OperatorDirectory(entries: Map<String, Set<OperatorRole>>) {
-
-    private val roles: Map<String, Set<OperatorRole>> = entries.mapValues { entry -> entry.value.toSet() }
+interface OperatorDirectory {
 
     /** The roles that the subject holds. */
-    fun rolesOf(subject: String): Set<OperatorRole> = roles[subject] ?: emptySet()
+    suspend fun rolesOf(subject: String): Set<OperatorRole>
 
     /** Whether the subject may sign a response off. */
-    fun maySignOff(subject: String): Boolean = OperatorRole.SIGNER in rolesOf(subject)
+    suspend fun maySignOff(subject: String): Boolean
 
     /** Whether the subject may resolve a conflict. */
-    fun mayResolve(subject: String): Boolean = OperatorRole.RESOLVER in rolesOf(subject)
+    suspend fun mayResolve(subject: String): Boolean
 }
 
 /**
@@ -89,6 +89,10 @@ class OperatorDirectory(entries: Map<String, Set<OperatorRole>>) {
  * The verifier is the boundary between the credential of the operator and the trusted
  * system. It returns the identity that the provider proved, and never a name that the
  * caller supplied.
+ *
+ * The verification is a suspending boundary: the provider is reached over the network, so
+ * the verification happens on the dispatcher of the provider adapter and never on the
+ * thread of the caller.
  */
 interface OperatorIdentityVerifier {
 
@@ -98,28 +102,5 @@ interface OperatorIdentityVerifier {
      * @param token the credential of the operator.
      * @return the identity, or the reason why it could not be verified.
      */
-    fun verify(token: String): Result<OperatorIdentity>
-}
-
-/**
- * The verifier that the POC uses on the device.
- *
- * The identity is resolved from a table instead of from the network, so that the sign-off
- * can be exercised without a provider. The production verifier asks the provider for the
- * identity that the token belongs to.
- *
- * @param identities the identity of every token that the device knows.
- */
-class InMemoryOperatorIdentityVerifier(
-    private val identities: Map<String, OperatorIdentity>,
-) : OperatorIdentityVerifier {
-
-    override fun verify(token: String): Result<OperatorIdentity> {
-        if (token.isBlank()) {
-            return Result.failure(IllegalArgumentException("The request carries no credential."))
-        }
-        val identity = identities[token]
-            ?: return Result.failure(IllegalArgumentException("The credential does not resolve to an identity."))
-        return Result.success(identity)
-    }
+    suspend fun verify(token: String): Result<OperatorIdentity>
 }

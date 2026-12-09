@@ -29,6 +29,25 @@ data class GitHubCommitInfo(
 )
 
 /**
+ * One entry of the tree of a commit, as the Git Data API reports it.
+ *
+ * @property path the repository relative path of the entry.
+ * @property mode the mode of the entry; "100644" for a regular file, "120000" for a
+ * symlink and "160000" for a submodule.
+ * @property type the type of the entry; "blob" for a file, "tree" for a directory and
+ * "commit" for a submodule.
+ * @property sha the identifier of the blob or of the submodule.
+ * @property sizeBytes the size the provider reported for a blob.
+ */
+data class GitHubTreeEntry(
+    val path: String,
+    val mode: String,
+    val type: String,
+    val sha: String,
+    val sizeBytes: Long,
+)
+
+/**
  * One change of a file between two commits.
  *
  * @property path the repository relative path of the file.

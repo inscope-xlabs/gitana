@@ -28,11 +28,15 @@ data class TaskHead(val sha: String, val tree: Map<String, ByteArray>)
  * The reader is how the trusted system sees the branch. It is read twice during a
  * transfer: once for the precondition of the transfer, and once before the commit, so
  * that a head that moved in between is detected.
+ *
+ * The reading is a suspending boundary: the provider is reached over the network, so the
+ * reading happens on the dispatcher of the provider adapter and never on the thread of
+ * the caller.
  */
 interface TaskHeadReader {
 
     /** The head of the branch of the task. */
-    fun head(taskId: String): TaskHead
+    suspend fun head(taskId: String): TaskHead
 }
 
 /**
@@ -390,7 +394,7 @@ class TransferExecutor(
      *
      * The check reads the branch back, so that the transfer is not only made but proven.
      */
-    private fun verifyCommitted(
+    private suspend fun verifyCommitted(
         input: TransferInput,
         files: Map<String, ByteArray>,
         deletedPaths: List<String>,

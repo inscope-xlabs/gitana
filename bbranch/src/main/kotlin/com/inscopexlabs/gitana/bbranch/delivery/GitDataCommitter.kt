@@ -46,6 +46,9 @@ class GitDataCommitter(
      * @param message the message of the commit, with the trailers of the attestation.
      * @param parentSha the commit that the branch points at.
      * @param operationId the identity of this commit, with the digest of the delivery.
+     * @param deletedPaths the paths that the commit removes from the base tree.
+     * @param createBranchIfMissing true when the branch has to be created from the parent
+     *   before the commit is written onto it.
      */
     suspend fun commit(
         repository: RepositoryRef,
@@ -54,9 +57,15 @@ class GitDataCommitter(
         message: String,
         parentSha: String,
         operationId: String,
+        deletedPaths: List<String> = emptyList(),
+        createBranchIfMissing: Boolean = false,
     ): CommitResult {
         if (journal.isDone(operationId)) {
-            return CommitResult(sha = "", noop = true, paths = files.keys.toList())
+            return CommitResult(
+                sha = shaOfDetail(journal.detail(operationId)) ?: "",
+                noop = true,
+                paths = files.keys.toList(),
+            )
         }
         val entries = files.map { (path, content) ->
             TreeEntry(
@@ -65,10 +74,16 @@ class GitDataCommitter(
                 type = "blob",
                 sha = gitHub.createBlob(repository, content),
             )
+        } + deletedPaths.map { path ->
+            // An entry without an identifier removes the path from the base tree.
+            TreeEntry(path = path, mode = "100644", type = "blob", sha = null)
         }
         val baseTree = gitHub.readCommitTree(repository, parentSha)
         val tree = gitHub.createTree(repository, baseTree, entries)
         val commit = gitHub.createCommit(repository, message, tree, listOf(parentSha))
+        if (createBranchIfMissing && !gitHub.branchExists(repository, branch)) {
+            gitHub.createBranch(repository, branch, parentSha)
+        }
         gitHub.updateRef(repository, branch, commit)
         files.forEach { (path, content) ->
             val stored = gitHub.downloadFile(repository, branch, path)
@@ -76,7 +91,29 @@ class GitDataCommitter(
                 throw IllegalStateException("The file " + path + " does not carry what was committed.")
             }
         }
-        journal.record(operationId, "the delivery was committed as " + commit)
+        journal.record(operationId, DETAIL_PREFIX + commit)
         return CommitResult(sha = commit, noop = false, paths = files.keys.toList())
+    }
+
+    companion object {
+
+        /** The prefix of the detail that the journal records for a commit. */
+        const val DETAIL_PREFIX: String = "the delivery was committed as "
+
+        /**
+         * The commit that a recorded detail names, or null when it names none.
+         *
+         * The detail is the only place where the commit of a finished operation is kept,
+         * so a retry of the operation answers with the commit that was written before
+         * instead of writing a second one.
+         */
+        fun shaOfDetail(detail: String?): String? {
+            val trimmed = detail?.trim() ?: return null
+            if (!trimmed.startsWith(DETAIL_PREFIX)) {
+                return null
+            }
+            val sha = trimmed.removePrefix(DETAIL_PREFIX).trim()
+            return if (sha.isNotEmpty() && sha.none { character -> character.isWhitespace() }) sha else null
+        }
     }
 }

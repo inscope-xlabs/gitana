@@ -14,8 +14,8 @@ import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
  * the task files are written, it commits a stand-in output file into the task output
  * directory, so that the whole lifecycle of the POC can be demonstrated on a device.
  *
- * It is replaced by [BBranchGitHubClient] as soon as the real client is in place. The POC
- * never ships both at the same time: the composition root picks exactly one of them.
+ * The double lives in the test source set, so that it can never be reached from the
+ * production code of the app.
  */
 class InMemoryGitHubPort(
     private val defaultBranch: String = "main",
@@ -253,6 +253,46 @@ class InMemoryGitHubPort(
         base: String,
         head: String,
     ): List<ChangedFile> = emptyList()
+
+    override suspend fun readTreeAtCommit(
+        repository: RepositoryRef,
+        commitSha: String,
+    ): List<GitHubTreeEntry> {
+        val snapshot = commitSnapshots[commitSha]
+            ?: branches.entries.firstOrNull { it.value == commitSha }?.let { (branchName, _) ->
+                val branchPrefix = branchName + "|"
+                files.entries
+                    .filter { it.key.startsWith(branchPrefix) }
+                    .associate { (key, value) -> key.removePrefix(branchPrefix) to value }
+            }
+            ?: emptyMap()
+        return snapshot.map { (path, bytes) ->
+            GitHubTreeEntry(
+                path = path,
+                mode = "100644",
+                type = "blob",
+                sha = "blob-" + shaOf(bytes),
+                sizeBytes = bytes.size.toLong(),
+            )
+        }
+    }
+
+    override suspend fun readUser(token: String): GitHubUser {
+        if (token.isBlank()) {
+            throw IllegalArgumentException("No credential was given to read the operator.")
+        }
+        return GitHubUser(login = "operator", id = "9876543")
+    }
+
+    override suspend fun createPullRequest(
+        repository: RepositoryRef,
+        request: GitHubPullRequestRequest,
+    ): GitHubPullRequest = GitHubPullRequest(
+        number = 101,
+        url = "https://github.com/" + repository.owner + "/" + repository.name + "/pull/101",
+        headSha = "",
+        baseSha = "",
+    )
 
     private fun requireBranch(branch: String) {
         if (!branches.containsKey(branch)) {

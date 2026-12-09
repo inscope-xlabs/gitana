@@ -33,6 +33,7 @@ import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.RepositoryAccess
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
+import com.inscopexlabs.gitana.bbranch.v31.github.RepositoryBinding
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
@@ -227,6 +228,7 @@ class TaskSetupViewModel(
         journal = InMemoryOperationJournal(),
         clock = clock,
     ),
+    private val repositoryBinding: RepositoryBinding? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TaskSetupUiState())
@@ -673,6 +675,12 @@ class TaskSetupViewModel(
             _state.value = _state.value.copy(busy = true, failure = null)
             val access = runCatching { gitHub.checkAccess(RepositoryRef(reference.first, reference.second)) }
             val identity = runCatching { gitHub.readAuthenticatedUser() }.getOrDefault("")
+            if (access.isSuccess) {
+                // The repository of the task is the one the operator just confirmed. The
+                // adapters of POC v3.1 address the repository through this binding, so they
+                // are bound to it as soon as it is known to be reachable and writable.
+                repositoryBinding?.bind(RepositoryRef(reference.first, reference.second))
+            }
             _state.value = _state.value.copy(
                 busy = false,
                 uploadedBy = identity,

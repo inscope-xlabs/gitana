@@ -16,6 +16,7 @@ import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryOperatorIdentityVeri
 import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryTaskHeadReader
 import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryTransferCommitter
 import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryTransferLock
+import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryOperatorDirectory
 import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorDirectory
 import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorIdentity
 import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorRole
@@ -110,7 +111,7 @@ class DeliveryTest {
     private val helperPatch: String =
         patch(helperPath, listOf("class Helper"), listOf("class Helper2"))
 
-    private fun operatorDirectory(): OperatorDirectory = OperatorDirectory(
+    private fun operatorDirectory(): OperatorDirectory = InMemoryOperatorDirectory(
         mapOf(operator.subject to setOf(OperatorRole.SIGNER, OperatorRole.RESOLVER)),
     )
 

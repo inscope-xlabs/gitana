@@ -184,6 +184,35 @@ class FakeGitHubPort : BBranchGitHubPort {
     /** File snapshots keyed by commit SHA for pinned baseline reads and verification. */
     private val commitSnapshots = linkedMapOf<String, LinkedHashMap<String, ByteArray>>()
 
+    /** The mode of every entry of a commit, keyed by commit SHA and path. */
+    private val commitModes = linkedMapOf<String, LinkedHashMap<String, String>>()
+
+    /** The type of every entry of a commit, keyed by commit SHA and path. */
+    private val commitTypes = linkedMapOf<String, LinkedHashMap<String, String>>()
+
+    /**
+     * Extra tree entries that the fake reports for a commit, keyed by commit SHA.
+     *
+     * The tests use them for the entries that the fake cannot derive from a snapshot: a
+     * symlink, a submodule or a path that the commit does not carry.
+     */
+    val extraTreeEntries = linkedMapOf<String, MutableList<GitHubTreeEntry>>()
+
+    /** When this is true, the next tree read reports a truncated tree. */
+    var truncateTree: Boolean = false
+
+    /** The pull requests that the fake opened, in the order they happened. */
+    val pullRequests = mutableListOf<GitHubPullRequestRequest>()
+
+    /** The number that the fake gives to the next pull request. */
+    var pullRequestNumber: Int = 101
+
+    /** The identifier that the fake reports for the operator. */
+    var authenticatedUserId: String = "9876543"
+
+    /** When this is set, the read of the operator fails with it. */
+    var userFailure: Throwable? = null
+
     /** Simulates an ambiguous timeout/failure after applying the ref update on the next `updateRef`. */
     var simulateAmbiguousUpdateRefError: Throwable? = null
 
@@ -222,6 +251,8 @@ class FakeGitHubPort : BBranchGitHubPort {
         commitTrees[sha] = treeSha
         commitInfos[sha] = GitHubCommitInfo(sha = sha, treeSha = treeSha, parents = parents)
         val snapshot = linkedMapOf<String, ByteArray>()
+        val modes = linkedMapOf<String, String>()
+        val types = linkedMapOf<String, String>()
         parents.firstOrNull()?.let { parentSha ->
             commitSnapshots[parentSha]?.let { snapshot.putAll(it) }
                 ?: branches.entries.firstOrNull { it.value == parentSha }?.let { (branchName, _) ->
@@ -230,15 +261,23 @@ class FakeGitHubPort : BBranchGitHubPort {
                         snapshot[k.removePrefix(prefix)] = v
                     }
                 }
+            commitModes[parentSha]?.let { modes.putAll(it) }
+            commitTypes[parentSha]?.let { types.putAll(it) }
         }
         trees[treeSha]?.forEach { entry ->
+            modes[entry.path] = entry.mode
+            types[entry.path] = entry.type
             if (entry.sha == null) {
                 snapshot.remove(entry.path)
+                modes.remove(entry.path)
+                types.remove(entry.path)
             } else {
                 blobs[entry.sha]?.let { bytes -> snapshot[entry.path] = bytes }
             }
         }
         commitSnapshots[sha] = snapshot
+        commitModes[sha] = modes
+        commitTypes[sha] = types
         return sha
     }
 
@@ -311,6 +350,69 @@ class FakeGitHubPort : BBranchGitHubPort {
         failure?.let { throw it }
         return changesAnswer
     }
+
+    override suspend fun readTreeAtCommit(
+        repository: RepositoryRef,
+        commitSha: String,
+    ): List<GitHubTreeEntry> {
+        calls += "readTreeAtCommit"
+        failure?.let { throw it }
+        if (truncateTree) {
+            throw GitHubProviderException(
+                422,
+                "The provider truncated the tree of the commit " + commitSha + "; the tree is too large to read.",
+            )
+        }
+        val snapshot = commitSnapshots[commitSha]
+            ?: branches.entries.firstOrNull { it.value == commitSha }?.let { (branchName, _) ->
+                val prefix = branchName + "|"
+                files.entries
+                    .filter { it.key.startsWith(prefix) }
+                    .associate { (key, value) -> key.removePrefix(prefix) to value }
+            }
+            ?: emptyMap()
+        val modes = commitModes[commitSha] ?: emptyMap()
+        val types = commitTypes[commitSha] ?: emptyMap()
+        val derived = snapshot.entries.map { (path, bytes) ->
+            GitHubTreeEntry(
+                path = path,
+                mode = modes[path] ?: "100644",
+                type = types[path] ?: "blob",
+                sha = "blob-" + shaOf(bytes),
+                sizeBytes = bytes.size.toLong(),
+            )
+        }
+        return derived + extraTreeEntries[commitSha].orEmpty()
+    }
+
+    override suspend fun readUser(token: String): GitHubUser {
+        calls += "readUser"
+        failure?.let { throw it }
+        userFailure?.let { throw it }
+        if (token.isBlank()) {
+            throw IllegalArgumentException("No credential was given to read the operator.")
+        }
+        return GitHubUser(login = authenticatedUser, id = authenticatedUserId)
+    }
+
+    override suspend fun createPullRequest(
+        repository: RepositoryRef,
+        request: GitHubPullRequestRequest,
+    ): GitHubPullRequest {
+        calls += "createPullRequest"
+        failure?.let { throw it }
+        pullRequests += request
+        val number = pullRequestNumber++
+        return GitHubPullRequest(
+            number = number,
+            url = "https://github.com/" + repository.owner + "/" + repository.name + "/pull/" + number,
+            headSha = "",
+            baseSha = "",
+        )
+    }
+
+    /** The metadata of a commit that the fake wrote, or null when it wrote none. */
+    fun commitInfo(sha: String): GitHubCommitInfo? = commitInfos[sha]
 
     /** Stores [content] under [path] of [branch], as if an agent had committed it. */
     fun simulateAgentCommit(branch: String, path: String, content: String) {

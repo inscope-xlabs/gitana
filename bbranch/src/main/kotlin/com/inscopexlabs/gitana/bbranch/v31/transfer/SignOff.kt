@@ -136,7 +136,7 @@ class SignOffAuthority(
      * @param reason why the operator decided.
      * @return the record of the decision, or the reason why it was refused.
      */
-    fun signOff(
+    suspend fun signOff(
         taskId: String,
         responseId: String,
         responseCommitSha: String,
@@ -167,7 +167,15 @@ class SignOffAuthority(
         if (!identity.verified) {
             return Result.failure(IllegalArgumentException("The identity of the operator is not verified."))
         }
-        if (!directory.maySignOff(identity.subject)) {
+        val maySignOff = runCatching { directory.maySignOff(identity.subject) }.getOrElse { failure ->
+            return Result.failure(
+                IllegalArgumentException(
+                    "The operator directory could not be read: " +
+                        (failure.message ?: failure::class.java.simpleName),
+                ),
+            )
+        }
+        if (!maySignOff) {
             return Result.failure(
                 IllegalArgumentException("The operator " + identity.subject + " may not sign off for this repository."),
             )

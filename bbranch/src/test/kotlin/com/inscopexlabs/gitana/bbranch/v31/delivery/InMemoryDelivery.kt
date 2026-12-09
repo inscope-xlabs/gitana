@@ -4,6 +4,9 @@ import com.inscopexlabs.gitana.bbranch.contract.sha256Hex
 
 /**
  * In-memory reader for the target branch (for example `main`) used in POC tests.
+ *
+ * The double lives in the test source set, so that it can never be reached from the
+ * production code of the app.
  */
 class InMemoryTargetBranchReader : TargetBranchReader {
 
@@ -18,7 +21,7 @@ class InMemoryTargetBranchReader : TargetBranchReader {
         heads[branch] = TargetBranchHead(branch, sha, tree, modes)
     }
 
-    override fun head(branch: String): TargetBranchHead =
+    override suspend fun head(branch: String): TargetBranchHead =
         heads[branch] ?: throw IllegalStateException("Target branch $branch has not been seeded.")
 }
 

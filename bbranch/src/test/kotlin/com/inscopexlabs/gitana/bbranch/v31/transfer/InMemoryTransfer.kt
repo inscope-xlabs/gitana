@@ -3,11 +3,14 @@ package com.inscopexlabs.gitana.bbranch.v31.transfer
 import com.inscopexlabs.gitana.bbranch.contract.sha256Hex
 
 /**
- * The committer that the POC uses on the device.
+ * The committer that the tests of the POC use.
  *
  * It keeps the branch of the task in memory, writes the content of the transfer in one
  * commit and moves the head of the branch to it. A deletion is applied as well, so that
  * the accepted work may remove a file.
+ *
+ * The double lives in the test source set, so that it can never be reached from the
+ * production code of the app.
  */
 class InMemoryTransferCommitter : TransferCommitter {
 
@@ -71,7 +74,7 @@ class InMemoryTransferCommitter : TransferCommitter {
  */
 class InMemoryTaskHeadReader(private val committer: InMemoryTransferCommitter) : TaskHeadReader {
 
-    override fun head(taskId: String): TaskHead =
+    override suspend fun head(taskId: String): TaskHead =
         TaskHead(sha = committer.head(taskId) ?: EMPTY_HEAD, tree = committer.tree(taskId))
 
     companion object {
