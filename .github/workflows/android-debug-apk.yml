@@ -78,6 +78,36 @@ jobs:
           AAPT2="$(ls "${ANDROID_HOME}"/build-tools/*/aapt2 | sort -V | tail -1)"
           "$AAPT2" dump badging app/build/outputs/apk/debug/*.apk | grep -E "^package:" | grep -o "versionCode='[0-9]*' versionName='[^']*'"
 
+      - name: Cache Robolectric Android jar
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/robolectric-deps
+          key: robolectric-android-all-14-robolectric-10818077-i7
+
+      - name: Fetch Robolectric Android jar
+        # Robolectric downloads this jar from Maven Central at test time, once per test JVM, and Maven
+        # answers HTTP 429 to shared CI runners. Fetch it once, with retries, verify its checksum, cache
+        # it, and point the tests at the directory so they never download it themselves.
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/robolectric-deps"
+          NAME="android-all-instrumented-14-robolectric-10818077-i7"
+          BASE="https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/14-robolectric-10818077-i7"
+          mkdir -p "$DIR"
+          if [ -s "$DIR/$NAME.jar" ] && [ -s "$DIR/$NAME.jar.sha1" ] \
+             && [ "$(sha1sum "$DIR/$NAME.jar" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$DIR/$NAME.jar.sha1")" ]; then
+            echo "Robolectric jar already cached and verified."
+          else
+            for f in "$NAME.jar.sha1" "$NAME.jar"; do
+              curl --fail --location --silent --show-error \
+                --retry 8 --retry-delay 20 --retry-max-time 600 --retry-all-errors \
+                -o "$DIR/$f" "$BASE/$f"
+            done
+            [ "$(sha1sum "$DIR/$NAME.jar" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$DIR/$NAME.jar.sha1")" ] \
+              || { echo "Checksum mismatch for $NAME.jar"; exit 1; }
+          fi
+          ls -l "$DIR"
+
       - name: Unit tests
         # --continue runs every module's tests, and the init script prints each failure's full
         # exception and cause chain in the log, so a failing test can be read without the HTML report.
@@ -91,6 +121,8 @@ jobs:
                 showStackTraces true
                 showCauses true
               }
+              systemProperty "robolectric.offline", "true"
+              systemProperty "robolectric.dependency.dir", System.getenv("RUNNER_TEMP") + "/robolectric-deps"
             }
           }
           EOF
