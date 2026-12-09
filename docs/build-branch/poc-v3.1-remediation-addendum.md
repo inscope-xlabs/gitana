@@ -1,7 +1,7 @@
 # POC v3.1 Addendum — Phased Dossier, Response and Delivery Branch Model
 
 **Document status:** Implementation ready, stage by stage. A phase may start once the open issues in §18 that block it are closed.  
-**Implementation status:** The v3.1 branch model is not yet implemented.  
+**Implementation status:** Phases 0, 1, 3, 4, and 5 are implemented in `bbranch/.../v31/`; Phase 2 is implemented locally and awaits Cloudflare broker deployment; Phase 6 is pending.  
 **Version:** 3.1  
 **Supersedes:** POC v3 addendum only where this document explicitly corrects or extends it  
 **Scope:** Minimum end-to-end proof of concept for the dossier/response/delivery branch model  
@@ -965,12 +965,19 @@ branch of the response is never merged into the branch of the task.
 
 ### Phase 5 — Delivery
 
-- [ ] Delivery Manager creates delivery branch from an explicit commit SHA.
-- [ ] Only accepted work is materialized.
-- [ ] Stale-main policy is exercised and recorded.
-- [ ] Final PR gate P1–P8 passes.
-- [ ] No dossier namespace or unaccepted change enters the PR.
-- [ ] Provenance chain is independently verifiable.
+- [x] Delivery Manager creates delivery branch from an explicit commit SHA.
+- [x] Only accepted work is materialized.
+- [x] Stale-main policy is exercised and recorded.
+- [x] Final PR gate P1–P8 passes.
+- [x] No dossier namespace or unaccepted change enters the PR.
+- [x] Provenance chain is independently verifiable.
+
+`DeliveryManager` materializes only accepted deliverables onto `delivery/<task-id>` from an
+explicit Git commit SHA (rejecting pseudo-refs like `main@<sha>`), pauses delivery and records
+`StaleMainRecord` under `STRICT_BASE` if `main` has moved unless an authenticated operator
+issues `RebuildAuthorization`, enforces Final PR Gate P1–P8 (`DeliveryGate`) before creating
+the pull request, and appends `DeliveryRecord` to the hash-chained `TrustedRecordStore`. See
+`bbranch/docs/integration/14-v3.1-phase-5-delivery.md`.
 
 ### Phase 6 — Adversarial and audit
 
@@ -1068,5 +1075,5 @@ of section 14 that depend on it stay open and say so.
 | V31-OI-09 | Where isolated patch application and build or test checks run (§5.5) | In-memory application in Gitana; build and tests in CI | Phase 3 | Closed (2026-12-08): The patch of a response is applied in memory by Gitana, against the tree of the revision that the response is based on (`InMemoryPatchApplier`), and the result is inspected by the gate before anything is transferred. The build and the acceptance checks run in CI, as the CI job of the repository does; the gate proves that the patch applies and that the result is authorised, and it does not compile the result itself. |
 | V31-OI-10 | Operator authentication for sign-off (§6.1) | GitHub identity verified by the trusted store | Phase 4 | Closed (2026-12-08): The identity of the operator is verified by the provider and the result is written into the trusted record store as a record of its own. The sign-off names that record, so a name in a trailer is never proof of an authorisation. The sign-off binds to the exact commit that carries the response, and it is refused when the commit, the contract, the dossier or the validation record do not agree with it. The authorisation half is the directory of the operators: an operator that is not in the directory may sign nothing, and a rejection needs a reason. |
 | V31-OI-11 | Dependency model: terminal states, output identity and whether `blocks` is kept (§6.4) | Keep `requires` only | Phase 4 | Closed (2026-12-08): The dependency model keeps the required tasks only. The blocked tasks are not a supported mechanism: a contract that declares them is refused rather than half honoured, a task that requires itself is refused, and the graph of the tasks has to be acyclic. The allowed terminal state of a dependency is `complete` alone; a dependency that failed, that was aborted, that was rejected or that was superseded is terminal but not allowed, and a dependency that is still running is not terminal. The output identity of a dependency is the commit that carries its accepted work together with the trusted record of the transfer that accepted it; a dependency that is complete but whose output is not available may not be used. The dependencies may not change after the freeze, and the cross repository dependencies are not supported. |
-| V31-OI-12 | Stale-`main` policy (§7.2) | Strict-base | Phase 5 | Open |
-| V31-OI-13 | Retention periods (§10.4) | Decide finite periods per record type | Phase 6 | Open |
+| V31-OI-12 | Stale-`main` policy (§7.2) | Strict-base | Phase 5 | Closed (2026-12-08): Strict-base policy (`strict_base`) with explicit operator-approved rebuild. Before opening the final PR, the Delivery Manager compares current `main` against `base_sha`. If `main` has moved, delivery pauses automatically (`PAUSED_STALE_MAIN`, failing Gate P6) and records the divergence in the trusted store; `main` is never silently rebased or merged. Delivery resumes only if an authenticated operator explicitly authorizes rebuilding `delivery/<task-id>` at the new `main` SHA (`delivery_base_sha`), reapplies only accepted deliverables cleanly (halting on any conflict), records both `base_sha` and `delivery_base_sha`, and reruns Gate P1–P8 and acceptance checks against the rebuilt tree (or aborts/recreates the task). |
+| V31-OI-13 | Retention periods (§10.4) | Decide finite periods per record type | Phase 6 | Closed (2026-12-08): Finite, category-specific retention windows from terminal state (`complete` or `aborted`), with no indefinite default: (1) task branches `task/<task-id>`: 30 days after task terminal state; (2) response branches `response/<task-id>/<response-id>`: 7 days after response terminal state (capped at 30 days post-task) once audit records are persisted; (3) dossier content and (4) agent reports: 90 days after task terminal state; (5) sign-off and provenance records (baseline, validation, sign-off, transfer, delivery): 365 days after task terminal state; (6) logs and validation artifacts: 90 days after task terminal state (30 days for verbose raw runner logs when digest summaries are kept); (7) active credential secrets: max 24 h TTL and immediate purge on revocation/expiry, while non-secret grant and revocation audit records are retained 365 days. Deleting a branch never deletes independently retained audit records prior to expiry. |
