@@ -65,18 +65,36 @@ enum class ContentLengthCheck { ACCEPTED, MALFORMED, TOO_LARGE }
  *
  * One bucket is a global ceiling. Per-principal buckets need an authenticated principal (D2).
  */
-class LocalRateLimiter(private val perMinute: Int, private val clock: ClockPort) {
-    private var tokens = perMinute.toDouble()
+class LocalRateLimiter private constructor(
+    private val perMinuteProvider: () -> Int,
+    private val clock: ClockPort,
+    @Suppress("UNUSED_PARAMETER") marker: Unit,
+) {
+    constructor(perMinute: Int, clock: ClockPort) : this(
+        perMinuteProvider = { perMinute },
+        clock = clock,
+        marker = Unit,
+    )
+
+    constructor(clock: ClockPort, perMinuteProvider: () -> Int) : this(
+        perMinuteProvider = perMinuteProvider,
+        clock = clock,
+        marker = Unit,
+    )
+
+    private var tokens = perMinuteProvider().coerceAtLeast(1).toDouble()
     private var refilledAt = clock.nowMillis()
 
     /** Takes one token and returns 0, or returns the whole seconds to wait before retrying. */
     @Synchronized
     fun tryAcquire(): Int {
+        val perMinute = perMinuteProvider().coerceAtLeast(1)
+        val maxTokens = perMinute.toDouble()
         val now = clock.nowMillis()
         // A wall clock that moves backwards must not drain or over-fill the bucket.
         val elapsed = (now - refilledAt).coerceAtLeast(0)
         refilledAt = now
-        tokens = (tokens + elapsed * perMinute / MILLIS_PER_MINUTE).coerceAtMost(perMinute.toDouble())
+        tokens = (tokens.coerceAtMost(maxTokens) + elapsed * perMinute / MILLIS_PER_MINUTE).coerceAtMost(maxTokens)
         if (tokens >= 1) {
             tokens -= 1
             return 0
@@ -91,11 +109,19 @@ class LocalRateLimiter(private val perMinute: Int, private val clock: ClockPort)
 }
 
 /** Thread-safe ceiling on requests being processed at once. Excess requests are not queued. */
-class InFlightLimiter(private val maximum: Int) {
+class InFlightLimiter private constructor(
+    private val maximumProvider: () -> Int,
+    @Suppress("UNUSED_PARAMETER") marker: Unit,
+) {
+    constructor(maximum: Int) : this(maximumProvider = { maximum }, marker = Unit)
+
+    constructor(maximumProvider: () -> Int) : this(maximumProvider = maximumProvider, marker = Unit)
+
     private val active = AtomicInteger()
 
     /** Reserves a slot. Every `true` must be paired with one [release]. */
     fun tryAcquire(): Boolean {
+        val maximum = maximumProvider().coerceAtLeast(1)
         while (true) {
             val current = active.get()
             if (current >= maximum) return false

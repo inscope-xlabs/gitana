@@ -28,6 +28,12 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.GitHostPort
  * join sends the same canonical path to GitHub, so the path that was checked is the path that is
  * operated on. The raw path the agent supplied never reaches the host for `read_file`,
  * `write_file` or `delete_file`.
+ *
+ * Standard 2 – Stage 4: Stateless suspending delegate executing solely in its caller's coroutine
+ *                       scope, launching no background jobs and rethrowing cancellation intact.
+ * Standard 2 – Stage 5: [GitHostPort] is constructor-injected, with both `dispatch` overloads
+ *                       (including bounded `deadlineMillis`) covered by unit tests
+ *                       (`GitHostDispatcherF1Test`).
  */
 class GitHostDispatcher(
     private val host: GitHostPort,

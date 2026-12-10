@@ -30,10 +30,20 @@ import com.inscopexlabs.gitana.gitbridge.github.codec.Base64Content
  *
  * Spec 7, 7.1, RTB-T19, `DV-RTB-RESPONSE-MAX-BYTES`.
  */
-internal class ReadFile(
+internal class ReadFile private constructor(
     private val transport: GitHubTransport,
-    private val maxContentBytes: Int = DEFAULT_MAX_CONTENT_BYTES,
+    private val maxContentBytesProvider: () -> Int,
 ) {
+    internal constructor(
+        transport: GitHubTransport,
+        maxContentBytes: Int = DEFAULT_MAX_CONTENT_BYTES,
+    ) : this(transport = transport, maxContentBytesProvider = { maxContentBytes })
+
+    internal constructor(
+        transport: GitHubTransport,
+        maxContentBytesProvider: () -> Int,
+        @Suppress("UNUSED_PARAMETER") dynamic: Unit = Unit,
+    ) : this(transport = transport, maxContentBytesProvider = maxContentBytesProvider)
 
     /** Reads `args.path` at `args.ref` from `owner/name`. */
     suspend fun run(owner: String, name: String, args: ReadFileArgs): ToolResult.FileContent {
@@ -86,6 +96,7 @@ internal class ReadFile(
             is Base64Content.DecodeResult.Decoded -> decoded.content
         }
 
+        val maxContentBytes = maxContentBytesProvider()
         if (utf8ByteLengthExceeds(content, maxContentBytes.toLong())) {
             throw GitHubFailure.payloadTooLarge(
                 "The file content exceeds the $maxContentBytes byte ceiling",

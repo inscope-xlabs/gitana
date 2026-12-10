@@ -188,4 +188,74 @@ class GitHubResourceLimitsB10Test {
             assertEquals(ErrorCode.PAYLOAD_TOO_LARGE, ex.error.code)
         }
     }
+
+    @Test
+    fun `existing client, adapter, and rate limit handler observe live ResourceLimits updates`() = runTest {
+        var currentLimits: ResourceLimits = ResourceLimits.DEFAULT
+        val liveLimits = object : ResourceLimits {
+            override val maxRequestBytes get() = currentLimits.maxRequestBytes
+            override val maxResponseBytes get() = currentLimits.maxResponseBytes
+            override val maxFrameBytes get() = currentLimits.maxFrameBytes
+            override val maxInFlightOperations get() = currentLimits.maxInFlightOperations
+            override val maxLocalHttpConcurrency get() = currentLimits.maxLocalHttpConcurrency
+            override val localRateLimitPerMinute get() = currentLimits.localRateLimitPerMinute
+            override val connectTimeoutMillis get() = currentLimits.connectTimeoutMillis
+            override val githubRequestTimeoutMillis get() = currentLimits.githubRequestTimeoutMillis
+            override val localRequestTimeoutMillis get() = currentLimits.localRequestTimeoutMillis
+            override val relayApprovalWindowMillis get() = currentLimits.relayApprovalWindowMillis
+            override val localApprovalWindowMillis get() = currentLimits.localApprovalWindowMillis
+            override val executionTimeoutMillis get() = currentLimits.executionTimeoutMillis
+            override val relayEndToEndDeadlineMillis get() = currentLimits.relayEndToEndDeadlineMillis
+            override val localEndToEndDeadlineMillis get() = currentLimits.localEndToEndDeadlineMillis
+            override val backoffInitialMillis get() = currentLimits.backoffInitialMillis
+            override val backoffMaxMillis get() = currentLimits.backoffMaxMillis
+            override val backoffMultiplier get() = currentLimits.backoffMultiplier
+            override val backoffMaxAttempts get() = currentLimits.backoffMaxAttempts
+        }
+        val client = GitHubHttpClient(
+            credentials = FakeCredentials(),
+            resourceLimits = liveLimits,
+            baseUrl = github.baseUrl,
+            ioDispatcher = UnconfinedTestDispatcher(),
+        )
+        val adapter = GitHubAdapter(client = client, resourceLimits = liveLimits)
+        val handler = RateLimitHandler.from(liveLimits) { 1.0 }
+
+        assertTrue(handler.canRetry(attempt = 3, deadlineMillis = 10_000L, nowMillis = 0L))
+
+        currentLimits = DefaultResourceLimits(
+            maxRequestBytes = 32L,
+            maxResponseBytes = 128L,
+            backoffInitialMillis = 500L,
+            backoffMaxMillis = 1_000L,
+            backoffMaxAttempts = 2,
+        )
+
+        assertFalse(handler.canRetry(attempt = 2, deadlineMillis = 10_000L, nowMillis = 0L))
+        assertEquals(500L, handler.delayMillis(1))
+
+        val writeReq = RequestEnvelope(
+            contractVersion = ContractVersion.CURRENT,
+            requestId = "req-live-write",
+            issuedAtMillis = 1_000L,
+            expiresAtMillis = 60_000L,
+            principal = Principal("agent", TransportKind.LOCALHOST),
+            operation = ToolOperation.WRITE_FILE,
+            arguments = WriteFileArgs("Example-Org/Sandbox", "a.txt", "z".repeat(33), "agent/b10", "msg"),
+        )
+        try {
+            adapter.execute(writeReq)
+            fail("Expected updated maxRequestBytes ceiling to reject 33-byte write")
+        } catch (ex: BridgeException) {
+            assertEquals(ErrorCode.PAYLOAD_TOO_LARGE, ex.error.code)
+        }
+
+        github.enqueue(Reply(200, "y".repeat(129)))
+        try {
+            client.send(GitHubRequest(GitHubMethod.GET, "/repos/example-org/sandbox/branches"))
+            fail("Expected updated maxResponseBytes ceiling to reject 129-byte HTTP response")
+        } catch (failure: GitHubFailure) {
+            assertEquals(ErrorCode.PAYLOAD_TOO_LARGE, failure.error.code)
+        }
+    }
 }

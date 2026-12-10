@@ -27,7 +27,7 @@ this register records what is known to be missing, deviating or unfinished.
 | [IR-010](#ir-010-a-moved-head-or-file-is-not-checked-for-relay-writes) | A moved head or file is not checked for relay writes | E7 | Deviation | Open | 5 December 2026 |
 | [IR-011](#ir-011-limits-of-the-relay-navigation-adapter) | Limits of the relay navigation adapter | E, G1, G2 | Outstanding work | Open | 5 December 2026 |
 | [IR-012](#ir-012-the-approval-of-o5-and-o6-is-recorded-inconsistently) | The approval of O5 and O6 is recorded inconsistently | A11, E | Outstanding work | Open | 5 December 2026 |
-| [IR-013](#ir-013-saved-resource-limits-are-not-applied) | Saved resource limits are not applied | F1 | Defect | Open | 5 December 2026 |
+| [IR-013](#ir-013-saved-resource-limits-are-not-applied) | Saved resource limits are not applied | F1 | Defect | Closed | 5 December 2026 |
 | [IR-014](#ir-014-phase-f-work-still-open) | Phase F work still open (F5 line diff closed 9 December 2026; F3 device check & F4 suspending DAO open) | F3, F4 | Outstanding work | Open | 5 December 2026 |
 
 ## Entries
@@ -201,12 +201,9 @@ this register records what is known to be missing, deviating or unfinished.
 ### IR-013: Saved resource limits are not applied
 
 - **Requirement:** plan task F1; resource limits are part of the operator's policy.
-- **Current state:** `BridgeGraph` reads `resourceLimits` when it is constructed, before `loadPolicyConfig` has loaded the
-  saved policy, so the parts built from it use the defaults.
-- **Impact:** limits the operator saved have no effect on those parts, also after a restart.
-- **Proposed path:** have those parts read the active limits when they need them, or load the policy before building them.
-- **Decision needed:** whether a saved change must apply at once or after a restart.
-- **Closes when:** a saved limit takes effect as decided, with a test.
+- **Current state:** **Closed (9 December 2026).** `BridgeGraph.resourceLimits` now delegates dynamically to the active `PolicyConfig`, and `BridgeService`, `ApprovalCoordinator`, `GitHubHttpClient`, `GitHubAdapter` (`RateLimitHandler`, `ReadFile`, `WriteFile`), `KtorListenerFactory` (`LocalRateLimiter`, `InFlightLimiter`, request/response size & timeout checks), `RelayClient` (`ReplayGuard`), and `RelayConnectionManager` query limits dynamically on use. Both `loadPolicyConfig()` on startup and `savePolicyConfig()` at runtime take effect immediately and persist across `BridgeGraph` restarts.
+- **Decision needed:** none.
+- **Closes when:** a saved limit takes effect as decided, with a test (`BridgeGraphResourceLimitsF1Test`, `GitHubResourceLimitsB10Test`).
 
 ### IR-014: Phase F work still open
 

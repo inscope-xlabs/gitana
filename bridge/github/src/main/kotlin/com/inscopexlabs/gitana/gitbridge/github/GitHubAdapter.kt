@@ -65,11 +65,15 @@ class GitHubAdapter(
     private val createBranch = CreateBranch(client)
     private val readFile = ReadFile(
         client,
-        maxContentBytes = resourceLimits.maxResponseBytes.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+        maxContentBytesProvider = {
+            resourceLimits.maxResponseBytes.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        },
     )
     private val writeFile = WriteFile(
         client,
-        maxContentBytes = resourceLimits.maxRequestBytes.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+        maxContentBytesProvider = {
+            resourceLimits.maxRequestBytes.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        },
     )
     private val deleteFile = DeleteFile(client)
     private val createPullRequest = CreatePullRequest(client)

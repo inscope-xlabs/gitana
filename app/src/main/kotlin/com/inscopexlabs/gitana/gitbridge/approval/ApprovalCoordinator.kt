@@ -8,6 +8,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalDeadlines
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalGate
 import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
+import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -37,14 +38,45 @@ import java.util.concurrent.atomic.AtomicReference
  *                       in tests by a fake notifier and a fixed clock
  *                       ([ApprovalCoordinatorB6Test]).
  */
-class ApprovalCoordinator(
+class ApprovalCoordinator private constructor(
     private val notifier: ApprovalNotifier,
     private val clock: ClockPort,
-    private val relayWindowMillis: Long = ApprovalDeadlines.RELAY_APPROVAL_WINDOW_MILLIS,
-    private val localWindowMillis: Long = ApprovalDeadlines.LOCAL_APPROVAL_WINDOW_MILLIS,
-    private val tokenGenerator: () -> String = { UUID.randomUUID().toString() },
-    private val baselineReader: BranchFileBaselineReader? = null,
+    private val relayWindowMillisProvider: () -> Long,
+    private val localWindowMillisProvider: () -> Long,
+    private val tokenGenerator: () -> String,
+    private val baselineReader: BranchFileBaselineReader?,
 ) : ApprovalGate, ApprovalDecider {
+
+    constructor(
+        notifier: ApprovalNotifier,
+        clock: ClockPort,
+        relayWindowMillis: Long = ApprovalDeadlines.RELAY_APPROVAL_WINDOW_MILLIS,
+        localWindowMillis: Long = ApprovalDeadlines.LOCAL_APPROVAL_WINDOW_MILLIS,
+        tokenGenerator: () -> String = { UUID.randomUUID().toString() },
+        baselineReader: BranchFileBaselineReader? = null,
+    ) : this(
+        notifier = notifier,
+        clock = clock,
+        relayWindowMillisProvider = { relayWindowMillis },
+        localWindowMillisProvider = { localWindowMillis },
+        tokenGenerator = tokenGenerator,
+        baselineReader = baselineReader,
+    )
+
+    constructor(
+        notifier: ApprovalNotifier,
+        clock: ClockPort,
+        resourceLimits: ResourceLimits,
+        tokenGenerator: () -> String = { UUID.randomUUID().toString() },
+        baselineReader: BranchFileBaselineReader? = null,
+    ) : this(
+        notifier = notifier,
+        clock = clock,
+        relayWindowMillisProvider = { resourceLimits.relayApprovalWindowMillis },
+        localWindowMillisProvider = { resourceLimits.localApprovalWindowMillis },
+        tokenGenerator = tokenGenerator,
+        baselineReader = baselineReader,
+    )
 
     private class PendingEntry(
         val summary: ApprovalSummary,
@@ -120,8 +152,8 @@ class ApprovalCoordinator(
         }
 
         val overrideWindow = when (request.principal.transport) {
-            TransportKind.RELAY -> relayWindowMillis
-            TransportKind.LOCALHOST -> localWindowMillis
+            TransportKind.RELAY -> relayWindowMillisProvider()
+            TransportKind.LOCALHOST -> localWindowMillisProvider()
         }
         val deadlineMillis = ApprovalDeadlines.effectiveDeadlineMillis(
             request = request,

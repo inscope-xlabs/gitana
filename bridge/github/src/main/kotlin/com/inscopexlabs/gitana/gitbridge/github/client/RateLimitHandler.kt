@@ -28,30 +28,46 @@ import kotlin.math.pow
  *
  * Spec 11.1, RTB-47, RTB-D16, `DV-RTB-BACKOFF`.
  */
-class RateLimitHandler(
-    private val maxAttempts: Int = MAX_ATTEMPTS,
-    private val initialDelayMillis: Long = INITIAL_DELAY_MILLIS,
-    private val multiplier: Double = MULTIPLIER,
-    private val maxDelayMillis: Long = MAX_DELAY_MILLIS,
-    private val random: () -> Double = { Math.random() },
+class RateLimitHandler private constructor(
+    private val maxAttemptsProvider: () -> Int,
+    private val initialDelayMillisProvider: () -> Long,
+    private val multiplierProvider: () -> Double,
+    private val maxDelayMillisProvider: () -> Long,
+    private val random: () -> Double,
 ) {
+    constructor(
+        maxAttempts: Int = MAX_ATTEMPTS,
+        initialDelayMillis: Long = INITIAL_DELAY_MILLIS,
+        multiplier: Double = MULTIPLIER,
+        maxDelayMillis: Long = MAX_DELAY_MILLIS,
+        random: () -> Double = { Math.random() },
+    ) : this(
+        maxAttemptsProvider = { maxAttempts },
+        initialDelayMillisProvider = { initialDelayMillis },
+        multiplierProvider = { multiplier },
+        maxDelayMillisProvider = { maxDelayMillis },
+        random = random,
+    )
 
     /**
      * Delay before the next attempt, in milliseconds.
      *
      * [attempt] is 1-based: attempt 1 is the first retry. A server-supplied
-     * [retryAfterSeconds] is honoured exactly, but never beyond
-     * [maxDelayMillis]; otherwise the delay is drawn from the exponential
-     * window with full jitter.
+     * [retryAfterSeconds] is honoured exactly, but never beyond the configured
+     * maximum delay; otherwise the delay is drawn from the exponential window
+     * with full jitter.
      */
     fun delayMillis(attempt: Int, retryAfterSeconds: Long? = null): Long {
         val safeAttempt = attempt.coerceAtLeast(1)
+        val maxDelayMillis = maxDelayMillisProvider()
         if (retryAfterSeconds != null && retryAfterSeconds >= 0) {
             // Compared in seconds first, so a huge value cannot overflow
             // into a short delay.
             if (retryAfterSeconds > maxDelayMillis / MILLIS_PER_SECOND) return maxDelayMillis
             return (retryAfterSeconds * MILLIS_PER_SECOND).coerceAtMost(maxDelayMillis)
         }
+        val initialDelayMillis = initialDelayMillisProvider()
+        val multiplier = multiplierProvider()
         val exponential = min(
             initialDelayMillis * multiplier.pow((safeAttempt - 1).toDouble()),
             maxDelayMillis.toDouble(),
@@ -65,7 +81,7 @@ class RateLimitHandler(
      * has not passed.
      */
     fun canRetry(attempt: Int, deadlineMillis: Long, nowMillis: Long): Boolean =
-        attempt < maxAttempts && nowMillis < deadlineMillis
+        attempt < maxAttemptsProvider() && nowMillis < deadlineMillis
 
     /** True when a retry after [delayMillis] would be sent before the deadline. */
     fun fitsDeadline(delayMillis: Long, deadlineMillis: Long, nowMillis: Long): Boolean =
@@ -90,15 +106,15 @@ class RateLimitHandler(
         /** Maximum backoff interval in milliseconds (`DV-RTB-BACKOFF`). */
         const val MAX_DELAY_MILLIS: Long = DefaultResourceLimits.DEFAULT_BACKOFF_MAX_MILLIS
 
-        /** Creates a [RateLimitHandler] configured from authoritative [ResourceLimits]. */
+        /** Creates a [RateLimitHandler] bound live to authoritative [ResourceLimits]. */
         fun from(
             limits: ResourceLimits,
             random: () -> Double = { Math.random() },
         ): RateLimitHandler = RateLimitHandler(
-            maxAttempts = limits.backoffMaxAttempts,
-            initialDelayMillis = limits.backoffInitialMillis,
-            multiplier = limits.backoffMultiplier,
-            maxDelayMillis = limits.backoffMaxMillis,
+            maxAttemptsProvider = { limits.backoffMaxAttempts },
+            initialDelayMillisProvider = { limits.backoffInitialMillis },
+            multiplierProvider = { limits.backoffMultiplier },
+            maxDelayMillisProvider = { limits.backoffMaxMillis },
             random = random,
         )
     }

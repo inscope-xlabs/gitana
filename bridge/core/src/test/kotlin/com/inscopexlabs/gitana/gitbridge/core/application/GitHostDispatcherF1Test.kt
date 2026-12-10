@@ -15,6 +15,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolResult
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
 import com.inscopexlabs.gitana.gitbridge.core.ports.GitHostPort
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -32,11 +33,21 @@ class GitHostDispatcherF1Test {
         private val failure: Throwable? = null,
     ) : GitHostPort {
         var received: RequestEnvelope? = null
+        var receivedDeadlineMillis: Long? = null
         var calls = 0
 
         override suspend fun execute(request: RequestEnvelope): ToolResult {
             calls++
             received = request
+            receivedDeadlineMillis = null
+            failure?.let { throw it }
+            return result
+        }
+
+        override suspend fun execute(request: RequestEnvelope, deadlineMillis: Long): ToolResult {
+            calls++
+            received = request
+            receivedDeadlineMillis = deadlineMillis
             failure?.let { throw it }
             return result
         }
@@ -135,5 +146,45 @@ class GitHostDispatcherF1Test {
             assertSame(lost, e)
         }
         assertTrue(host.calls == 1)
+    }
+
+    @Test
+    fun `dispatch with deadlineMillis forwards canonical path and execution deadline to host`() = runTest {
+        val host = RecordingHost()
+        val request = envelope(
+            ToolOperation.WRITE_FILE,
+            WriteFileArgs("example-org/sandbox", "docs/./sub/../hello.md", "body", "task/t1", "msg"),
+        )
+
+        val result = GitHostDispatcher(host).dispatch(request, "docs/hello.md", deadlineMillis = 42_000L)
+
+        assertEquals(ToolResult.FileWritten("docs/hello.md", "sha-1"), result)
+        assertEquals(42_000L, host.receivedDeadlineMillis)
+        assertEquals("docs/hello.md", (host.received!!.arguments as WriteFileArgs).path)
+    }
+
+    @Test
+    fun `dispatch with deadlineMillis refuses missing canonical path and propagates cancellation`() = runTest {
+        val noPathHost = RecordingHost()
+        val request = envelope(
+            ToolOperation.READ_FILE,
+            ReadFileArgs("example-org/sandbox", "docs/hello.md", "task/t1"),
+        )
+        try {
+            GitHostDispatcher(noPathHost).dispatch(request, canonicalPath = null, deadlineMillis = 42_000L)
+            fail("Expected validation failure")
+        } catch (refused: BridgeException) {
+            assertEquals(ErrorCode.VALIDATION_FAILED, refused.error.code)
+        }
+        assertEquals(0, noPathHost.calls)
+
+        val cancelledHost = RecordingHost(failure = CancellationException("cancelled"))
+        try {
+            GitHostDispatcher(cancelledHost).dispatch(request, "docs/hello.md", deadlineMillis = 42_000L)
+            fail("Expected CancellationException to propagate")
+        } catch (_: CancellationException) {
+            // Expected propagation per Standard 2 Stage 4.
+        }
+        assertEquals(1, cancelledHost.calls)
     }
 }

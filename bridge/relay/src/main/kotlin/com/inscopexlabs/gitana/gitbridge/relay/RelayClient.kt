@@ -119,8 +119,8 @@ class RelayClient(
 
     /** The replay guard (E4). It owns the accepted sequence numbers. */
     private val guard: ReplayGuard = replayGuard ?: ReplayGuard(
-        maxLifetimeMillis = resourceLimits.relayApprovalWindowMillis,
         clock = clock,
+        maxLifetimeMillisProvider = { resourceLimits.relayApprovalWindowMillis },
     )
 
     @Volatile

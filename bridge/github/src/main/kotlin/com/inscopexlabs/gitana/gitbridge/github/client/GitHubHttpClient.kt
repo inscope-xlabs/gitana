@@ -110,15 +110,32 @@ interface GitHubTransport {
  * Spec 7.1, 9.4, 10, RTB-15, RTB-43, RTB-54, RTB-58, `DV-RTB-TIMEOUT-CONNECT-S`,
  * `DV-RTB-TIMEOUT-GITHUB-S`, `DV-RTB-RESPONSE-MAX-BYTES`.
  */
-class GitHubHttpClient(
+class GitHubHttpClient private constructor(
     private val credentials: CredentialStorePort,
-    private val connectTimeoutMillis: Int = CONNECT_TIMEOUT_MILLIS,
-    private val readTimeoutMillis: Int = READ_TIMEOUT_MILLIS,
-    private val maxResponseBytes: Int = MAX_RESPONSE_BYTES,
-    private val baseUrl: String = BASE_URL,
+    private val connectTimeoutMillisProvider: () -> Int,
+    private val readTimeoutMillisProvider: () -> Int,
+    private val maxResponseBytesProvider: () -> Int,
+    private val baseUrl: String,
     @Dispatcher(GitHubDispatcher.IO)
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val ioDispatcher: CoroutineDispatcher,
 ) : GitHubTransport {
+
+    constructor(
+        credentials: CredentialStorePort,
+        connectTimeoutMillis: Int = CONNECT_TIMEOUT_MILLIS,
+        readTimeoutMillis: Int = READ_TIMEOUT_MILLIS,
+        maxResponseBytes: Int = MAX_RESPONSE_BYTES,
+        baseUrl: String = BASE_URL,
+        @Dispatcher(GitHubDispatcher.IO)
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(
+        credentials = credentials,
+        connectTimeoutMillisProvider = { connectTimeoutMillis },
+        readTimeoutMillisProvider = { readTimeoutMillis },
+        maxResponseBytesProvider = { maxResponseBytes },
+        baseUrl = baseUrl,
+        ioDispatcher = ioDispatcher,
+    )
 
     constructor(
         credentials: CredentialStorePort,
@@ -128,12 +145,18 @@ class GitHubHttpClient(
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
         credentials = credentials,
-        connectTimeoutMillis = resourceLimits.connectTimeoutMillis
-            .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
-        readTimeoutMillis = resourceLimits.githubRequestTimeoutMillis
-            .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
-        maxResponseBytes = resourceLimits.maxResponseBytes
-            .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+        connectTimeoutMillisProvider = {
+            resourceLimits.connectTimeoutMillis
+                .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        },
+        readTimeoutMillisProvider = {
+            resourceLimits.githubRequestTimeoutMillis
+                .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        },
+        maxResponseBytesProvider = {
+            resourceLimits.maxResponseBytes
+                .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        },
         baseUrl = baseUrl,
         ioDispatcher = ioDispatcher,
     )
@@ -230,8 +253,8 @@ class GitHubHttpClient(
         val connection = URL(baseUrl + request.path + queryString(request.query))
             .openConnection() as HttpURLConnection
         connection.requestMethod = request.method.name
-        connection.connectTimeout = connectTimeoutMillis
-        connection.readTimeout = readTimeoutMillis
+        connection.connectTimeout = connectTimeoutMillisProvider()
+        connection.readTimeout = readTimeoutMillisProvider()
         // Renamed repositories must never be followed implicitly (spec 7.2).
         connection.instanceFollowRedirects = false
         connection.useCaches = false
@@ -264,13 +287,14 @@ class GitHubHttpClient(
 
     /**
      * Reads the response body, refusing to buffer more than
-     * [maxResponseBytes] (spec 10).
+     * [maxResponseBytesProvider] bytes (spec 10).
      */
     private fun readBoundedBody(connection: HttpURLConnection, status: Int): String {
         val stream: InputStream? =
             if (status >= HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
         if (stream == null) return ""
 
+        val maxResponseBytes = maxResponseBytesProvider()
         val declared = connection.getHeaderField("Content-Length")?.trim()?.toLongOrNull()
         if (declared != null && declared > maxResponseBytes) {
             throw GitHubFailure.payloadTooLarge(

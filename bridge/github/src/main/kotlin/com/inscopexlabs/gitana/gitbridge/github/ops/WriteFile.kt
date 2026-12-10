@@ -32,13 +32,24 @@ import kotlinx.serialization.json.put
  *
  * Spec 7, 7.1, RTB-T17, RTB-T18, RTB-48, `DV-RTB-REQUEST-MAX-BYTES`.
  */
-internal class WriteFile(
+internal class WriteFile private constructor(
     private val transport: GitHubTransport,
-    private val maxContentBytes: Int = DEFAULT_MAX_CONTENT_BYTES,
+    private val maxContentBytesProvider: () -> Int,
 ) {
+    internal constructor(
+        transport: GitHubTransport,
+        maxContentBytes: Int = DEFAULT_MAX_CONTENT_BYTES,
+    ) : this(transport = transport, maxContentBytesProvider = { maxContentBytes })
+
+    internal constructor(
+        transport: GitHubTransport,
+        maxContentBytesProvider: () -> Int,
+        @Suppress("UNUSED_PARAMETER") dynamic: Unit = Unit,
+    ) : this(transport = transport, maxContentBytesProvider = maxContentBytesProvider)
 
     /** Writes `args.content` to `args.path` on `args.branch`. */
     suspend fun run(owner: String, name: String, args: WriteFileArgs): ToolResult.FileWritten {
+        val maxContentBytes = maxContentBytesProvider()
         if (utf8ByteLengthExceeds(args.content, maxContentBytes.toLong())) {
             throw GitHubFailure.payloadTooLarge(
                 "The file content exceeds the $maxContentBytes byte ceiling",

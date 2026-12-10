@@ -17,6 +17,10 @@ import com.inscopexlabs.gitana.gitbridge.core.session.SessionAccessGate
  * Standard 1 – Stage 3: the policy source is a supplier, not a copy, so a policy change made
  *                       through [BridgeGraph.savePolicyConfig] is seen by every transport on its
  *                       next request, and a failed load fails closed for all of them.
+ * Standard 2 – Stage 4: Immutable value holder with no coroutine scope, background work, or
+ *                       mutable state of its own; safe to read concurrently across transports.
+ * Standard 2 – Stage 5: Every collaborator is constructor-injected by [BridgeGraph] and verified
+ *                       against both `LOCALHOST` and `RELAY` bindings (`BridgeGraphTransportsF1Test`).
  */
 class TransportBinding(
     val kind: TransportKind,

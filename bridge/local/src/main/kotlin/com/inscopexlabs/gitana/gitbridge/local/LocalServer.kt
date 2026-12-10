@@ -262,17 +262,48 @@ class LocalListenerStartException(cause: Throwable) : RuntimeException("Listener
  * catalogue reserves for pre-dispatch expiry. Mutating operations are therefore processed
  * outside the call coroutine (RTB-43, RTB-44, [BridgeService.accept]).
  */
-class KtorListenerFactory(
+class KtorListenerFactory private constructor(
     clock: ClockPort,
     private val diagnostics: LocalDiagnostics,
     agents: AgentAuthenticator,
     private val bridge: BridgeService,
-    private val limits: LocalLimits = LocalLimits(),
+    private val limitsProvider: () -> LocalLimits,
+    @Suppress("UNUSED_PARAMETER") dynamicMarker: Unit,
 ) : LocalListenerFactory {
+    constructor(
+        clock: ClockPort,
+        diagnostics: LocalDiagnostics,
+        agents: AgentAuthenticator,
+        bridge: BridgeService,
+        limits: LocalLimits = LocalLimits(),
+    ) : this(
+        clock = clock,
+        diagnostics = diagnostics,
+        agents = agents,
+        bridge = bridge,
+        limitsProvider = { limits },
+        dynamicMarker = Unit,
+    )
+
+    constructor(
+        clock: ClockPort,
+        diagnostics: LocalDiagnostics,
+        agents: AgentAuthenticator,
+        bridge: BridgeService,
+        limitsProvider: () -> LocalLimits,
+    ) : this(
+        clock = clock,
+        diagnostics = diagnostics,
+        agents = agents,
+        bridge = bridge,
+        limitsProvider = limitsProvider,
+        dynamicMarker = Unit,
+    )
+
     private val guard = HostHeaderGuard()
     private val auth = LocalAuthPlugin(agents)
-    private val rateLimiter = LocalRateLimiter(limits.rateLimitPerMinute, clock)
-    private val concurrency = InFlightLimiter(limits.maxConcurrentRequests)
+    private val rateLimiter = LocalRateLimiter(clock = clock, perMinuteProvider = { limitsProvider().rateLimitPerMinute })
+    private val concurrency = InFlightLimiter(maximumProvider = { limitsProvider().maxConcurrentRequests })
     private val mapper = LocalEnvelopeMapper()
     private val healthRoute = HealthRoute(mapper)
     private val capabilitiesRoute = CapabilitiesRoute(mapper)
@@ -291,7 +322,7 @@ class KtorListenerFactory(
             },
         ) {
             // CIO offers an idle timeout but no maximum connection count.
-            connectionIdleTimeoutSeconds = limits.requestTimeoutSeconds
+            connectionIdleTimeoutSeconds = limitsProvider().requestTimeoutSeconds
             connector {
                 this.host = address
                 this.port = port
@@ -317,9 +348,10 @@ class KtorListenerFactory(
 
     private fun Application.installGuards() {
         // Bounds bodies that declare no length, as they are read.
-        install(RequestBodyLimit) { bodyLimit { limits.maxRequestBytes } }
+        install(RequestBodyLimit) { bodyLimit { limitsProvider().maxRequestBytes } }
 
         intercept(ApplicationCallPipeline.Plugins) {
+            val currentLimits = limitsProvider()
             val headers = call.request.headers
             if (!guard.isPermitted(
                     headers.getAll(HttpHeaders.Host).orEmpty(),
@@ -356,7 +388,7 @@ class KtorListenerFactory(
                     return@intercept finish()
                 }
             }
-            when (limits.checkContentLength(headers.getAll(HttpHeaders.ContentLength).orEmpty())) {
+            when (currentLimits.checkContentLength(headers.getAll(HttpHeaders.ContentLength).orEmpty())) {
                 ContentLengthCheck.MALFORMED -> {
                     call.reject(TransportErrors.malformedLength)
                     return@intercept finish()
@@ -377,7 +409,7 @@ class KtorListenerFactory(
                 return@intercept finish()
             }
             try {
-                withTimeout(limits.requestTimeoutSeconds * MILLIS_PER_SECOND) { proceed() }
+                withTimeout(currentLimits.requestTimeoutSeconds * MILLIS_PER_SECOND) { proceed() }
             } catch (cause: TimeoutCancellationException) {
                 diagnostics.record("Local request timed out")
                 call.reject(TransportErrors.timeout)
@@ -414,7 +446,7 @@ class KtorListenerFactory(
         // Covers responses of known length; D3 responses are sized text.
         sendPipeline.intercept(ApplicationSendPipeline.After) { content ->
             val length = (content as? OutgoingContent)?.contentLength ?: return@intercept
-            if (length > limits.maxResponseBytes) {
+            if (length > limitsProvider().maxResponseBytes) {
                 val error = TransportErrors.responseTooLarge
                 proceedWith(
                     TextContent(

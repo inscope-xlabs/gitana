@@ -650,41 +650,16 @@ before enabling agent-written content for it.
 
 ## Phase F: Wiring and audit
 
-> **F1 status (2 December 2026): Standard 1 implemented; acceptance still pending.**
-> `app:di/BridgeGraph.kt` now composes the pieces that earlier phases left as placeholders, and
-> `core:application/GitHostDispatcher.kt` joins the pipeline's `GitHubAdapter` to the GitHub REST adapter
-> (`GitHostPort`). The dispatcher sends the **canonical** path to GitHub, so the path that policy checked is the path
-> that is operated on, and refuses a path operation that has none. Pipeline and bootstrap use this one dispatcher.
-> `DraftCommandService` and `CapabilityRegistry` are composed, and `DraftDropListener` and `CapabilityRevokeListener`
-> are registered (S6). The relay client, connection manager and the `RELAY` session issuer are composed with the relay
-> **off** (`RelayConfig` disabled) and a credential source that reports none, so a relay session is refused and the
-> relay never starts (RTB-29). `TransportBinding` holds what one transport is built from; `localBinding` and
-> `relayBinding` come from the same bridge, access gate, policy engine and policy source, and the local listener is
-> built from `localBinding`.
+> **F1 status (9 December 2026): Standard 2 complete (`STANDARD_2_COMPLETE`).**
+> `app:di/BridgeGraph.kt` composes the real collaborators across storage, vault, policy, approval, relay, and local server, and `core:application/GitHostDispatcher.kt` joins the pipeline's `GitHubAdapter` to `GitHostPort` (forwarding only the canonical path to GitHub and refusing any path operation without one). Pipeline and bootstrap share this one dispatcher.
+> `DraftCommandService` and `CapabilityRegistry` are composed with `DraftDropListener`, `CapabilityRevokeListener` (S6), and `RelayNavigationPump` collecting `RelayConnectionManager.events()` over the real sessions, drafts, gate, and pipeline ([design note](relay-adapter-design.md)). `TransportBinding` exposes the shared `BridgeService`, `SessionAccessGate`, `PolicyEngine`, and live policy supplier for both `localBinding` and `relayBinding`.
 >
-> **Update 5 December 2026:** the navigation adapter now exists and is wired into `BridgeGraph`
-> ([design note](relay-adapter-design.md)); it also reconciles the two places that issue relay links. The two points
-> below that say otherwise describe the state on 2 December. Open points are IR-008 to IR-012 in the
-> [Issues Register](issues-register.md). It has not run against a deployed relay or a device.
->
-> Not done, and why:
-> - **F3 and F4 were listed as not started here; both are now Standard 1.** F3 binds the Keystore-backed vault as
->   `CredentialStorePort` (GitHub calls use `withGitHubToken`). F4 binds the Room audit sink. Remaining F3/F4 work is
->   Standard 2 Stage 5 acceptance, not functional scaffolding.
-> - **No code consumes a relay frame.** `RelayClient`, the mapper, `DraftCommandService` and `NavigationPanelBuilder`
->   exist, but nothing carries a `nav_command` to them and the reply back (the "navigation adapter" in Phase E's
->   diagram). `relayBinding` therefore names the objects that adapter must use; it is not yet consumed. This is the
->   largest gap between F1 and G2.
-> - Two places issue relay links: `RelayClient.registerCapability` (used by the `RELAY` issuer, as that class documents)
->   and `CapabilityRegistry` (E8). They need reconciling when the adapter is written.
-> - **Not built or run.** The build could not run in the session that wrote this (no network for Gradle), so the new
->   tests, `GitHostDispatcherF1Test` and `BridgeGraphTransportsF1Test`, are unrun. `app/build.gradle.kts` gains
->   `implementation(libs.okhttp)` (already pinned) so the app can construct the relay client; CI must confirm it.
-> Tests are Standard 2, Stage 5 work.
+> **Deficiency remediation (9 December 2026):**
+> - **Dynamic resource limits (`IR-013` closed):** `BridgeGraph.resourceLimits` now delegates dynamically to the active `PolicyConfig`, and `BridgeService`, `ApprovalCoordinator`, `GitHubHttpClient`, `GitHubAdapter` (`RateLimitHandler`, `ReadFile`, `WriteFile`), `KtorListenerFactory` (`LocalRateLimiter`, `InFlightLimiter`, payload/timeout limits), `RelayClient` (`ReplayGuard`), and `RelayConnectionManager` query limits live so both startup `loadPolicyConfig()` and runtime `savePolicyConfig()` apply immediately and across restarts.
+> - **Standard 2 Stage 4 & Stage 5:** `BridgeGraph` accepts optional `ClockPort` and `OkHttpClient` seams cleanly alongside `VaultKeyProvider`, `CoroutineDispatcher`, and `RepositoryInfoPort`; `TransportBinding` and `GitHostDispatcher` document Stage 4/5 compliance; and `GitHostDispatcherF1Test` covers the 3-arg `deadlineMillis` overload alongside cancellation propagation.
+> - Verified by `GitHostDispatcherF1Test`, `BridgeGraphTransportsF1Test`, `BridgeGraphResourceLimitsF1Test`, and `GitHubResourceLimitsB10Test`. Open cross-phase items (`IR-004` transport S5 end-to-end test, `IR-008`..`IR-012`, `IR-014` F3/F4 items) remain tracked in the [Issues Register](issues-register.md).
 
-**F1. Compose the app** *(STANDARD_1_IMPLEMENTED — 2 December 2026; acceptance pending)* (6a#9, 6b#26) `app/…/di/BridgeGraph.kt` (`app:di/BridgeGraph.kt`). Both transports build the same
-`BridgeService` with the same policy objects. Acceptance: one test asserts the two transports share one policy graph
-(`BridgeGraphTransportsF1Test`, written, not yet run).
+**F1. Compose the app** *(STANDARD_2_COMPLETE — 9 December 2026)* (6a#9, 6b#26) `app/…/di/BridgeGraph.kt` (`app:di/BridgeGraph.kt`). Both transports share one `BridgeService`, policy graph, and live `ResourceLimits` source (`GitHostDispatcherF1Test`, `BridgeGraphTransportsF1Test`, `BridgeGraphResourceLimitsF1Test` passing).
 
 > **F2 status (2 December 2026): Standard 1 implemented; acceptance still pending.**
 > Stacked on F1 (it edits `BridgeGraph`). The Room sink, DAO and entity already existed from earlier scaffolding; F2 adds

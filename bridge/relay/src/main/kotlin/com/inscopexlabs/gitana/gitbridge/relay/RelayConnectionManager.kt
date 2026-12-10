@@ -35,17 +35,39 @@ import kotlinx.coroutines.launch
  * Relay spec 8, 9.2, v2 spec 5.2, 9.2, `RTB-29`, `RTB-46`, `DV-RTB-BACKOFF`,
  * `DV-RTB-RELAY-PING-S`, `DV-RTB-RELAY-TIMEOUT-S`.
  */
-class RelayConnectionManager(
+class RelayConnectionManager private constructor(
     private val client: RelayClient,
     private val scope: CoroutineScope,
     private val clock: ClockPort,
     private val random: RelayRandom,
-    private val limits: FrameLimits = FrameLimits,
-    private val maxAttempts: Int = MAX_ATTEMPTS,
-    private val initialBackoffMillis: Long = INITIAL_BACKOFF_MILLIS,
-    private val backoffMultiplier: Double = BACKOFF_MULTIPLIER,
-    private val maxBackoffMillis: Long = MAX_BACKOFF_MILLIS,
+    private val limits: FrameLimits,
+    private val maxAttemptsProvider: () -> Int,
+    private val initialBackoffMillisProvider: () -> Long,
+    private val backoffMultiplierProvider: () -> Double,
+    private val maxBackoffMillisProvider: () -> Long,
 ) {
+    constructor(
+        client: RelayClient,
+        scope: CoroutineScope,
+        clock: ClockPort,
+        random: RelayRandom,
+        limits: FrameLimits = FrameLimits,
+        maxAttempts: Int = MAX_ATTEMPTS,
+        initialBackoffMillis: Long = INITIAL_BACKOFF_MILLIS,
+        backoffMultiplier: Double = BACKOFF_MULTIPLIER,
+        maxBackoffMillis: Long = MAX_BACKOFF_MILLIS,
+    ) : this(
+        client = client,
+        scope = scope,
+        clock = clock,
+        random = random,
+        limits = limits,
+        maxAttemptsProvider = { maxAttempts },
+        initialBackoffMillisProvider = { initialBackoffMillis },
+        backoffMultiplierProvider = { backoffMultiplier },
+        maxBackoffMillisProvider = { maxBackoffMillis },
+    )
+
     constructor(
         client: RelayClient,
         scope: CoroutineScope,
@@ -59,10 +81,10 @@ class RelayConnectionManager(
         clock = clock,
         random = random,
         limits = limits,
-        maxAttempts = resourceLimits.backoffMaxAttempts,
-        initialBackoffMillis = resourceLimits.backoffInitialMillis,
-        backoffMultiplier = resourceLimits.backoffMultiplier,
-        maxBackoffMillis = resourceLimits.backoffMaxMillis,
+        maxAttemptsProvider = { resourceLimits.backoffMaxAttempts },
+        initialBackoffMillisProvider = { resourceLimits.backoffInitialMillis },
+        backoffMultiplierProvider = { resourceLimits.backoffMultiplier },
+        maxBackoffMillisProvider = { resourceLimits.backoffMaxMillis },
     )
 
     private val _state = MutableStateFlow<RelayConnectionState>(RelayConnectionState.Idle)
@@ -118,6 +140,9 @@ class RelayConnectionManager(
      */
     fun backoffDelayMillis(attempt: Int): Long {
         val safeAttempt = attempt.coerceAtLeast(1)
+        val initialBackoffMillis = initialBackoffMillisProvider()
+        val backoffMultiplier = backoffMultiplierProvider()
+        val maxBackoffMillis = maxBackoffMillisProvider()
         val exponential = min(
             initialBackoffMillis * backoffMultiplier.pow((safeAttempt - 1).toDouble()),
             maxBackoffMillis.toDouble(),
@@ -129,9 +154,9 @@ class RelayConnectionManager(
     /**
      * True when another attempt is allowed.
      *
-     * The budget is [maxAttempts] attempts per cycle (`DV-RTB-BACKOFF`).
+     * The budget is configured by [maxAttemptsProvider] per cycle (`DV-RTB-BACKOFF`).
      */
-    fun canRetry(attempt: Int): Boolean = attempt < maxAttempts
+    fun canRetry(attempt: Int): Boolean = attempt < maxAttemptsProvider()
 
     /**
      * The deadline of the current connection, in epoch milliseconds.

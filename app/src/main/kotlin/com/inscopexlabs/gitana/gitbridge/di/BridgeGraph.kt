@@ -118,6 +118,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import com.inscopexlabs.gitana.gitbridge.github.GitHubAdapter as GitHubRestAdapter
 
@@ -140,12 +141,13 @@ class BridgeGraph(
     vaultKeyProvider: VaultKeyProvider = KeystoreKeyProvider(),
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     repositoryInfoPort: RepositoryInfoPort? = null,
-) {
-    private val appContext: Context = context.applicationContext
-
     val clock: ClockPort = object : ClockPort {
         override fun nowMillis(): Long = System.currentTimeMillis()
-    }
+    },
+    private val relayHttpClient: OkHttpClient = OkHttpClient(),
+) {
+    private val appContext: Context = context.applicationContext
+    private val previewCounter = AtomicLong(0L)
 
     /** Where accepted agent requests continue after their route has answered (`RTB-D21`). */
     val serviceScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -210,8 +212,33 @@ class BridgeGraph(
 
     fun currentPolicyConfig(): PolicyConfig = activePolicyConfig.get()
 
-    /** Authoritative Appendix D limits bound into every boundary of the bridge. */
-    val resourceLimits: ResourceLimits = activePolicyConfig.get().resourceLimits
+    /**
+     * Authoritative Appendix D limits bound dynamically to the active [PolicyConfig] (`IR-013`),
+     * so startup [loadPolicyConfig] and runtime [savePolicyConfig] take effect immediately
+     * across every transport, pipeline, and adapter boundary.
+     */
+    val resourceLimits: ResourceLimits = object : ResourceLimits {
+        private fun current(): ResourceLimits = activePolicyConfig.get().resourceLimits
+
+        override val maxRequestBytes: Long get() = current().maxRequestBytes
+        override val maxResponseBytes: Long get() = current().maxResponseBytes
+        override val maxFrameBytes: Int get() = current().maxFrameBytes
+        override val maxInFlightOperations: Int get() = current().maxInFlightOperations
+        override val maxLocalHttpConcurrency: Int get() = current().maxLocalHttpConcurrency
+        override val localRateLimitPerMinute: Int get() = current().localRateLimitPerMinute
+        override val connectTimeoutMillis: Long get() = current().connectTimeoutMillis
+        override val githubRequestTimeoutMillis: Long get() = current().githubRequestTimeoutMillis
+        override val localRequestTimeoutMillis: Long get() = current().localRequestTimeoutMillis
+        override val relayApprovalWindowMillis: Long get() = current().relayApprovalWindowMillis
+        override val localApprovalWindowMillis: Long get() = current().localApprovalWindowMillis
+        override val executionTimeoutMillis: Long get() = current().executionTimeoutMillis
+        override val relayEndToEndDeadlineMillis: Long get() = current().relayEndToEndDeadlineMillis
+        override val localEndToEndDeadlineMillis: Long get() = current().localEndToEndDeadlineMillis
+        override val backoffInitialMillis: Long get() = current().backoffInitialMillis
+        override val backoffMaxMillis: Long get() = current().backoffMaxMillis
+        override val backoffMultiplier: Double get() = current().backoffMultiplier
+        override val backoffMaxAttempts: Int get() = current().backoffMaxAttempts
+    }
 
     val policyEngine: PolicyEngine = PolicyEngineImpl(policyConfig)
 
@@ -242,21 +269,21 @@ class BridgeGraph(
     val approvalCoordinator: ApprovalCoordinator = ApprovalCoordinator(
         notifier = approvalNotifier,
         clock = clock,
-        relayWindowMillis = resourceLimits.relayApprovalWindowMillis,
-        localWindowMillis = resourceLimits.localApprovalWindowMillis,
+        resourceLimits = resourceLimits,
         baselineReader = BranchFileBaselineReader { repo, path, branch ->
             val now = clock.nowMillis()
+            val previewTimeoutMillis = minOf(5_000L, resourceLimits.githubRequestTimeoutMillis)
             val envelope = RequestEnvelope(
                 contractVersion = ContractVersion.CURRENT,
-                requestId = "preview_${now}_${path.hashCode()}",
+                requestId = "preview_${now}_${previewCounter.incrementAndGet()}",
                 issuedAtMillis = now,
-                expiresAtMillis = now + 5_000L,
+                expiresAtMillis = now + previewTimeoutMillis,
                 principal = Principal("operator:preview", TransportKind.LOCALHOST),
                 operation = ToolOperation.READ_FILE,
                 arguments = ReadFileArgs(repo = repo, path = path, ref = branch),
             )
             try {
-                when (val result = gitHubRestAdapter.execute(envelope, deadlineMillis = now + 5_000L)) {
+                when (val result = gitHubRestAdapter.execute(envelope, deadlineMillis = now + previewTimeoutMillis)) {
                     is ToolResult.FileContent -> BranchFileBaseline.Found(result.content, result.sha)
                     else -> BranchFileBaseline.Unavailable("Unexpected preview read result.")
                 }
@@ -378,7 +405,7 @@ class BridgeGraph(
         return validation
     }
 
-    private val relayHttpClient: OkHttpClient = OkHttpClient()
+    /** Shared HTTP client used for relay self-test and WebSocket dialing. */
 
     private val relayCredentialSource: RelayCredentialSource = object : RelayCredentialSource {
         override fun readDeviceCredential(): CharArray? =
@@ -590,7 +617,16 @@ class BridgeGraph(
         diagnostics = localDiagnostics,
         agents = localBinding.accessGate,
         bridge = localBinding.bridge,
-        limits = LocalLimits.from(resourceLimits),
+        limitsProvider = {
+            LocalLimits(
+                maxRequestBytes = resourceLimits.maxRequestBytes.coerceIn(1024L, 4_194_304L),
+                maxResponseBytes = resourceLimits.maxResponseBytes.coerceIn(1024L, 8_388_608L),
+                requestTimeoutSeconds = (resourceLimits.localRequestTimeoutMillis / 1_000L)
+                    .toInt().coerceIn(1, 120),
+                rateLimitPerMinute = resourceLimits.localRateLimitPerMinute.coerceIn(1, 600),
+                maxConcurrentRequests = resourceLimits.maxLocalHttpConcurrency.coerceAtLeast(1),
+            )
+        },
     )
 
     val localServer: LocalServer = LocalServer(

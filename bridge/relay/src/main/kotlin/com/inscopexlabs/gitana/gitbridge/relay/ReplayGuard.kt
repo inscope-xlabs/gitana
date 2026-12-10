@@ -77,11 +77,33 @@ sealed class ReplayDecision {
  * Relay spec 6.3, 8, v2 spec 5.2, `RTB-27`, `RTB-47`, `RTB-D17`,
  * `DV-RTB-RELAY-SEQ-WINDOW`, `DV-RTB-RELAY-EXPIRY-S`, and the O6 draft.
  */
-class ReplayGuard(
-    private val window: Int = FrameLimits.RELAY_SEQ_WINDOW,
-    private val maxLifetimeMillis: Long = MAX_LIFETIME_MILLIS,
+class ReplayGuard private constructor(
+    private val window: Int,
+    private val maxLifetimeMillisProvider: () -> Long,
     private val clock: ClockPort,
+    @Suppress("UNUSED_PARAMETER") marker: Unit,
 ) {
+    constructor(
+        window: Int = FrameLimits.RELAY_SEQ_WINDOW,
+        maxLifetimeMillis: Long = MAX_LIFETIME_MILLIS,
+        clock: ClockPort,
+    ) : this(
+        window = window,
+        maxLifetimeMillisProvider = { maxLifetimeMillis },
+        clock = clock,
+        marker = Unit,
+    )
+
+    constructor(
+        clock: ClockPort,
+        maxLifetimeMillisProvider: () -> Long,
+        window: Int = FrameLimits.RELAY_SEQ_WINDOW,
+    ) : this(
+        window = window,
+        maxLifetimeMillisProvider = maxLifetimeMillisProvider,
+        clock = clock,
+        marker = Unit,
+    )
 
     /** The highest sequence number this guard has accepted. */
     private val highestAcceptedSeq = AtomicLong(NO_SEQUENCE)
@@ -104,7 +126,7 @@ class ReplayGuard(
         if (lifetime <= 0L) {
             return ReplayDecision.Reject("The frame has a non-positive lifetime")
         }
-        if (lifetime > maxLifetimeMillis) {
+        if (lifetime > maxLifetimeMillisProvider()) {
             return ReplayDecision.Reject(
                 "The frame claims a lifetime beyond the maximum the relay allows",
             )

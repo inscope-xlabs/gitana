@@ -95,11 +95,12 @@ class BridgeService(
     private val outcomeReconciler: OutcomeReconciler? = null,
     private val resourceLimits: ResourceLimits = ResourceLimits.DEFAULT,
 ) {
-    private val effectiveMaxInFlight: Int = maxInFlight ?: resourceLimits.maxInFlightOperations
+    private val explicitMaxInFlight: Int? = maxInFlight
 
     init {
-        require(effectiveMaxInFlight > 0) {
-            "maxInFlight must be > 0 (was $effectiveMaxInFlight)"
+        val initialLimit = explicitMaxInFlight ?: resourceLimits.maxInFlightOperations
+        require(initialLimit > 0) {
+            "maxInFlight must be > 0 (was $initialLimit)"
         }
     }
 
@@ -252,9 +253,10 @@ class BridgeService(
     }
 
     private fun tryAcquireInFlight(): Boolean {
+        val maxLimit = (explicitMaxInFlight ?: resourceLimits.maxInFlightOperations).coerceAtLeast(1)
         while (true) {
             val current = inFlight.get()
-            if (current >= effectiveMaxInFlight) return false
+            if (current >= maxLimit) return false
             if (inFlight.compareAndSet(current, current + 1)) return true
         }
     }
