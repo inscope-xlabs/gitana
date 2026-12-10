@@ -55,7 +55,7 @@ class V31WorkflowServiceTest {
         withOperator: Boolean = false,
         withTransfer: Boolean = false,
     ): Rig {
-        val port = InMemoryGitHubPort()
+        val port = InMemoryGitHubPort().apply { hexCommitShas = true }
         val store = InMemoryTrustedRecordStore()
         val journal = InMemoryOperationJournal()
         val committer = InMemoryTransferCommitter()
