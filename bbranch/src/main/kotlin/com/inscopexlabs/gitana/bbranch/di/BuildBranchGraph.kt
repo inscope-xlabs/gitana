@@ -37,6 +37,7 @@ import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboardReader
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchShare
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
+import com.inscopexlabs.gitana.bbranch.v31.delivery.StructuralAcceptanceRunner
 import com.inscopexlabs.gitana.bbranch.v31.github.GitHubDeliveryBranchCommitter
 import com.inscopexlabs.gitana.bbranch.v31.github.GitHubOperatorIdentityVerifier
 import com.inscopexlabs.gitana.bbranch.v31.github.GitHubPullRequestClient
@@ -45,6 +46,7 @@ import com.inscopexlabs.gitana.bbranch.v31.github.GitHubTaskHeadReader
 import com.inscopexlabs.gitana.bbranch.v31.github.GitHubTransferCommitter
 import com.inscopexlabs.gitana.bbranch.v31.github.RepositoryBinding
 import com.inscopexlabs.gitana.bbranch.v31.transfer.FileOperatorDirectory
+import com.inscopexlabs.gitana.bbranch.v31.workflow.PatternSecretScanner
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchRecovery
 import kotlinx.coroutines.CoroutineDispatcher
@@ -206,6 +208,8 @@ class BuildBranchGraph(
             pullRequests = GitHubPullRequestClient(gitHub = gitHub, repository = repositoryBinding),
             operatorVerifier = GitHubOperatorIdentityVerifier(gitHub = gitHub),
             operatorDirectory = operatorDirectory,
+            secretScan = PatternSecretScanner(),
+            acceptanceRunner = StructuralAcceptanceRunner(),
         ),
     )
 

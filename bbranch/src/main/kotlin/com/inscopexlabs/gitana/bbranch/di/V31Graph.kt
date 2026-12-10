@@ -14,6 +14,7 @@ import com.inscopexlabs.gitana.bbranch.v31.records.TrustedRecordStore
 import com.inscopexlabs.gitana.bbranch.v31.response.ResponseBranchProvisioner
 import com.inscopexlabs.gitana.bbranch.v31.response.ResponseIntake
 import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryTransferLock
+import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorAdministration
 import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorDirectory
 import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorIdentityVerifier
 import com.inscopexlabs.gitana.bbranch.v31.transfer.SignOffAuthority
@@ -179,6 +180,8 @@ class V31Graph(
         transferExecutor = transferExecutor,
         deliveryManager = deliveryManager,
         secretScan = adapters.secretScan,
+        operatorVerifier = adapters.operatorVerifier,
+        operatorAdministration = adapters.operatorDirectory as? OperatorAdministration,
         acceptanceRunner = adapters.acceptanceRunner,
     )
 

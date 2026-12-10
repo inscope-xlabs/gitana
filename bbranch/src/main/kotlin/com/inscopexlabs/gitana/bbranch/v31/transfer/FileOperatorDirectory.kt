@@ -45,7 +45,7 @@ import java.io.IOException
 class FileOperatorDirectory(
     private val file: File,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
-) : OperatorDirectory {
+) : OperatorDirectory, OperatorAdministration {
 
     override suspend fun rolesOf(subject: String): Set<OperatorRole> = withContext(dispatcher) {
         entries()[subject] ?: emptySet()
@@ -54,6 +54,10 @@ class FileOperatorDirectory(
     override suspend fun maySignOff(subject: String): Boolean = OperatorRole.SIGNER in rolesOf(subject)
 
     override suspend fun mayResolve(subject: String): Boolean = OperatorRole.RESOLVER in rolesOf(subject)
+
+    override suspend fun isEmpty(): Boolean = withContext(dispatcher) {
+        entries().values.none { roles -> roles.isNotEmpty() }
+    }
 
     /**
      * Grants a role to an operator and writes the directory into the private storage.
@@ -64,7 +68,7 @@ class FileOperatorDirectory(
      * @param subject the subject of the operator, in the `provider:id:login` form.
      * @param role the role that the operator holds.
      */
-    suspend fun grant(subject: String, role: OperatorRole) = withContext(dispatcher) {
+    override suspend fun grant(subject: String, role: OperatorRole) = withContext(dispatcher) {
         if (subject.isBlank()) {
             throw IllegalArgumentException("The subject of an operator may not be blank.")
         }
