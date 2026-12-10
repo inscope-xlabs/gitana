@@ -31,6 +31,14 @@ class InMemoryGitHubPort(
     private val canWrite: Boolean = true,
 ) : BBranchGitHubPort {
 
+    /**
+     * Whether commits get a 40-character hexadecimal identifier, as the real provider gives them.
+     *
+     * It is off by default, because older tests look for the `commit-` prefix. A test that runs
+     * a gate over a real commit, which checks the format of the identifier, turns it on.
+     */
+    var hexCommitShas: Boolean = false
+
     private val branches = linkedMapOf<String, String>()
     private val files = linkedMapOf<String, ByteArray>()
     private val blobs = linkedMapOf<String, ByteArray>()
@@ -188,9 +196,10 @@ class InMemoryGitHubPort(
         treeSha: String,
         parents: List<String>,
     ): String {
-        val sha = "commit-" + shaOf(
+        val digest = shaOf(
             (message + "|" + treeSha + "|" + parents.joinToString(",")).toByteArray(Charsets.UTF_8),
         )
+        val sha = if (hexCommitShas) digest.take(40) else "commit-" + digest
         commitInfos[sha] = GitHubCommitInfo(sha = sha, treeSha = treeSha, parents = parents)
         val snapshot = linkedMapOf<String, ByteArray>()
         parents.firstOrNull()?.let { parentSha ->
