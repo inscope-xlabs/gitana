@@ -105,9 +105,35 @@ export function decideWrite(grant: BrokerGrant, write: BrokerWrite, now: string)
     return { allowed: false, reason: 'The credential may only update its own response branch.' };
   }
   for (const path of write.paths) {
-    if (!isInsideRoots(path, grant.write_roots)) {
+    if (typeof path !== 'string' || !isInsideRoots(path, grant.write_roots)) {
       return { allowed: false, reason: 'The path lies outside the roots of the grant.' };
     }
+  }
+  // The push writes the files that the request carries, not the paths that it names, so the
+  // files are what has to stay inside the roots. A write whose files differ from the signed
+  // paths is refused, so a response cannot name a harmless path and carry another file.
+  const files: unknown = write.files ?? [];
+  if (!Array.isArray(files)) {
+    return { allowed: false, reason: 'The files of the write are malformed.' };
+  }
+  const filePaths: string[] = [];
+  for (const file of files as unknown[]) {
+    const candidate = file as { path?: unknown; content_base64?: unknown } | null;
+    if (
+      typeof candidate !== 'object' ||
+      candidate === null ||
+      typeof candidate.path !== 'string' ||
+      typeof candidate.content_base64 !== 'string'
+    ) {
+      return { allowed: false, reason: 'The files of the write are malformed.' };
+    }
+    if (!isInsideRoots(candidate.path, grant.write_roots)) {
+      return { allowed: false, reason: 'A file lies outside the roots of the grant.' };
+    }
+    filePaths.push(candidate.path);
+  }
+  if (JSON.stringify([...filePaths].sort()) !== JSON.stringify([...write.paths].sort())) {
+    return { allowed: false, reason: 'The files of the write are not the paths that were signed.' };
   }
   return { allowed: true };
 }
@@ -326,7 +352,13 @@ export async function handleBrokerWrite(request: Request, env: Env): Promise<Res
     emitLog({ event: 'broker_write_no_token', method: request.method, status: 503, errorCode: 'OUTCOME_UNKNOWN' });
     return relayErrorResponse('OUTCOME_UNKNOWN', 'The broker holds no token for the repository');
   }
-  const commit = await pushToGitHub(env, write, token);
+  let commit: string;
+  try {
+    commit = await pushToGitHub(env, write, token);
+  } catch {
+    emitLog({ event: 'broker_write_provider_failed', method: request.method, status: 502, errorCode: 'OUTCOME_UNKNOWN' });
+    return relayErrorResponse('OUTCOME_UNKNOWN', 'The provider did not accept the write');
+  }
   emitLog({ event: 'broker_write_allowed', method: request.method, status: 200 });
   return new Response(JSON.stringify({ status: 'written', commit_sha: commit }), {
     status: 200,

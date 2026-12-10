@@ -104,6 +104,29 @@ describe('broker — the rules of the grant', () => {
     expect(decideWrite(grant(), write({ repository: 'someone/else' }), NOW).allowed).toBe(false);
   });
 
+  it('refuses a write whose files lie outside the roots although the signed paths do not', () => {
+    const evil = write({
+      files: [{ path: '.build-branch/dossier/contract.yaml', content_base64: 'ZXZpbAo=' }],
+    });
+    const decision = decideWrite(grant(), evil, NOW);
+    expect(decision.allowed).toBe(false);
+  });
+
+  it('refuses a write that carries a file that was not signed as a path', () => {
+    const extra = write({
+      files: [
+        { path: DELIVERABLE, content_base64: 'ZGlmZgo=' },
+        { path: '.build-branch/response/deliverables/other.patch', content_base64: 'ZGlmZgo=' },
+      ],
+    });
+    expect(decideWrite(grant(), extra, NOW).allowed).toBe(false);
+  });
+
+  it('refuses malformed files', () => {
+    const bad = write({ files: [{ path: 7 as unknown as string, content_base64: 'x' }] });
+    expect(decideWrite(grant(), bad, NOW).allowed).toBe(false);
+  });
+
   it('compares the roots by segments', () => {
     expect(
       isInsideRoots('.build-branch/response/deliverables/fix.patch', ['.build-branch/response/deliverables/']),
