@@ -249,5 +249,59 @@
     <string name="bbranch_patch_audit_heading">Audit events</string>
     <string name="bbranch_setup_notice_patch_admitted">Patch validated in memory. Inspect the preview and apply when ready.</string>
     <string name="bbranch_setup_notice_patch_applied">Patch applied to the task branch in one verified commit.</string>
+
+    <!-- POC v3.1 operator screens: sign-off, conflict routing, stale-main rebuild -->
+    <string name="v31_operator_title">Operator controls</string>
+    <string name="v31_operator_back">Back</string>
+    <string name="v31_operator_refresh">Refresh</string>
+    <string name="v31_operator_task_heading">Task %1$s</string>
+    <string name="v31_operator_frozen_label">Frozen</string>
+    <string name="v31_operator_base_sha_label">Base SHA</string>
+    <string name="v31_operator_task_branch_label">Task branch</string>
+    <string name="v31_operator_delivered_label">Delivered</string>
+    <string name="v31_operator_pr_label">Pull request</string>
+    <string name="v31_operator_stale_main_banner">Delivery paused: main moved after freeze (strict-base). Authorize a rebuild to continue.</string>
+    <string name="v31_operator_rebuild_authorized">Rebuild authorized for the new main head.</string>
+    <string name="v31_operator_token_label">Operator credential</string>
+    <string name="v31_operator_token_help">Provider token of the operator who may sign off, reject, or authorize a rebuild. Not stored.</string>
+    <string name="v31_operator_responses_heading">Responses</string>
+    <string name="v31_operator_no_responses">No responses issued yet.</string>
+    <string name="v31_operator_agent_label">Agent</string>
+    <string name="v31_operator_state_label">State</string>
+    <string name="v31_operator_revision_label">Revision</string>
+    <string name="v31_operator_commit_label">Commit</string>
+    <string name="v31_operator_signoff_decision_label">Sign-off</string>
+    <string name="v31_operator_failed_gates_label">Failed gates</string>
+    <string name="v31_operator_signoff_prompt">Validated response. Accept or reject with an authenticated operator decision.</string>
+    <string name="v31_operator_decision_reason_label">Reason</string>
+    <string name="v31_operator_reject_reason_help">Required when rejecting. Optional when accepting.</string>
+    <string name="v31_operator_accept">Accept (sign off)</string>
+    <string name="v31_operator_reject">Reject</string>
+    <string name="v31_operator_conflict_banner">Transfer conflict — not auto-resolved</string>
+    <string name="v31_operator_conflict_reason_label">Conflict</string>
+    <string name="v31_operator_conflict_guidance">The accepted work of this response conflicts with the task branch. Reject it, or issue a corrected response. The machine never merges conflicting patches.</string>
+    <string name="v31_operator_conflict_reject_help">Required. Explain why the conflicting response is rejected.</string>
+    <string name="v31_operator_reject_conflict">Reject conflicting response</string>
+    <string name="v31_operator_transfer">Transfer accepted work</string>
+    <string name="v31_operator_rebuild_heading">Stale main — authorize rebuild</string>
+    <string name="v31_operator_rebuild_body">Main moved after the task was frozen. Authorize rebuilding the delivery branch on the new main SHA. Delivery will not proceed silently.</string>
+    <string name="v31_operator_original_base_label">Original base SHA</string>
+    <string name="v31_operator_new_base_sha_label">New main SHA</string>
+    <string name="v31_operator_new_base_sha_help">Current head of main to rebuild against.</string>
+    <string name="v31_operator_rebuild_reason_label">Authorization reason</string>
+    <string name="v31_operator_rebuild_reason_help">Required. Why the rebuild is authorized.</string>
+    <string name="v31_operator_authorize_rebuild">Authorize rebuild</string>
+    <string name="v31_operator_delivery_heading">Delivery</string>
+    <string name="v31_operator_delivery_done">Delivery recorded.</string>
+    <string name="v31_operator_delivery_paused">Delivery paused for stale main. Authorize a rebuild first.</string>
+    <string name="v31_operator_delivery_waiting">Waiting until every response is transferred or rejected.</string>
+    <string name="v31_operator_deliver">Deliver and open pull request</string>
+    <string name="v31_operator_result_ok">Action completed</string>
+    <string name="v31_operator_result_refused">Action refused</string>
+    <string name="v31_operator_dismiss_result">Dismiss</string>
+    <string name="v31_operator_yes">yes</string>
+    <string name="v31_operator_no">no</string>
+    <string name="v31_operator_open_controls">Operator controls (sign-off, conflict, rebuild)</string>
+
 </resources>
 
