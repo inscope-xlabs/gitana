@@ -10,9 +10,16 @@ package com.inscopexlabs.gitana.bbranch.v31.transfer
  */
 class InMemoryOperatorDirectory(
     entries: Map<String, Set<OperatorRole>>,
-) : OperatorDirectory {
+) : OperatorDirectory, OperatorAdministration {
 
-    private val roles: Map<String, Set<OperatorRole>> = entries.mapValues { entry -> entry.value.toSet() }
+    private val roles: MutableMap<String, Set<OperatorRole>> =
+        entries.mapValues { entry -> entry.value.toSet() }.toMutableMap()
+
+    override suspend fun isEmpty(): Boolean = roles.values.none { it.isNotEmpty() }
+
+    override suspend fun grant(subject: String, role: OperatorRole) {
+        roles[subject] = (roles[subject] ?: emptySet()) + role
+    }
 
     override suspend fun rolesOf(subject: String): Set<OperatorRole> = roles[subject] ?: emptySet()
 

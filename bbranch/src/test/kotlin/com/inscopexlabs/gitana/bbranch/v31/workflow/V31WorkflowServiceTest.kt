@@ -285,4 +285,25 @@ class V31WorkflowServiceTest {
         assertEquals(ResponseState.TRANSFERRED, rig.service.view(taskId).responses.single().state)
         assertTrue(rig.committer.tree(taskId).containsKey("bbranch/src/main/kotlin/Gate2.kt"))
     }
+
+    @Test
+    fun `a caller cannot mark a submission as verified by the agent`() = runBlocking {
+        val r = rig()
+        r.freeze()
+        val responseId = r.issue().data.getValue("response_id")
+        val base = r.port.readBranchHead(repository, V31.taskBranch(taskId))!!
+        r.service.submitResponse(
+            repository,
+            taskId,
+            responseId,
+            mapOf(
+                deliverable to patchText.toByteArray(Charsets.UTF_8),
+                V31.REPORTS_ROOT + "exit.yaml" to exitReport(responseId, base).toByteArray(Charsets.UTF_8),
+            ),
+            agentVerified = true,
+        )
+        val submission = V31Ledger(r.store).latestSubmission(taskId, responseId)
+        assertNotNull(submission)
+        assertFalse(submission!!.agentVerified)
+    }
 }

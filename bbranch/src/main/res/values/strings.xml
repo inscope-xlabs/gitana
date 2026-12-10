@@ -291,6 +291,8 @@
     <string name="v31_operator_rebuild_reason_label">Authorization reason</string>
     <string name="v31_operator_rebuild_reason_help">Required. Why the rebuild is authorized.</string>
     <string name="v31_operator_authorize_rebuild">Authorize rebuild</string>
+    <string name="v31_operator_register">Register as the first operator</string>
+    <string name="v31_operator_register_help">Works only while no operator exists. The token is verified with GitHub and is not stored. Later operators need an existing signer.</string>
     <string name="v31_operator_delivery_heading">Delivery</string>
     <string name="v31_operator_delivery_done">Delivery recorded.</string>
     <string name="v31_operator_delivery_paused">Delivery paused for stale main. Authorize a rebuild first.</string>

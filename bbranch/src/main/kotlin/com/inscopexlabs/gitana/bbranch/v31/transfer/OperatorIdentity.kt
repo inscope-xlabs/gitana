@@ -84,6 +84,22 @@ interface OperatorDirectory {
 }
 
 /**
+ * The part of a directory that can be written.
+ *
+ * Reading the directory decides what an operator may do. Writing it decides who the
+ * operators are, so the write path is a separate interface that only the workflow's grant
+ * action reaches, and that action checks who asks.
+ */
+interface OperatorAdministration {
+
+    /** Whether the directory holds no operator at all. */
+    suspend fun isEmpty(): Boolean
+
+    /** Grants a role to the subject. */
+    suspend fun grant(subject: String, role: OperatorRole)
+}
+
+/**
  * The verifier of the identity of an operator.
  *
  * The verifier is the boundary between the credential of the operator and the trusted

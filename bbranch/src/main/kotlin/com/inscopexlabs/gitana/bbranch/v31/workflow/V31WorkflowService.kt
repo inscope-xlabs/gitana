@@ -1,5 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.v31.workflow
 
+import com.inscopexlabs.gitana.bbranch.contract.JsonValue
+import com.inscopexlabs.gitana.bbranch.contract.jsonObject
 import com.inscopexlabs.gitana.bbranch.contract.sha256Hex
 import com.inscopexlabs.gitana.bbranch.delivery.patch.ParsedPatch
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchParseResult
@@ -7,6 +9,12 @@ import com.inscopexlabs.gitana.bbranch.delivery.patch.UnifiedDiffParser
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.v31.V31
+import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorAdministration
+import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorDirectory
+import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorIdentityVerifier
+import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorRole
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.inscopexlabs.gitana.bbranch.v31.contract.Btc12Contract
 import com.inscopexlabs.gitana.bbranch.v31.delivery.AcceptanceCheckRunner
 import com.inscopexlabs.gitana.bbranch.v31.delivery.AcceptedTransferInput
@@ -80,6 +88,8 @@ fun interface V31SecretScan {
  * @param acceptanceRunner runs the acceptance checks of the delivery, or null; without one delivery refuses.
  * @param credentialLifetime how long the credential of a response lives.
  * @param clock the clock of the workflow.
+ * @param operatorVerifier verifies the token of an operator that is added; null refuses the grant.
+ * @param operatorAdministration the writable side of the directory; null refuses the grant.
  * @param ids the source of random lowercase hexadecimal text, at least 24 characters long.
  */
 class V31WorkflowService(
@@ -93,6 +103,8 @@ class V31WorkflowService(
     private val transferExecutor: TransferExecutor?,
     private val deliveryManager: DeliveryManager?,
     private val secretScan: V31SecretScan? = null,
+    private val operatorVerifier: OperatorIdentityVerifier? = null,
+    private val operatorAdministration: OperatorAdministration? = null,
     private val acceptanceRunner: AcceptanceCheckRunner? = null,
     private val credentialLifetime: Duration = Duration.ofHours(2),
     private val clock: () -> Instant = { Instant.now() },
@@ -103,9 +115,114 @@ class V31WorkflowService(
     private val registry = ResponseSubmissionRegistry(store)
     private val treeReader = GitHubTreeReader(gitHub)
 
+    /**
+     * Serializes the actions that change anything. Every action reads the state of the task and
+     * then acts on it, so two actions that overlap could both pass the check of a state that
+     * only one of them may use.
+     */
+    private val actions = Mutex()
+
     override suspend fun view(taskId: String): V31TaskView = ledger.project(taskId)
 
     override suspend fun freeze(
+        repository: RepositoryRef,
+        contractText: String,
+        files: Map<String, ByteArray>,
+    ): V31ActionResult = actions.withLock { freezeUnlocked(repository, contractText, files) }
+
+    override suspend fun issueResponse(
+        repository: RepositoryRef,
+        taskId: String,
+        agentId: String,
+        assignmentId: String,
+    ): V31ActionResult = actions.withLock { issueResponseUnlocked(repository, taskId, agentId, assignmentId) }
+
+    /**
+     * No mechanism of the app verifies that an agent ran its checks, so the flag that a caller
+     * supplies is ignored and a submission is always recorded as not agent-verified.
+     */
+    override suspend fun submitResponse(
+        repository: RepositoryRef,
+        taskId: String,
+        responseId: String,
+        files: Map<String, ByteArray>,
+        agentVerified: Boolean,
+    ): V31ActionResult = actions.withLock { submitResponseUnlocked(repository, taskId, responseId, files, false) }
+
+    override suspend fun signOff(
+        taskId: String,
+        responseId: String,
+        token: String,
+        decision: SignOffDecision,
+        reason: String?,
+    ): V31ActionResult = actions.withLock { signOffUnlocked(taskId, responseId, token, decision, reason) }
+
+    override suspend fun transfer(repository: RepositoryRef, taskId: String, responseId: String): V31ActionResult =
+        actions.withLock { transferUnlocked(repository, taskId, responseId) }
+
+    override suspend fun deliver(repository: RepositoryRef, taskId: String, targetBranch: String): V31ActionResult =
+        actions.withLock { deliverUnlocked(repository, taskId, targetBranch) }
+
+    override suspend fun authorizeRebuild(
+        taskId: String,
+        newBaseSha: String,
+        token: String,
+        reason: String,
+    ): V31ActionResult = actions.withLock { authorizeRebuildUnlocked(taskId, newBaseSha, token, reason) }
+
+    override suspend fun grantOperator(token: String, grantorToken: String?): V31ActionResult = actions.withLock {
+        val administration = operatorAdministration
+            ?: return@withLock V31ActionResult.refused("The directory of operators cannot be written here.")
+        val verifier = operatorVerifier
+            ?: return@withLock V31ActionResult.refused("No verifier of operators is configured.")
+        if (token.isBlank()) {
+            return@withLock V31ActionResult.refused("A token is needed to verify the operator.")
+        }
+        val candidate = verifier.verify(token).getOrElse { error ->
+            return@withLock V31ActionResult.refused("The operator could not be verified: " + (error.message ?: "unknown error"))
+        }
+        val bootstrap = administration.isEmpty()
+        val grantor: String? = if (bootstrap) {
+            if (grantorToken != null) {
+                return@withLock V31ActionResult.refused("The directory is empty, so no grantor is needed.")
+            }
+            null
+        } else {
+            if (grantorToken.isNullOrBlank()) {
+                return@withLock V31ActionResult.refused("Operators exist, so an existing signer must grant the new operator.")
+            }
+            val identity = verifier.verify(grantorToken).getOrElse { error ->
+                return@withLock V31ActionResult.refused("The grantor could not be verified: " + (error.message ?: "unknown error"))
+            }
+            val roles = operatorDirectoryRoles(administration, identity.subject)
+            if (OperatorRole.SIGNER !in roles) {
+                return@withLock V31ActionResult.refused("The grantor is not a signer, so they cannot add operators.")
+            }
+            identity.subject
+        }
+        val at = now()
+        OperatorRole.entries.forEach { role -> administration.grant(candidate.subject, role) }
+        store.append(
+            OPERATOR_GRANT_KIND,
+            jsonObject(
+                "subject" to JsonValue.Text(candidate.subject),
+                "roles" to JsonValue.Text(OperatorRole.entries.joinToString(",") { it.name }),
+                "grantor" to (grantor?.let { JsonValue.Text(it) } ?: JsonValue.Null),
+                "bootstrap" to JsonValue.Text(bootstrap.toString()),
+                "at" to JsonValue.Text(at),
+            ),
+            at,
+        )
+        V31ActionResult.done(
+            listOf(candidate.subject + " is now an operator" + (if (bootstrap) " (first operator)." else ".")),
+            mapOf("subject" to candidate.subject),
+        )
+    }
+
+    private suspend fun operatorDirectoryRoles(administration: OperatorAdministration, subject: String): Set<OperatorRole> =
+        (administration as? OperatorDirectory)?.rolesOf(subject) ?: emptySet()
+
+    private suspend fun freezeUnlocked(
         repository: RepositoryRef,
         contractText: String,
         files: Map<String, ByteArray>,
@@ -160,7 +277,7 @@ class V31WorkflowService(
         )
     }
 
-    override suspend fun issueResponse(
+    private suspend fun issueResponseUnlocked(
         repository: RepositoryRef,
         taskId: String,
         agentId: String,
@@ -210,7 +327,7 @@ class V31WorkflowService(
         )
     }
 
-    override suspend fun submitResponse(
+    private suspend fun submitResponseUnlocked(
         repository: RepositoryRef,
         taskId: String,
         responseId: String,
@@ -231,7 +348,7 @@ class V31WorkflowService(
             return V31ActionResult.refused(error.message ?: "The base of the response could not be read.")
         }
         val dossier = DossierTree.of(base.filterKeys { it.startsWith(V31.DOSSIER_NAMESPACE) })
-        val intake = responseIntake.submit(repository, issuance, files, dossier, baseline, agentVerified)
+        val intake = responseIntake.submit(repository, issuance, files, dossier, baseline, false)
         if (intake.problems.isNotEmpty()) {
             return V31ActionResult.refused(intake.problems)
         }
@@ -257,7 +374,7 @@ class V31WorkflowService(
         return validate(repository, baseline, issuance, submission, base, dossier, at)
     }
 
-    override suspend fun signOff(
+    private suspend fun signOffUnlocked(
         taskId: String,
         responseId: String,
         token: String,
@@ -300,7 +417,7 @@ class V31WorkflowService(
         )
     }
 
-    override suspend fun transfer(repository: RepositoryRef, taskId: String, responseId: String): V31ActionResult {
+    private suspend fun transferUnlocked(repository: RepositoryRef, taskId: String, responseId: String): V31ActionResult {
         val executor = transferExecutor
             ?: return V31ActionResult.refused("The transfer is not available: its provider adapters are missing.")
         val baseline = ledger.baseline(taskId) ?: return V31ActionResult.refused("The task is not frozen.")
@@ -370,7 +487,7 @@ class V31WorkflowService(
         }
     }
 
-    override suspend fun deliver(repository: RepositoryRef, taskId: String, targetBranch: String): V31ActionResult {
+    private suspend fun deliverUnlocked(repository: RepositoryRef, taskId: String, targetBranch: String): V31ActionResult {
         val manager = deliveryManager
             ?: return V31ActionResult.refused("The delivery is not available: its provider adapters are missing.")
         val runner = acceptanceRunner
@@ -449,7 +566,7 @@ class V31WorkflowService(
         }
     }
 
-    override suspend fun authorizeRebuild(
+    private suspend fun authorizeRebuildUnlocked(
         taskId: String,
         newBaseSha: String,
         token: String,
@@ -621,6 +738,8 @@ class V31WorkflowService(
         val GATES: List<String> = listOf("R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10")
 
         const val MAX_ANCESTRY: Int = 200
+
+        const val OPERATOR_GRANT_KIND: String = "operator-grant"
 
         /** The states in which a response holds work that a delivery must not leave behind. */
         val IN_FLIGHT: Set<ResponseState> = setOf(

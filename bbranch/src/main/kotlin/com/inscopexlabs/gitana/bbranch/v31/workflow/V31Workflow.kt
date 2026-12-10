@@ -160,4 +160,17 @@ interface V31Workflow {
         token: String,
         reason: String,
     ): V31ActionResult
+
+    /**
+     * Makes an authenticated operator a signer and resolver.
+     *
+     * With an empty directory the first operator may register with their own token. After
+     * that, only a verified operator who already holds the SIGNER role may add another.
+     * The default refuses, so an implementation that cannot grant says so.
+     *
+     * @param token the credential of the operator to add. It is verified and never stored.
+     * @param grantorToken the credential of an existing signer, or null for the first operator.
+     */
+    suspend fun grantOperator(token: String, grantorToken: String? = null): V31ActionResult =
+        V31ActionResult.refused("Adding an operator is not available.")
 }

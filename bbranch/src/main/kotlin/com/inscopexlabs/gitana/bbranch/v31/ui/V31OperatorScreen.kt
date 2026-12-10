@@ -60,7 +60,7 @@ fun V31OperatorScreen(
     modifier: Modifier = Modifier,
 ) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
-    var operatorToken by rememberSaveable { mutableStateOf("") }
+    var operatorToken by remember { mutableStateOf("") }
 
     Column(
         modifier = modifier
@@ -97,6 +97,19 @@ fun V31OperatorScreen(
         OperatorCredentialField(
             token = operatorToken,
             onTokenChanged = { operatorToken = it },
+        )
+
+        OutlinedButton(
+            onClick = { viewModel.registerOperator(operatorToken) },
+            enabled = !ui.busy && operatorToken.isNotBlank(),
+            modifier = Modifier.testTag("v31_register_operator_button"),
+        ) {
+            Text(stringResource(R.string.v31_operator_register))
+        }
+        Text(
+            text = stringResource(R.string.v31_operator_register_help),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         if (ui.task.pausedForStaleMain) {

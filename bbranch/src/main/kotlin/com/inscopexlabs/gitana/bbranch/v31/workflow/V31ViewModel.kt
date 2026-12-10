@@ -98,6 +98,10 @@ class V31ViewModel(
         act { workflow.authorizeRebuild(taskId, newBaseSha, token, reason) }
 
     /** Clears the result that the screen shows. */
+    /** Adds the owner of [token] as an operator; [grantorToken] is the token of an existing signer. */
+    fun registerOperator(token: String, grantorToken: String? = null) =
+        act { workflow.grantOperator(token, grantorToken) }
+
     fun dismissResult() {
         _state.value = _state.value.copy(lastResult = null)
     }
