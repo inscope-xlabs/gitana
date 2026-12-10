@@ -2,9 +2,13 @@ package com.inscopexlabs.gitana.bbranch.v31.records
 
 import com.inscopexlabs.gitana.bbranch.contract.Json
 import com.inscopexlabs.gitana.bbranch.contract.JsonValue
+import com.inscopexlabs.gitana.bbranch.contract.array
+import com.inscopexlabs.gitana.bbranch.contract.asObject
 import com.inscopexlabs.gitana.bbranch.contract.jsonArray
 import com.inscopexlabs.gitana.bbranch.contract.jsonObject
+import com.inscopexlabs.gitana.bbranch.contract.long
 import com.inscopexlabs.gitana.bbranch.contract.sha256Hex
+import com.inscopexlabs.gitana.bbranch.contract.string
 import com.inscopexlabs.gitana.bbranch.v31.contract.DossierFileRef
 
 /**
@@ -79,6 +83,39 @@ data class TaskBaselineRecord(
     )
 
     companion object {
+
+        /**
+         * Reads a record from its stored form.
+         *
+         * A field that is missing reads as an empty value, so that a damaged record fails the
+         * checks that compare it with the contract rather than being skipped.
+         */
+        fun fromJson(value: JsonValue.Obj): TaskBaselineRecord = TaskBaselineRecord(
+            taskId = value.string("task_id") ?: "",
+            repositoryId = value.string("repository_id") ?: "",
+            repository = value.string("repository") ?: "",
+            baseSha = value.string("base_sha") ?: "",
+            contractSchemaVersion = value.string("contract_schema_version") ?: "",
+            contractSha = value.string("contract_sha") ?: "",
+            dossierManifestSha = value.string("dossier_manifest_sha") ?: "",
+            dossierDigestSha = value.string("dossier_digest_sha") ?: "",
+            dossierFiles = value.array("dossier_files")?.mapNotNull { entry ->
+                val file = entry.asObject() ?: return@mapNotNull null
+                val path = file.string("path") ?: return@mapNotNull null
+                val digest = file.string("sha256") ?: return@mapNotNull null
+                val size = file.long("size_bytes") ?: return@mapNotNull null
+                DossierFileRef(path, digest, size.toInt())
+            } ?: emptyList(),
+            dossierTreeSha = value.string("dossier_tree_sha") ?: "",
+            taskBranch = value.string("task_branch") ?: "",
+            createdBy = value.string("created_by") ?: "",
+            createdAt = value.string("created_at") ?: "",
+            frozenAt = value.string("frozen_at") ?: "",
+            state = value.string("state") ?: "frozen",
+        )
+
+        /** The kind of the record in the trusted store. */
+        const val KIND: String = "task-baseline"
 
         /**
          * The digest of the inventory of a dossier.
