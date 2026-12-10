@@ -59,12 +59,12 @@ import com.inscopexlabs.gitana.bbranch.v31.response.SubmissionIntakeStatus
 import com.inscopexlabs.gitana.bbranch.v31.transfer.AcceptedWorkLedger
 import com.inscopexlabs.gitana.bbranch.v31.transfer.DependencyGraph
 import com.inscopexlabs.gitana.bbranch.v31.transfer.DependencySnapshot
+import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryOperatorDirectory
 import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryOperatorIdentityVerifier
 import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryTaskHeadReader
 import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryTransferCommitter
 import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryTransferLock
 import com.inscopexlabs.gitana.bbranch.v31.transfer.LedgerEntry
-import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorDirectory
 import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorIdentity
 import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorRole
 import com.inscopexlabs.gitana.bbranch.v31.transfer.SignOffAuthority
@@ -165,7 +165,7 @@ class Phase6VerificationTest {
 
     private fun operatorAuthority(store: TrustedRecordStore): SignOffAuthority = SignOffAuthority(
         store = store,
-        directory = OperatorDirectory(
+        directory = InMemoryOperatorDirectory(
             mapOf(
                 operator.subject to setOf(OperatorRole.SIGNER, OperatorRole.RESOLVER),
                 resolverOnly.subject to setOf(OperatorRole.RESOLVER),
