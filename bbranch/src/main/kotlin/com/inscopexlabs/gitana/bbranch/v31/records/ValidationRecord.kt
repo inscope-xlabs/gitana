@@ -86,9 +86,11 @@ data class ValidationRecord(
             gatesPassed = value.array("gates_passed")?.mapNotNull { entry -> entry.asString() } ?: emptyList(),
             gatesFailed = value.array("gates_failed")?.mapNotNull { entry -> entry.asString() } ?: emptyList(),
             approvedPaths = value.array("approved_paths")?.mapNotNull { entry -> entry.asString() } ?: emptyList(),
-            deliverableDigests = value.fields
-                .filterValues { entry -> entry is JsonValue.Text }
-                .mapValues { entry -> (entry.value as JsonValue.Text).value },
+            deliverableDigests = (value.fields["deliverable_digests"] as? JsonValue.Obj)
+                ?.fields
+                ?.filterValues { entry -> entry is JsonValue.Text }
+                ?.mapValues { entry -> (entry.value as JsonValue.Text).value }
+                ?: emptyMap(),
             recordedAt = value.string("recorded_at") ?: "",
         )
     }
