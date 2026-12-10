@@ -1,0 +1,136 @@
+name: Relay Broker Live Check
+
+# Live proof of adversarial tests A1–A4 and the files-vs-paths probe against the
+# deployed broker (POC v3.1 addendum 4.3, V31-OI-03). Manual dispatch only, only
+# on main, and only after the reviewer of the `relay-production` environment
+# approves.
+#
+# The job creates a throwaway capability for device id `dev_livecheck`, writes
+# only the capability registry entry (never the device registry), runs the nine
+# probes that the broker must refuse with HTTP 403, then always deletes the
+# capability key. No secret is printed. The job fails if any probe is not refused.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "live-check" to run the broker live check against production'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-broker-livecheck
+  cancel-in-progress: false
+
+jobs:
+  live-check:
+    if: ${{ inputs.confirm == 'live-check' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: relay-production
+    defaults:
+      run:
+        working-directory: relay/worker
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: relay/worker/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Resolve capability registry namespace ID
+        id: resolve
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must both be set in the environment."
+            exit 1
+          fi
+          # Use the same resolution logic as deploy; do not create namespaces.
+          # Capture only the CAPABILITY_REGISTRY line; never print tokens.
+          node scripts/resolve-kv.mjs wrangler.toml > /tmp/resolve-out.txt
+          cap_id="$(awk -F': ' '/^CAPABILITY_REGISTRY:/{print $2}' /tmp/resolve-out.txt | awk '{print $1}')"
+          if [ -z "${cap_id}" ] || ! printf '%s' "${cap_id}" | grep -Eq '^[0-9a-f]{32}$'; then
+            echo "Failed to resolve CAPABILITY_REGISTRY namespace ID."
+            cat /tmp/resolve-out.txt
+            exit 1
+          fi
+          echo "CAPABILITY_REGISTRY resolved (id length ${#cap_id})"
+          echo "cap_ns=${cap_id}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate throwaway capability and register it
+        id: cap
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CAP_NS: ${{ steps.resolve.outputs.cap_ns }}
+        run: |
+          set -euo pipefail
+          # 32 random bytes, base64url (43 characters, no padding).
+          CAPABILITY="$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64url"))')"
+          # Mask so the value never appears in logs.
+          echo "::add-mask::${CAPABILITY}"
+          # Hash must match capabilityHash() in src/registry.ts:
+          # base64url(SHA-256(UTF-8 bytes of the capability string)).
+          HASH="$(node -e "
+            const { createHash } = require('crypto');
+            const cap = process.argv[1];
+            const h = createHash('sha256').update(cap, 'utf8').digest('base64url');
+            console.log(h);
+          " "${CAPABILITY}")"
+          KEY="cap:${HASH}"
+          EXPIRES_AT="$(( $(date +%s) * 1000 + 15 * 60 * 1000 ))"
+          VALUE="$(node -e "
+            const deviceId = 'dev_livecheck';
+            const expiresAt = Number(process.argv[1]);
+            console.log(JSON.stringify({ deviceId, expiresAt }));
+          " "${EXPIRES_AT}")"
+          echo "Registering ${KEY} for device_id=dev_livecheck (TTL 900s)"
+          npx wrangler kv key put "${KEY}" "${VALUE}" \
+            --namespace-id "${CAP_NS}" \
+            --expiration-ttl 900 \
+            --remote
+          # Expose only the masked capability and the key for cleanup.
+          echo "capability=${CAPABILITY}" >> "$GITHUB_OUTPUT"
+          echo "cap_key=${KEY}" >> "$GITHUB_OUTPUT"
+
+      - name: Run broker live-check probes
+        env:
+          DEVICE_ID: dev_livecheck
+          DEVICE_CAPABILITY: ${{ steps.cap.outputs.capability }}
+          RELAY_HOST: gitana-relay.gitana.workers.dev
+        run: |
+          set -euo pipefail
+          node scripts/broker-live-check.mjs
+
+      - name: Delete throwaway capability key
+        if: always()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CAP_NS: ${{ steps.resolve.outputs.cap_ns }}
+          CAP_KEY: ${{ steps.cap.outputs.cap_key }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CAP_KEY:-}" ] || [ -z "${CAP_NS:-}" ]; then
+            echo "No capability key to delete (registration step may have failed early)."
+            exit 0
+          fi
+          echo "Removing ${CAP_KEY} from capability registry"
+          npx wrangler kv key delete "${CAP_KEY}" \
+            --namespace-id "${CAP_NS}" \
+            --remote || true
+          echo "Capability key ${CAP_KEY} removed (or was already absent)."
