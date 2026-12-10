@@ -101,7 +101,7 @@ jobs:
           echo "Registering ${KEY} for device_id=dev_livecheck (TTL 900s)"
           npx wrangler kv key put "${KEY}" "${VALUE}" \
             --namespace-id "${CAP_NS}" \
-            --expiration-ttl 900 \
+            --ttl 900 \
             --remote
           # Expose only the masked capability and the key for cleanup.
           echo "capability=${CAPABILITY}" >> "$GITHUB_OUTPUT"
