@@ -33,6 +33,9 @@ import com.inscopexlabs.gitana.bbranch.setup.TaskSetupScreen
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupViewModel
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchScreen
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.v31.ui.V31OperatorScreen
+import com.inscopexlabs.gitana.bbranch.v31.workflow.V31ViewModel
 import com.inscopexlabs.gitana.gitbridge.R
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalDecider
 import com.inscopexlabs.gitana.gitbridge.ui.approvals.ApprovalsScreen
@@ -62,6 +65,7 @@ private enum class BridgeDestination {
     SETUP,
     BBRANCH,
     BBRANCH_SETUP,
+    BBRANCH_OPERATOR,
 }
 
 /**
@@ -120,6 +124,9 @@ fun BridgeNavHost(
     var destination by rememberSaveable { mutableStateOf(BridgeDestination.STATUS) }
     // The draft the wizard opens: null starts a new task, an id resumes that draft.
     var setupDraftId by rememberSaveable { mutableStateOf<String?>(null) }
+    var operatorTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    var operatorRepoOwner by rememberSaveable { mutableStateOf<String?>(null) }
+    var operatorRepoName by rememberSaveable { mutableStateOf<String?>(null) }
     // A text shared into the app, waiting until the wizard is open to receive it.
     var pendingSharedText by remember { mutableStateOf<String?>(null) }
 
@@ -142,10 +149,9 @@ fun BridgeNavHost(
 
     BackHandler(enabled = destination != BridgeDestination.STATUS) {
         // Back from the wizard returns to the Build Branch screen, not to the status tab.
-        destination = if (destination == BridgeDestination.BBRANCH_SETUP) {
-            BridgeDestination.BBRANCH
-        } else {
-            BridgeDestination.STATUS
+        destination = when (destination) {
+            BridgeDestination.BBRANCH_SETUP, BridgeDestination.BBRANCH_OPERATOR -> BridgeDestination.BBRANCH
+            else -> BridgeDestination.STATUS
         }
     }
 
@@ -223,7 +229,8 @@ fun BridgeNavHost(
                 )
                 NavigationBarItem(
                     selected = destination == BridgeDestination.BBRANCH ||
-                        destination == BridgeDestination.BBRANCH_SETUP,
+                        destination == BridgeDestination.BBRANCH_SETUP ||
+                        destination == BridgeDestination.BBRANCH_OPERATOR,
                     onClick = { destination = BridgeDestination.BBRANCH },
                     icon = {
                         Icon(
@@ -270,6 +277,12 @@ fun BridgeNavHost(
                             setupDraftId = draftId
                             destination = BridgeDestination.BBRANCH_SETUP
                         },
+                        onOpenOperator = { taskId, owner, name ->
+                            operatorTaskId = taskId
+                            operatorRepoOwner = owner
+                            operatorRepoName = name
+                            destination = BridgeDestination.BBRANCH_OPERATOR
+                        },
                     )
                 }
                 BridgeDestination.BBRANCH_SETUP -> TaskSetupScreen(
@@ -277,6 +290,31 @@ fun BridgeNavHost(
                     draftId = setupDraftId,
                     onFinished = { destination = BridgeDestination.BBRANCH },
                 )
+                BridgeDestination.BBRANCH_OPERATOR -> {
+                    val taskId = operatorTaskId
+                    val owner = operatorRepoOwner
+                    val name = operatorRepoName
+                    if (taskId.isNullOrBlank() || owner.isNullOrBlank() || name.isNullOrBlank()) {
+                        destination = BridgeDestination.BBRANCH
+                    } else {
+                        val operatorViewModel: V31ViewModel = viewModel(
+                            key = "v31-operator-$taskId",
+                            factory = viewModelFactory {
+                                initializer {
+                                    V31ViewModel(
+                                        workflow = buildBranchGraph.v31.workflow,
+                                        repository = RepositoryRef(owner, name),
+                                        taskId = taskId,
+                                    )
+                                }
+                            },
+                        )
+                        V31OperatorScreen(
+                            viewModel = operatorViewModel,
+                            onBack = { destination = BridgeDestination.BBRANCH },
+                        )
+                    }
+                }
             }
         }
     }
