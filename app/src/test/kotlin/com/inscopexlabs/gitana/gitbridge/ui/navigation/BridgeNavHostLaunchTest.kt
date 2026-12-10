@@ -77,6 +77,7 @@ class BridgeNavHostLaunchTest {
         override fun generateRelaySecret() = "unused"
         override fun rotateRelaySecret() = "unused"
         override fun revokeRelaySecret() = Unit
+        override fun relayVerifier(): String? = null
         override suspend fun runSelfTest(probeRelayHealth: Boolean): SelfTestReport = SelfTestReport(emptyList(), 0L)
     }
 

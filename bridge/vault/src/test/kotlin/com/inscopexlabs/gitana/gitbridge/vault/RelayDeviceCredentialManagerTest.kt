@@ -88,7 +88,6 @@ class RelayDeviceCredentialManagerTest {
         val secret = manager.provisionGenerated().use { it.copyOf() }
         assertFalse(manager.toString().contains(secret.concatToString()))
     }
-}
 
     @Test
     fun `verifier is null when no credential is provisioned`() {

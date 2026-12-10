@@ -55,6 +55,7 @@ class SetupChannelQualificationTest {
         override fun generateRelaySecret(): String = "unused"
         override fun rotateRelaySecret(): String = "unused"
         override fun revokeRelaySecret() = Unit
+        override fun relayVerifier(): String? = null
         override suspend fun runSelfTest(probeRelayHealth: Boolean): SelfTestReport = SelfTestReport(emptyList(), 0L)
 
         override fun listChannelQualifications(): List<ChannelQualificationRecord> = service.listRecords()

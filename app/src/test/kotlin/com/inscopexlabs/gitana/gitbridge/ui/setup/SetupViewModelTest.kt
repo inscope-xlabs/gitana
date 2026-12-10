@@ -85,6 +85,7 @@ class SetupViewModelTest {
         }
 
         override fun revokeRelaySecret() {
+        override fun relayVerifier(): String? = null
             relaySecretProvisioned = false
         }
 
