@@ -135,6 +135,8 @@ fun SetupScreen(
                     onGenerateRelaySecret = viewModel::generateRelaySecret,
                     onRotateRelaySecret = viewModel::rotateRelaySecret,
                     onRevokeRelaySecret = viewModel::revokeRelaySecret,
+                    onShowRelayVerifier = viewModel::showRelayVerifier,
+                    onDismissRelayVerifier = viewModel::dismissRelayVerifier,
                     onCopySecret = { secret ->
                         clipboardCopier.copySensitive("Gitana Relay Device Secret", secret)
                     },

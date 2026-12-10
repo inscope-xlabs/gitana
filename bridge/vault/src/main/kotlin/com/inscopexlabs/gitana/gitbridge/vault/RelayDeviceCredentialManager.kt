@@ -1,7 +1,9 @@
 package com.inscopexlabs.gitana.gitbridge.vault
 
 import com.inscopexlabs.gitana.gitbridge.contracts.credential.CredentialClass
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Base64
 
 /**
  * Provisioning, rotation and revocation of the relay-device credential (Path B).
@@ -47,7 +49,40 @@ class RelayDeviceCredentialManager(
         vault.revoke(CredentialClass.RELAY_DEVICE)
     }
 
+    /**
+     * Returns the non-secret verifier of the currently provisioned relay-device
+     * credential: `base64url(SHA-256(UTF-8 bytes of the credential string))`.
+     *
+     * This is the value the owner pastes into the device-registry workflow
+     * (`dev:<verifier>`). The plaintext credential is read only for the duration
+     * of the hash and is wiped immediately; it is never returned or logged
+     * (relay specification 11.3).
+     *
+     * @return the 43-character base64url verifier, or null when no credential is
+     *   provisioned or the stored value cannot be read.
+     */
+    fun verifier(): String? {
+        val chars = vault.readForTransport(CredentialClass.RELAY_DEVICE) ?: return null
+        return try {
+            credentialVerifierOf(chars)
+        } finally {
+            chars.fill('\u0000')
+        }
+    }
+
     /** Masked on purpose: never returns or logs the credential (RTB-54). */
     override fun toString(): String =
         "RelayDeviceCredentialManager(provisioned=${isProvisioned()})"
+
+    companion object {
+        /**
+         * Computes the verifier that the relay stores under `dev:<verifier>`.
+         * Must match `credentialVerifier` in `relay/worker/src/registry.ts`.
+         */
+        fun credentialVerifierOf(credentialChars: CharArray): String {
+            val utf8 = String(credentialChars).toByteArray(Charsets.UTF_8)
+            val digest = MessageDigest.getInstance("SHA-256").digest(utf8)
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+        }
+    }
 }

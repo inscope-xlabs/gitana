@@ -48,6 +48,8 @@ fun CredentialsScreen(
     onGenerateRelaySecret: () -> Unit,
     onRotateRelaySecret: () -> Unit,
     onRevokeRelaySecret: () -> Unit,
+    onShowRelayVerifier: () -> Unit,
+    onDismissRelayVerifier: () -> Unit,
     onCopySecret: (String) -> Unit,
     onDismissGeneratedSecret: () -> Unit,
     modifier: Modifier = Modifier,
@@ -293,6 +295,68 @@ fun CredentialsScreen(
                             .testTag("relay_secret_revoke_button"),
                     ) {
                         Text(stringResource(R.string.setup_relay_revoke_secret))
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onShowRelayVerifier,
+                    enabled = !uiState.isBusy && uiState.relaySecretProvisioned,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("relay_verifier_show_button"),
+                ) {
+                    Text("Show relay verifier")
+                }
+
+                uiState.relayVerifier?.let { verifier ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("relay_verifier_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Relay verifier (safe to copy; register this on the relay):",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Text(
+                                text = verifier,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.testTag("relay_verifier_value"),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onCopySecret(verifier) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("relay_verifier_copy_button"),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_copy),
+                                        contentDescription = "Copy relay verifier",
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Copy")
+                                }
+                                TextButton(
+                                    onClick = onDismissRelayVerifier,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("relay_verifier_dismiss_button"),
+                                ) {
+                                    Text("Dismiss")
+                                }
+                            }
+                        }
                     }
                 }
 

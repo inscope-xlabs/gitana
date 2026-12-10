@@ -41,6 +41,7 @@ interface SetupPort {
     fun generateRelaySecret(): String
     fun rotateRelaySecret(): String
     fun revokeRelaySecret()
+    fun relayVerifier(): String?
 
     suspend fun runSelfTest(probeRelayHealth: Boolean = true): SelfTestReport
 
@@ -60,6 +61,7 @@ data class SetupUiState(
     val relayConfig: RelayConfig = RelayConfig(),
     val relaySecretProvisioned: Boolean = false,
     val generatedRelaySecret: String? = null,
+    val relayVerifier: String? = null,
     val selfTestReport: SelfTestReport? = null,
     val channelQualifications: List<ChannelQualificationRecord> = emptyList(),
     val isBusy: Boolean = false,
@@ -308,6 +310,7 @@ class SetupViewModel(
                     it.copy(
                         relaySecretProvisioned = provisioned,
                         generatedRelaySecret = null,
+                        relayVerifier = null,
                         isBusy = false,
                         statusMessage = "Relay device credential saved to vault.",
                         errorMessage = null,
@@ -339,6 +342,7 @@ class SetupViewModel(
                     it.copy(
                         relaySecretProvisioned = provisioned,
                         generatedRelaySecret = secret,
+                        relayVerifier = null,
                         isBusy = false,
                         statusMessage = "Generated relay device secret (shown once below).",
                         errorMessage = null,
@@ -370,6 +374,7 @@ class SetupViewModel(
                     it.copy(
                         relaySecretProvisioned = provisioned,
                         generatedRelaySecret = secret,
+                        relayVerifier = null,
                         isBusy = false,
                         statusMessage = "Rotated relay device secret (shown once below).",
                         errorMessage = null,
@@ -400,6 +405,7 @@ class SetupViewModel(
                     it.copy(
                         relaySecretProvisioned = provisioned,
                         generatedRelaySecret = null,
+                        relayVerifier = null,
                         isBusy = false,
                         statusMessage = "Relay device secret revoked.",
                         errorMessage = null,
@@ -414,6 +420,36 @@ class SetupViewModel(
                 }
             }
         }
+    }
+
+    fun showRelayVerifier() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+            val result = withContext(ioDispatcher) {
+                safeCall { port.relayVerifier() }
+            }
+            result.onSuccess { verifier ->
+                _uiState.update {
+                    it.copy(
+                        relayVerifier = verifier,
+                        isBusy = false,
+                        statusMessage = if (verifier != null) "Relay verifier ready to copy." else "No relay credential is provisioned.",
+                        errorMessage = null,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        errorMessage = "Failed to compute relay verifier: ${err.message ?: err.javaClass.simpleName}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissRelayVerifier() {
+        _uiState.update { it.copy(relayVerifier = null) }
     }
 
     fun dismissGeneratedRelaySecret() {
