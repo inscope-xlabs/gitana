@@ -63,6 +63,7 @@ fun BuildBranchScreen(
     modifier: Modifier = Modifier,
     onStartSetup: () -> Unit = {},
     onOpenDraft: (String) -> Unit = {},
+    onOpenOperator: (taskId: String, repositoryOwner: String, repositoryName: String) -> Unit = { _, _, _ -> },
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val form by viewModel.form.collectAsStateWithLifecycle()
@@ -128,6 +129,10 @@ fun BuildBranchScreen(
                 onOpen = viewModel::openCollectedOutput,
                 onDismissPreview = viewModel::dismissPreview,
                 onRequestDelete = { deleteConfirmationVisible = true },
+                onOpenOperator = {
+                    val t = current.view.task
+                    onOpenOperator(t.taskId, t.repository.owner, t.repository.name)
+                },
             )
         }
     }
@@ -360,6 +365,7 @@ private fun BuildBranchTaskSection(
     onOpen: (String) -> Unit,
     onDismissPreview: () -> Unit,
     onRequestDelete: () -> Unit,
+    onOpenOperator: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val task = view.task
@@ -424,6 +430,16 @@ private fun BuildBranchTaskSection(
             ) {
                 Text(stringResource(R.string.bbranch_refresh))
             }
+        }
+
+        Button(
+            onClick = onOpenOperator,
+            enabled = !view.busy,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("bbranch_open_operator"),
+        ) {
+            Text(stringResource(R.string.v31_operator_open_controls))
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
