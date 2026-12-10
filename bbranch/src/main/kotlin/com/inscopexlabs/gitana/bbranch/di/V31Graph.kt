@@ -2,6 +2,7 @@ package com.inscopexlabs.gitana.bbranch.di
 
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
+import com.inscopexlabs.gitana.bbranch.v31.delivery.AcceptanceCheckRunner
 import com.inscopexlabs.gitana.bbranch.v31.delivery.DeliveryBranchCommitter
 import com.inscopexlabs.gitana.bbranch.v31.delivery.DeliveryManager
 import com.inscopexlabs.gitana.bbranch.v31.delivery.PullRequestClient
@@ -21,6 +22,9 @@ import com.inscopexlabs.gitana.bbranch.v31.transfer.TaskHeadReader
 import com.inscopexlabs.gitana.bbranch.v31.transfer.TransferCommitter
 import com.inscopexlabs.gitana.bbranch.v31.transfer.TransferExecutor
 import com.inscopexlabs.gitana.bbranch.v31.transfer.TransferLock
+import com.inscopexlabs.gitana.bbranch.v31.workflow.V31SecretScan
+import com.inscopexlabs.gitana.bbranch.v31.workflow.V31Workflow
+import com.inscopexlabs.gitana.bbranch.v31.workflow.V31WorkflowService
 import java.io.File
 
 /**
@@ -47,6 +51,8 @@ class V31Adapters(
     val pullRequests: PullRequestClient? = null,
     val operatorVerifier: OperatorIdentityVerifier? = null,
     val operatorDirectory: OperatorDirectory? = null,
+    val secretScan: V31SecretScan? = null,
+    val acceptanceRunner: AcceptanceCheckRunner? = null,
 )
 
 /**
@@ -154,5 +160,36 @@ class V31Graph(
         if (adapters.pullRequests == null) add("pullRequests")
         if (adapters.operatorVerifier == null) add("operatorVerifier")
         if (adapters.operatorDirectory == null) add("operatorDirectory")
+    }
+
+    /**
+     * The workflow of the operator: the single entry point of the screens of POC v3.1.
+     *
+     * It is always built. An action whose service is missing refuses with the reason, so the
+     * screen shows what is absent instead of failing.
+     */
+    val workflow: V31Workflow = V31WorkflowService(
+        gitHub = gitHub,
+        store = trustedRecords,
+        dossierProvisioner = dossierProvisioner,
+        responseBranchProvisioner = responseBranchProvisioner,
+        responseIntake = responseIntake,
+        signOffAuthority = signOffAuthority,
+        rebuildAuthority = rebuildAuthority,
+        transferExecutor = transferExecutor,
+        deliveryManager = deliveryManager,
+        secretScan = adapters.secretScan,
+        acceptanceRunner = adapters.acceptanceRunner,
+    )
+
+    /**
+     * The capabilities that the gates need and that no adapter of the module provides.
+     *
+     * Without a secret scanner the gates fail closed on every freeze, response and delivery;
+     * without an acceptance runner the delivery refuses.
+     */
+    val missingCapabilities: List<String> = buildList {
+        if (adapters.secretScan == null) add("secretScan")
+        if (adapters.acceptanceRunner == null) add("acceptanceRunner")
     }
 }
