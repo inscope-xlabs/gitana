@@ -123,13 +123,74 @@ jobs:
           REPLACE: ${{ steps.validate.outputs.replace }}
         run: |
           set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${DEV_NS:-}" ]; then
+            echo "Missing Cloudflare token, account id, or device registry namespace id."
+            exit 1
+          fi
           KEY="dev:${VERIFIER}"
+          # URL-encode the key for the path (colon and any other reserved chars).
+          KEY_ENC="$(node -e 'console.log(encodeURIComponent(process.argv[1]))' "${KEY}")"
+          BASE="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${DEV_NS}/values/${KEY_ENC}"
+
+          kv_get() {
+            # Prints body on 200; empty on 404; fails on any other status.
+            local code body
+            body="$(curl --silent --show-error --max-time 30 \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              -w '\n%{http_code}' \
+              "${BASE}")"
+            code="$(printf '%s' "${body}" | tail -n1)"
+            body="$(printf '%s' "${body}" | sed '$d')"
+            case "${code}" in
+              200) printf '%s' "${body}" ;;
+              404) printf '' ;;
+              *)
+                echo "KV GET ${KEY} failed with HTTP ${code}"
+                exit 1
+                ;;
+            esac
+          }
+
+          kv_put() {
+            local value="$1"
+            local code
+            code="$(curl --silent --show-error --max-time 30 \
+              -X PUT \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              -H "Content-Type: text/plain" \
+              --data-binary "${value}" \
+              -o /tmp/kv-put-body.txt \
+              -w '%{http_code}' \
+              "${BASE}")"
+            if [ "${code}" != "200" ]; then
+              echo "KV PUT ${KEY} failed with HTTP ${code}"
+              cat /tmp/kv-put-body.txt || true
+              exit 1
+            fi
+          }
+
+          kv_delete() {
+            local code
+            code="$(curl --silent --show-error --max-time 30 \
+              -X DELETE \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              -o /tmp/kv-del-body.txt \
+              -w '%{http_code}' \
+              "${BASE}")"
+            # 200 = deleted, 404 = already absent
+            if [ "${code}" != "200" ] && [ "${code}" != "404" ]; then
+              echo "KV DELETE ${KEY} failed with HTTP ${code}"
+              cat /tmp/kv-del-body.txt || true
+              exit 1
+            fi
+            echo "${code}"
+          }
+
           if [ "${ACTION}" = "revoke" ]; then
             echo "Revoking ${KEY}"
-            # Read first so we can report whether it existed.
-            existing="$(npx wrangler kv key get "${KEY}" --namespace-id "${DEV_NS}" --remote 2>/dev/null || true)"
-            npx wrangler kv key delete "${KEY}" --namespace-id "${DEV_NS}" --remote || true
-            if [ -z "${existing}" ]; then
+            existing="$(kv_get || true)"
+            del_code="$(kv_delete)"
+            if [ -z "${existing}" ] || [ "${del_code}" = "404" ]; then
               echo "Key was already absent; revoke is a no-op success."
             else
               echo "Key removed. Previous value was present (not printed)."
@@ -138,9 +199,8 @@ jobs:
           fi
 
           # register
-          existing="$(npx wrangler kv key get "${KEY}" --namespace-id "${DEV_NS}" --remote 2>/dev/null || true)"
+          existing="$(kv_get)"
           if [ -n "${existing}" ]; then
-            # Value may be plain deviceId or JSON.
             mapped="$(node -e '
               const raw = process.argv[1];
               try {
@@ -158,13 +218,12 @@ jobs:
             else
               echo "Key already maps to the same device id; rewriting to refresh."
             fi
+          else
+            echo "No existing mapping for this verifier; creating."
           fi
           echo "Writing ${KEY} -> device id (value not printed)"
-          npx wrangler kv key put "${KEY}" "${DEVICE_ID}" \
-            --namespace-id "${DEV_NS}" \
-            --remote
-          # Read back and confirm without printing secrets.
-          back="$(npx wrangler kv key get "${KEY}" --namespace-id "${DEV_NS}" --remote)"
+          kv_put "${DEVICE_ID}"
+          back="$(kv_get)"
           if [ "${back}" != "${DEVICE_ID}" ]; then
             echo "Read-back mismatch after put; refusing to report success."
             exit 1
