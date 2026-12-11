@@ -123,50 +123,115 @@ jobs:
           REPLACE: ${{ steps.validate.outputs.replace }}
         run: |
           set -euo pipefail
+          umask 077
+
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "${WORK}"' EXIT
+
+          # The token goes to curl through a header file, never on the command line.
+          printf 'Authorization: Bearer %s\n' "${CLOUDFLARE_API_TOKEN}" > "${WORK}/auth"
+
           KEY="dev:${VERIFIER}"
+          # The verifier is validated as base64url, so only the colon needs encoding.
+          URL="${CF_API_BASE:-https://api.cloudflare.com/client/v4}/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${DEV_NS}/values/dev%3A${VERIFIER}"
+
+          # Prints the Cloudflare error codes and messages of a response body, never the request.
+          describe() {
+            if jq -e . "$1" > /dev/null 2>&1; then
+              jq -r '.errors[]? | "  Cloudflare error \(.code): \(.message)"' "$1"
+            else
+              echo "  Response was not JSON: $(head -c 300 "$1" | tr -d '\r')"
+            fi
+          }
+
+          fail() {
+            echo "::error::$1"
+            [ -z "${2:-}" ] || describe "$2"
+            exit 1
+          }
+
+          # kv METHOD OUTFILE [extra curl args]
+          # Sets HTTP_CODE. A non-2xx answer is returned to the caller; a transport failure
+          # (DNS, TLS, timeout after retries) stops the run. Transient 408/429/5xx and network
+          # errors are retried by curl. Every call here is idempotent, so retrying is safe.
+          kv() {
+            local method="$1" out="$2" rc=0
+            shift 2
+            HTTP_CODE="$(curl --silent --show-error \
+              --connect-timeout 10 --max-time 30 \
+              --retry 3 --retry-delay 2 --retry-all-errors \
+              --request "${method}" --header @"${WORK}/auth" \
+              --output "${out}" --write-out '%{http_code}' \
+              "$@" "${URL}")" || rc=$?
+            if [ "${rc}" -ne 0 ]; then
+              echo "::error::${method} to the Cloudflare KV API failed at transport level (curl exit ${rc})."
+              exit 1
+            fi
+          }
+
+          # Reads the key. Sets KEY_STATE=present|absent and, when present, writes the value to
+          # ${WORK}/value. 404 means the key is absent; any other non-200 answer is an error.
+          read_key() {
+            kv GET "${WORK}/get.out"
+            case "${HTTP_CODE}" in
+              200) KEY_STATE=present; cp "${WORK}/get.out" "${WORK}/value" ;;
+              404) KEY_STATE=absent ;;
+              401|403) fail "Read refused (HTTP ${HTTP_CODE}). Check that the token has Workers KV Storage permission on this account, and that no relay-production environment secret overrides it." "${WORK}/get.out" ;;
+              *) fail "Read failed (HTTP ${HTTP_CODE})." "${WORK}/get.out" ;;
+            esac
+          }
+
           if [ "${ACTION}" = "revoke" ]; then
             echo "Revoking ${KEY}"
-            # Read first so we can report whether it existed.
-            existing="$(npx wrangler kv key get "${KEY}" --namespace-id "${DEV_NS}" --remote 2>/dev/null || true)"
-            npx wrangler kv key delete "${KEY}" --namespace-id "${DEV_NS}" --remote || true
-            if [ -z "${existing}" ]; then
+            read_key
+            if [ "${KEY_STATE}" = "absent" ]; then
               echo "Key was already absent; revoke is a no-op success."
-            else
-              echo "Key removed. Previous value was present (not printed)."
+              exit 0
             fi
+            kv DELETE "${WORK}/del.out"
+            if [ "${HTTP_CODE}" != "200" ] || ! jq -e '.success == true' "${WORK}/del.out" > /dev/null 2>&1; then
+              fail "Revoke failed (HTTP ${HTTP_CODE})." "${WORK}/del.out"
+            fi
+            read_key
+            [ "${KEY_STATE}" = "absent" ] || fail "Key is still present after revoke."
+            echo "Key removed. Previous value was present (not printed)."
             exit 0
           fi
 
           # register
-          existing="$(npx wrangler kv key get "${KEY}" --namespace-id "${DEV_NS}" --remote 2>/dev/null || true)"
-          if [ -n "${existing}" ]; then
+          read_key
+          if [ "${KEY_STATE}" = "present" ]; then
             # Value may be plain deviceId or JSON.
-            mapped="$(node -e '
-              const raw = process.argv[1];
-              try {
-                const o = JSON.parse(raw);
-                if (o && typeof o.deviceId === "string") { console.log(o.deviceId); process.exit(0); }
-              } catch {}
-              console.log(raw);
-            ' "${existing}")"
+            mapped="$(jq -r 'if type == "object" and (.deviceId | type) == "string" then .deviceId else empty end' "${WORK}/value" 2> /dev/null || true)"
+            [ -n "${mapped}" ] || mapped="$(cat "${WORK}/value")"
             if [ "${mapped}" != "${DEVICE_ID}" ]; then
               if [ "${REPLACE}" != "replace" ]; then
-                echo "Key already maps to a different device id. Re-run with replace=replace to overwrite."
+                echo "::error::Key already maps to a different device id. Re-run with replace=replace to overwrite."
                 exit 1
               fi
               echo "Replacing existing mapping (replace confirmed)."
             else
               echo "Key already maps to the same device id; rewriting to refresh."
             fi
+          else
+            echo "Key is not registered yet."
           fi
+
           echo "Writing ${KEY} -> device id (value not printed)"
-          npx wrangler kv key put "${KEY}" "${DEVICE_ID}" \
-            --namespace-id "${DEV_NS}" \
-            --remote
+          kv PUT "${WORK}/put.out" --header 'Content-Type: text/plain' --data-binary "${DEVICE_ID}"
+          case "${HTTP_CODE}" in
+            200) ;;
+            401|403) fail "Write refused (HTTP ${HTTP_CODE}). The token needs Workers KV Storage: Edit on this account." "${WORK}/put.out" ;;
+            404) fail "Write returned HTTP 404: the namespace or account was not found by the KV API. Check CLOUDFLARE_ACCOUNT_ID and the DEVICE_REGISTRY namespace." "${WORK}/put.out" ;;
+            *) fail "Write failed (HTTP ${HTTP_CODE})." "${WORK}/put.out" ;;
+          esac
+          jq -e '.success == true' "${WORK}/put.out" > /dev/null 2>&1 || fail "Write answered HTTP 200 but success was not true." "${WORK}/put.out"
+
           # Read back and confirm without printing secrets.
-          back="$(npx wrangler kv key get "${KEY}" --namespace-id "${DEV_NS}" --remote)"
-          if [ "${back}" != "${DEVICE_ID}" ]; then
-            echo "Read-back mismatch after put; refusing to report success."
+          read_key
+          [ "${KEY_STATE}" = "present" ] || fail "Read-back found no key after the write; refusing to report success."
+          if [ "$(cat "${WORK}/value")" != "${DEVICE_ID}" ]; then
+            echo "::error::Read-back mismatch after put; refusing to report success."
             exit 1
           fi
           echo "SUCCESS: device registry holds the verifier for the requested device id."
