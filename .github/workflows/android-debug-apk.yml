@@ -57,11 +57,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > gitanadebug.keystore
-            keytool -list -keystore gitanadebug.keystore -storepass excalibur -alias gitanadebugkey > /dev/null
-            echo "Using gitana debug keystore from the DEBUG_KEYSTORE_BASE64 secret"
-          elif [ -f gitanadebug.keystore ]; then
-            echo "Using existing gitanadebug.keystore"
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            keytool -list -keystore debug.keystore -storepass excalibur -alias gitanadebugkey > /dev/null
+            echo "Using debug keystore from the DEBUG_KEYSTORE_BASE64 secret"
+          elif [ -f debug.keystore ]; then
+            echo "Using existing debug.keystore"
           else
             echo "::warning title=Unstable debug signing::DEBUG_KEYSTORE_BASE64 secret is not set; signing with a throwaway key. This APK will not install over a previously installed build."
             keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
