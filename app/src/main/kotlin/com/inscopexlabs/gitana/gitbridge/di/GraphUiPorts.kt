@@ -40,6 +40,7 @@ class GraphSetupPort(private val graph: BridgeGraph) : SetupPort {
     override fun rotateRelaySecret(): String =
         graph.relayDeviceCredentialManager.rotate().use { String(it) }
     override fun revokeRelaySecret() = graph.relayDeviceCredentialManager.revoke()
+    override fun relayVerifier(): String? = graph.relayDeviceCredentialManager.verifier()
 
     override suspend fun runSelfTest(probeRelayHealth: Boolean): SelfTestReport =
         graph.selfTestRunner.runDiagnostics(probeRelayHealth)

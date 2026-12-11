@@ -71,6 +71,7 @@ class SetupScreenTest {
         }
         override fun rotateRelaySecret() = generateRelaySecret()
         override fun revokeRelaySecret() { relaySecretProvisioned = false }
+        override fun relayVerifier(): String? = null
         override suspend fun runSelfTest(probeRelayHealth: Boolean) = SelfTestReport(
             checks = listOf(SelfTestCheck("github_pat", "GitHub PAT", DiagnosticStatus.PASS, "Provisioned")),
             ranAtMillis = 5_000L,

@@ -88,6 +88,8 @@ class SetupViewModelTest {
             relaySecretProvisioned = false
         }
 
+        override fun relayVerifier(): String? = null
+
         override suspend fun runSelfTest(probeRelayHealth: Boolean): SelfTestReport {
             selfTestThrow?.let { throw it }
             return SelfTestReport(

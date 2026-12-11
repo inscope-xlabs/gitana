@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.gitbridge.vault
 
 import com.inscopexlabs.gitana.gitbridge.contracts.credential.CredentialClass
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -86,5 +87,36 @@ class RelayDeviceCredentialManagerTest {
         val (manager, _) = newManagers()
         val secret = manager.provisionGenerated().use { it.copyOf() }
         assertFalse(manager.toString().contains(secret.concatToString()))
+    }
+
+    @Test
+    fun `verifier is null when no credential is provisioned`() {
+        val (manager, _) = newManagers()
+        assertEquals(null, manager.verifier())
+    }
+
+    @Test
+    fun `verifier matches worker credentialVerifier for a fixed vector`() {
+        // Credential is base64url of 32 bytes of 0x01. Hash must match
+        // base64url(SHA-256(UTF-8 of that string)) as computed by the Worker
+        // (relay/worker/src/registry.ts credentialVerifier).
+        val credential = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"
+        val expectedVerifier = "VtX6czP210fbQsI5QH5dpMMvTHnzXQkrE0_TWkAtnFw"
+        assertEquals(
+            expectedVerifier,
+            RelayDeviceCredentialManager.credentialVerifierOf(credential.toCharArray()),
+        )
+        val (manager, _) = newManagers()
+        manager.provision(credential.toCharArray())
+        assertEquals(expectedVerifier, manager.verifier())
+    }
+
+    @Test
+    fun `verifier never equals the credential itself`() {
+        val (manager, _) = newManagers()
+        val secret = manager.provisionGenerated().use { it.copyOf() }
+        val v = manager.verifier()
+        assertTrue(v != null && v!!.length == 43)
+        assertFalse(v == secret.concatToString())
     }
 }

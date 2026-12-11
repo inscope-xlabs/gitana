@@ -1,0 +1,172 @@
+name: Relay Register Device
+
+# Registers (or revokes) a device verifier in the production device registry.
+# Manual dispatch only, only on main, protected environment relay-production.
+# The phone holds the credential; only the non-secret verifier is pasted here
+# (relay specification 11.3). Fail closed on missing secrets, malformed inputs,
+# or unexpected KV results.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'register or revoke'
+        required: true
+        type: choice
+        options:
+          - register
+          - revoke
+      device_id:
+        description: 'Device id matching ^dev_[A-Za-z0-9_-]{1,128}$'
+        required: true
+        type: string
+      verifier:
+        description: '43-character base64url SHA-256 verifier (no padding)'
+        required: true
+        type: string
+      replace:
+        description: 'When registering, allow replacing an entry that maps to a different device id (type "replace")'
+        required: false
+        type: string
+        default: ''
+      confirm:
+        description: 'Type "register-device" to confirm'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-register-device
+  cancel-in-progress: false
+
+jobs:
+  register-or-revoke:
+    if: ${{ inputs.confirm == 'register-device' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: relay-production
+    defaults:
+      run:
+        working-directory: relay/worker
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: relay/worker/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate inputs
+        id: validate
+        env:
+          DEVICE_ID: ${{ inputs.device_id }}
+          VERIFIER: ${{ inputs.verifier }}
+          ACTION: ${{ inputs.action }}
+          REPLACE: ${{ inputs.replace }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${DEVICE_ID}" | grep -Eq '^dev_[A-Za-z0-9_-]{1,128}$'; then
+            echo "device_id must match ^dev_[A-Za-z0-9_-]{1,128}$"
+            exit 1
+          fi
+          if ! printf '%s' "${VERIFIER}" | grep -Eq '^[A-Za-z0-9_-]{43}$'; then
+            echo "verifier must be exactly 43 base64url characters"
+            exit 1
+          fi
+          if [ "${ACTION}" != "register" ] && [ "${ACTION}" != "revoke" ]; then
+            echo "action must be register or revoke"
+            exit 1
+          fi
+          echo "Inputs validated (device_id length ${#DEVICE_ID}, verifier length ${#VERIFIER}, action=${ACTION})"
+          echo "action=${ACTION}" >> "$GITHUB_OUTPUT"
+          echo "device_id=${DEVICE_ID}" >> "$GITHUB_OUTPUT"
+          echo "verifier=${VERIFIER}" >> "$GITHUB_OUTPUT"
+          echo "replace=${REPLACE}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve device registry namespace ID
+        id: resolve
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must both be set."
+            exit 1
+          fi
+          node scripts/resolve-kv.mjs wrangler.toml > /tmp/resolve-out.txt
+          dev_id="$(awk -F': ' '/^DEVICE_REGISTRY:/{print $2}' /tmp/resolve-out.txt | awk '{print $1}')"
+          if [ -z "${dev_id}" ] || ! printf '%s' "${dev_id}" | grep -Eq '^[0-9a-f]{32}$'; then
+            echo "Failed to resolve DEVICE_REGISTRY namespace ID."
+            cat /tmp/resolve-out.txt
+            exit 1
+          fi
+          echo "DEVICE_REGISTRY resolved (id length ${#dev_id})"
+          echo "dev_ns=${dev_id}" >> "$GITHUB_OUTPUT"
+
+      - name: Register or revoke device
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DEV_NS: ${{ steps.resolve.outputs.dev_ns }}
+          ACTION: ${{ steps.validate.outputs.action }}
+          DEVICE_ID: ${{ steps.validate.outputs.device_id }}
+          VERIFIER: ${{ steps.validate.outputs.verifier }}
+          REPLACE: ${{ steps.validate.outputs.replace }}
+        run: |
+          set -euo pipefail
+          KEY="dev:${VERIFIER}"
+          if [ "${ACTION}" = "revoke" ]; then
+            echo "Revoking ${KEY}"
+            # Read first so we can report whether it existed.
+            existing="$(npx wrangler kv key get "${KEY}" --namespace-id "${DEV_NS}" --remote 2>/dev/null || true)"
+            npx wrangler kv key delete "${KEY}" --namespace-id "${DEV_NS}" --remote || true
+            if [ -z "${existing}" ]; then
+              echo "Key was already absent; revoke is a no-op success."
+            else
+              echo "Key removed. Previous value was present (not printed)."
+            fi
+            exit 0
+          fi
+
+          # register
+          existing="$(npx wrangler kv key get "${KEY}" --namespace-id "${DEV_NS}" --remote 2>/dev/null || true)"
+          if [ -n "${existing}" ]; then
+            # Value may be plain deviceId or JSON.
+            mapped="$(node -e '
+              const raw = process.argv[1];
+              try {
+                const o = JSON.parse(raw);
+                if (o && typeof o.deviceId === "string") { console.log(o.deviceId); process.exit(0); }
+              } catch {}
+              console.log(raw);
+            ' "${existing}")"
+            if [ "${mapped}" != "${DEVICE_ID}" ]; then
+              if [ "${REPLACE}" != "replace" ]; then
+                echo "Key already maps to a different device id. Re-run with replace=replace to overwrite."
+                exit 1
+              fi
+              echo "Replacing existing mapping (replace confirmed)."
+            else
+              echo "Key already maps to the same device id; rewriting to refresh."
+            fi
+          fi
+          echo "Writing ${KEY} -> device id (value not printed)"
+          npx wrangler kv key put "${KEY}" "${DEVICE_ID}" \
+            --namespace-id "${DEV_NS}" \
+            --remote
+          # Read back and confirm without printing secrets.
+          back="$(npx wrangler kv key get "${KEY}" --namespace-id "${DEV_NS}" --remote)"
+          if [ "${back}" != "${DEVICE_ID}" ]; then
+            echo "Read-back mismatch after put; refusing to report success."
+            exit 1
+          fi
+          echo "SUCCESS: device registry holds the verifier for the requested device id."

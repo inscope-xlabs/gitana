@@ -53,3 +53,49 @@ The token created on 8 December 2026 also carries Workers R2 Storage, Cloudflare
 Workers Agents permissions, plus user details and memberships. The relay needs only Workers Scripts: Edit, Workers KV
 Storage: Edit and Account Settings: Read (the relay specification asks for least-privilege tokens). Narrow the token
 after the first successful run, or roll it with only those permissions, and update the GitHub secret.
+
+## Register a phone device (Track A / IR-008)
+
+The phone generates and holds the relay-device credential. Only the non-secret
+verifier (`base64url(SHA-256(UTF-8 of the credential))`) is ever typed or
+pasted into GitHub Actions. The credential itself never leaves the phone
+(relay specification 11.3).
+
+### Owner steps
+
+1. On the phone, open the app → Setup / Credentials.
+2. Ensure a Device ID is set (format `dev_<opaque>`, matching
+   `^dev_[A-Za-z0-9_-]{1,128}$`).
+3. Provision the relay device credential:
+   - Either tap **Generate** (the one-time secret is shown once; you do not need
+     to copy it for registration), or enter a 43-character base64url secret and
+     store it.
+4. Tap **Show relay verifier**. The screen displays a 43-character base64url
+   string. Copy it. This is the verifier only; it is not the credential.
+5. In GitHub: Actions → **Relay Register Device** → Run workflow on `main`.
+   - action: `register`
+   - device_id: the Device ID from the app
+   - verifier: the copied verifier
+   - confirm: type `register-device`
+   - leave `replace` empty unless you are deliberately overwriting a different
+     device mapping for the same verifier
+6. Approve the `relay-production` environment when prompted.
+7. The job log must end with `SUCCESS: device registry holds the verifier for
+   the requested device id.` No secret appears in the log.
+8. On the phone, enable the relay, set the connect URL to
+   `wss://gitana-relay.gitana.workers.dev/gitana/device/connect` (or the current
+   production host), keep the same Device ID, and connect. The device should
+   appear online.
+
+### Revoke
+
+Run the same workflow with action `revoke` and the same device_id + verifier.
+The key is deleted from `gitana-device-registry`.
+
+### What cannot be verified without the phone
+
+- That the verifier shown by the app matches the credential the phone will
+  present on the WebSocket upgrade.
+- That the device actually becomes online after registration (requires the
+  physical device and a successful WebSocket handshake).
+- End-to-end IR-008 byte-identical retry through the registered device.
