@@ -13,10 +13,7 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorageException
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorePort
 import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -30,7 +27,6 @@ import org.robolectric.annotation.Config
  * One behaviour for both [RequestStorePort] implementations (B11, Standard 2, Stage 5): every case
  * runs against the process-memory store and against Room.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class RequestStoreContractB11Test {
@@ -58,14 +54,14 @@ class RequestStoreContractB11Test {
         terminalError = error,
     )
 
-    private fun forEachStore(block: suspend TestScope.(RequestStorePort) -> Unit) =
-        runTest(UnconfinedTestDispatcher()) {
+    private fun forEachStore(block: suspend (RequestStorePort) -> Unit) =
+        runBlocking<Unit> {
             block(InMemoryRequestStore())
 
             val context = ApplicationProvider.getApplicationContext<Context>()
             val database = BridgeDatabase.open(context, "b11_contract_${System.nanoTime()}.db")
             try {
-                block(RoomRequestStore(database, UnconfinedTestDispatcher(testScheduler)))
+                block(RoomRequestStore(database))
             } finally {
                 database.close()
             }

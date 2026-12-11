@@ -7,6 +7,9 @@ package com.inscopexlabs.gitana.gitbridge.vault
  *                       block with a copy the caller owns and wipes this buffer afterwards.
  * Standard 1 – Stage 3: `wipe` is idempotent and safe after any outcome, including a
  *                       block that throws; `toString` never includes any content.
+ * Standard 2 – Stage 4: pure synchronous buffer; owns no scope and relies on deterministic
+ *                       `finally` cleanup.
+ * Standard 2 – Stage 5: pure JVM type covered exhaustively by `SecretBufferTest`.
  *
  * No guaranteed zeroization on managed runtimes (RTB-55): copies made by the runtime
  * cannot be excluded, so the guarantee is minimised lifetime, not zeroization.

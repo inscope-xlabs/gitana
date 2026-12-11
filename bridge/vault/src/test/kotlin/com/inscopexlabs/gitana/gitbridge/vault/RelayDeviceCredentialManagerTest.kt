@@ -116,7 +116,7 @@ class RelayDeviceCredentialManagerTest {
         val (manager, _) = newManagers()
         val secret = manager.provisionGenerated().use { it.copyOf() }
         val v = manager.verifier()
-        assertTrue(v != null && v!!.length == 43)
+        assertTrue(v != null && v.length == 43)
         assertFalse(v == secret.concatToString())
     }
 }

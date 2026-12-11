@@ -17,8 +17,8 @@ import kotlinx.coroutines.withContext
  * Port separating the Audit UI/ViewModel from Room/AuditEmitter internals (Standard 2, Stage 5).
  */
 interface AuditHistoryPort {
-    fun listRecent(limit: Int = DEFAULT_LIMIT): List<AuditEvent>
-    fun clearAll(): Int
+    suspend fun listRecent(limit: Int = DEFAULT_LIMIT): List<AuditEvent>
+    suspend fun clearAll(): Int
     fun failureCount(): Int
 
     companion object {

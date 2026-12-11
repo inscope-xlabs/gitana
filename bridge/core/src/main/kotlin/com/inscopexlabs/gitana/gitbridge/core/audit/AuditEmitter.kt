@@ -18,6 +18,7 @@ import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.Pipeli
 import com.inscopexlabs.gitana.gitbridge.core.ports.AuditSinkPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
+import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -41,6 +42,9 @@ import java.util.concurrent.atomic.AtomicInteger
  *                       agent or GitHub, so none of them may decide whether a request is audited. An event the sink refuses or cannot store never
  *                       changes the outcome of a request, which has already happened: it is
  *                       counted in [failureCount] and the caller carries on.
+ * Standard 2 – Stage 4: all emission and probe calls suspend cleanly in the caller's scope and
+ *                       always rethrow [CancellationException] without incrementing [failureCount].
+ * Standard 2 – Stage 5: pure constructor-injected [AuditSinkPort] and [ClockPort] seams.
  */
 class AuditEmitter(
     private val sink: AuditSinkPort,
@@ -52,9 +56,11 @@ class AuditEmitter(
     val failureCount: Int get() = failures.get()
 
     /** Throws if the sink cannot store an event now, and counts it as a failure. */
-    fun probe() {
+    suspend fun probe() {
         try {
             sink.probe()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             failures.incrementAndGet()
             throw e
@@ -65,7 +71,7 @@ class AuditEmitter(
      * Records an outcome and lets a failure reach the caller. Used by the pipeline for the event of a
      * successful dispatch, where a failed write changes the outcome it reports. Still counted.
      */
-    fun recordOrThrow(
+    suspend fun recordOrThrow(
         request: RequestEnvelope,
         state: RequestState,
         result: ToolResult?,
@@ -75,6 +81,8 @@ class AuditEmitter(
         val event = eventFor(request, state, result, error, canonicalPath)
         try {
             sink.record(event)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             failures.incrementAndGet()
             throw e
@@ -87,7 +95,7 @@ class AuditEmitter(
     }
 
     /** Records the outcome of [request]; [canonicalPath] is the normalized path, if one exists. */
-    fun record(
+    suspend fun record(
         request: RequestEnvelope,
         state: RequestState,
         result: ToolResult?,
@@ -133,7 +141,7 @@ class AuditEmitter(
     }
 
     /** Records the outcome of a request that ran through [RequestPipeline] without a service. */
-    fun record(request: RequestEnvelope, outcome: PipelineResult, canonicalPath: String?) {
+    suspend fun record(request: RequestEnvelope, outcome: PipelineResult, canonicalPath: String?) {
         when (outcome) {
             is PipelineResult.Success ->
                 record(request, RequestState.SUCCEEDED, outcome.result, null, canonicalPath)
@@ -158,7 +166,7 @@ class AuditEmitter(
     )
 
     /** Records a change made to a request already in the store, for which [record] has no envelope. */
-    fun recordStored(
+    suspend fun recordStored(
         record: RequestRecord,
         principal: Principal,
         state: RequestState,
@@ -245,10 +253,12 @@ class AuditEmitter(
                 .take(16)
                 .joinToString("") { "%02x".format(it) }
 
-    private fun emit(event: AuditEvent) {
+    private suspend fun emit(event: AuditEvent) {
         try {
             sink.record(event)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
             failures.incrementAndGet()
         }
     }

@@ -7,6 +7,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.audit.AuditEvent
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -64,7 +65,7 @@ class RoomAuditSinkTest {
     )
 
     @Test
-    fun `audit event survives database close and reopen`() {
+    fun `audit event survives database close and reopen`() = runBlocking<Unit> {
         val dbName = "f4_audit_roundtrip_${System.nanoTime()}.db"
         val clock = FixedClock()
 
@@ -96,7 +97,7 @@ class RoomAuditSinkTest {
     }
 
     @Test
-    fun `metadata beyond the contract bound is rejected and never persisted`() {
+    fun `metadata beyond the contract bound is rejected and never persisted`() = runBlocking<Unit> {
         val dbName = "f4_audit_bounds_${System.nanoTime()}.db"
         val db = BridgeDatabase.open(context(), dbName)
         try {
@@ -158,7 +159,7 @@ class RoomAuditSinkTest {
     }
 
     @Test
-    fun `retention pruning removes only rows older than the window`() {
+    fun `retention pruning removes only rows older than the window`() = runBlocking<Unit> {
         val dbName = "f4_audit_retention_${System.nanoTime()}.db"
         val clock = FixedClock()
         val day = 24L * 60L * 60L * 1000L
@@ -179,7 +180,7 @@ class RoomAuditSinkTest {
     }
 
     @Test
-    fun `clear removes every audit row`() {
+    fun `clear removes every audit row`() = runBlocking<Unit> {
         val dbName = "f4_audit_clear_${System.nanoTime()}.db"
         val db = BridgeDatabase.open(context(), dbName)
         try {
@@ -197,7 +198,7 @@ class RoomAuditSinkTest {
     }
 
     @Test
-    fun `listing is bounded and returns the newest rows first`() {
+    fun `listing is bounded and returns the newest rows first`() = runBlocking<Unit> {
         val dbName = "f4_audit_listing_${System.nanoTime()}.db"
         val db = BridgeDatabase.open(context(), dbName)
         try {
@@ -223,7 +224,7 @@ class RoomAuditSinkTest {
     }
 
     @Test
-    fun `corrupt transport value fails closed`() {
+    fun `corrupt transport value fails closed`() = runBlocking<Unit> {
         val dbName = "f4_audit_corrupt_${System.nanoTime()}.db"
         val db = BridgeDatabase.open(context(), dbName)
         try {
@@ -245,7 +246,7 @@ class RoomAuditSinkTest {
     }
 
     @Test
-    fun `closed database fails closed instead of crashing`() {
+    fun `closed database fails closed instead of crashing`() = runBlocking<Unit> {
         val dbName = "f4_audit_closed_${System.nanoTime()}.db"
         val db = BridgeDatabase.open(context(), dbName)
         val sink = RoomAuditSink(db.auditDao(), FixedClock())
@@ -267,7 +268,7 @@ class RoomAuditSinkTest {
     }
 
     @Test
-    fun `audit table holds only approved metadata columns and no credentials`() {
+    fun `audit table holds only approved metadata columns and no credentials`() = runBlocking<Unit> {
         val dbName = "f4_audit_minimization_${System.nanoTime()}.db"
         val db = BridgeDatabase.open(context(), dbName)
         try {

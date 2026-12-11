@@ -4,6 +4,13 @@ import com.inscopexlabs.gitana.gitbridge.contracts.audit.AuditEvent
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
 import com.inscopexlabs.gitana.gitbridge.core.ports.AuditSinkPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.ports.atomicStorageStep
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /**
  * Room-backed [AuditSinkPort] with configurable retention window and inspect/clear support.
@@ -19,6 +26,10 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
  * history at any time (`RTB-56`). The default window is 30 days (owner default P8,
  * 1 December 2026).
  *
+ * Standard 2 - Stage 4: all DAO operations suspend on [ioDispatcher], never blocking the caller's
+ * or main thread, rethrow [CancellationException], and wrap writes in [atomicStorageStep].
+ * Standard 2 - Stage 5: DAO, clock, retention window, and [ioDispatcher] are constructor-injected.
+ *
  * Only metadata is stored: no file content, no credential, no request or response body
  * (`RTB-07`, `RTB-D26`).
  */
@@ -26,22 +37,29 @@ class RoomAuditSink(
     private val auditDao: AuditDao,
     private val clock: ClockPort,
     private val retentionWindowMillis: Long = DEFAULT_RETENTION_WINDOW_MILLIS,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AuditSinkPort {
 
     /**
-     * Writes one audit event.
+     * Writes one audit event on [ioDispatcher].
      *
      * @throws AuditStorageException if a field violates the contract bound or the row cannot be written.
      */
-    override fun record(event: AuditEvent) {
+    override suspend fun record(event: AuditEvent) {
         val entity = event.toEntity()
-        try {
-            auditDao.insert(entity)
-        } catch (e: Exception) {
-            throw AuditStorageException(
-                "Audit storage write failed: ${e.message ?: e::class.simpleName}",
-                e,
-            )
+        atomicStorageStep {
+            withContext(ioDispatcher) {
+                try {
+                    auditDao.insert(entity)
+                } catch (e: CancellationException) {
+                    handleCancellation("Audit storage write failed", e)
+                } catch (e: Exception) {
+                    throw AuditStorageException(
+                        "Audit storage write failed: ${e.message ?: e::class.simpleName}",
+                        e,
+                    )
+                }
+            }
         }
     }
 
@@ -50,14 +68,19 @@ class RoomAuditSink(
      *
      * @throws AuditStorageException if the database is closed or unreadable.
      */
-    override fun probe() {
-        try {
-            auditDao.probe()
-        } catch (e: Exception) {
-            throw AuditStorageException(
-                "Audit storage is unavailable: ${e.message ?: e::class.simpleName}",
-                e,
-            )
+    override suspend fun probe() {
+        withContext(ioDispatcher) {
+            try {
+                auditDao.probe()
+                Unit
+            } catch (e: CancellationException) {
+                handleCancellation("Audit storage is unavailable", e)
+            } catch (e: Exception) {
+                throw AuditStorageException(
+                    "Audit storage is unavailable: ${e.message ?: e::class.simpleName}",
+                    e,
+                )
+            }
         }
     }
 
@@ -66,17 +89,21 @@ class RoomAuditSink(
      *
      * @throws AuditStorageException if the history cannot be read or a row is corrupt.
      */
-    fun listRecent(limit: Int = DEFAULT_QUERY_LIMIT): List<AuditEvent> {
+    suspend fun listRecent(limit: Int = DEFAULT_QUERY_LIMIT): List<AuditEvent> {
         if (limit <= 0) {
             throw AuditStorageException("Audit listing limit must be positive, was $limit")
         }
-        val rows = try {
-            auditDao.listRecent(limit)
-        } catch (e: Exception) {
-            throw AuditStorageException(
-                "Audit storage read failed: ${e.message ?: e::class.simpleName}",
-                e,
-            )
+        val rows = withContext(ioDispatcher) {
+            try {
+                auditDao.listRecent(limit)
+            } catch (e: CancellationException) {
+                handleCancellation("Audit storage read failed", e)
+            } catch (e: Exception) {
+                throw AuditStorageException(
+                    "Audit storage read failed: ${e.message ?: e::class.simpleName}",
+                    e,
+                )
+            }
         }
         return rows.map { row -> row.toAuditEvent() }
     }
@@ -86,15 +113,21 @@ class RoomAuditSink(
      *
      * @throws AuditStorageException if the history cannot be pruned.
      */
-    fun pruneExpired(): Int {
+    suspend fun pruneExpired(): Int {
         val cutoff = clock.nowMillis() - retentionWindowMillis
-        return try {
-            auditDao.pruneOlderThan(cutoff)
-        } catch (e: Exception) {
-            throw AuditStorageException(
-                "Audit storage prune failed: ${e.message ?: e::class.simpleName}",
-                e,
-            )
+        return atomicStorageStep {
+            withContext(ioDispatcher) {
+                try {
+                    auditDao.pruneOlderThan(cutoff)
+                } catch (e: CancellationException) {
+                    handleCancellation("Audit storage prune failed", e)
+                } catch (e: Exception) {
+                    throw AuditStorageException(
+                        "Audit storage prune failed: ${e.message ?: e::class.simpleName}",
+                        e,
+                    )
+                }
+            }
         }
     }
 
@@ -103,13 +136,29 @@ class RoomAuditSink(
      *
      * @throws AuditStorageException if the history cannot be cleared.
      */
-    fun clearAll(): Int = try {
-        auditDao.clearAll()
-    } catch (e: Exception) {
-        throw AuditStorageException(
-            "Audit storage clear failed: ${e.message ?: e::class.simpleName}",
-            e,
-        )
+    suspend fun clearAll(): Int = atomicStorageStep {
+        withContext(ioDispatcher) {
+            try {
+                auditDao.clearAll()
+            } catch (e: CancellationException) {
+                handleCancellation("Audit storage clear failed", e)
+            } catch (e: Exception) {
+                throw AuditStorageException(
+                    "Audit storage clear failed: ${e.message ?: e::class.simpleName}",
+                    e,
+                )
+            }
+        }
+    }
+
+    private suspend fun handleCancellation(prefix: String, e: CancellationException): Nothing {
+        currentCoroutineContext().ensureActive()
+        // Room 2.8.5 cancels its internal coroutineScope when close() is called, raising
+        // internal JobCancellationException while the caller's coroutine context is still active.
+        if (e::class.java.name == "kotlinx.coroutines.JobCancellationException") {
+            throw AuditStorageException("$prefix: ${e.message ?: "database closed"}", e)
+        }
+        throw e
     }
 
     private fun AuditEvent.toEntity(): AuditEntity {

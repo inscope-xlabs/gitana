@@ -23,6 +23,9 @@ interface VaultKeyProvider {
  * Standard 1 – Stage 3: a missing, invalidated or unusable Keystore entry surfaces as a
  *                       [VaultKeyUnavailableException] instead of a raw platform error,
  *                       so the vault fails closed with a sanitized cause chain.
+ * Standard 2 – Stage 4: stateless key lookup/creation; zero global contexts or Activity refs.
+ * Standard 2 – Stage 5: decoupled behind [VaultKeyProvider] with injectable [alias] so unit and
+ *                       graph tests swap in an in-process AES key cleanly.
  *
  * Keystore behaviour itself is pure device validation and stays open for G5.
  */
@@ -63,6 +66,8 @@ class KeystoreKeyProvider(
             )
             generator.generateKey()
         } catch (e: ProviderException) {
+            throw VaultKeyUnavailableException("Keystore key generation failed.", e)
+        } catch (e: java.security.GeneralSecurityException) {
             throw VaultKeyUnavailableException("Keystore key generation failed.", e)
         }
     }

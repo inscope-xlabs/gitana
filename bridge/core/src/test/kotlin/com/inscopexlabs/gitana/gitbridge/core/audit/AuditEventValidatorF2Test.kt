@@ -4,6 +4,7 @@ import com.inscopexlabs.gitana.gitbridge.contracts.audit.AuditEvent
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.TransportKind
 import com.inscopexlabs.gitana.gitbridge.contracts.tool.WriteFileArgs
 import com.inscopexlabs.gitana.gitbridge.core.ports.AuditSinkPort
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,13 +50,13 @@ class AuditEventValidatorF2Test {
     }
 
     @Test
-    fun `a token in any text field is refused and named by field, not by value`() {
+    fun `a token in any text field is refused and named by field, not by value`() = runTest {
         assertEquals(listOf("principal_id"), AuditEventValidator.violations(event(principalId = token)))
         assertEquals(listOf("branch"), AuditEventValidator.violations(event(branch = "task/$token")))
         assertEquals(listOf("path"), AuditEventValidator.violations(event(path = "docs/$token.md")))
 
         val sink = ValidatingAuditSink(object : AuditSinkPort {
-            override fun record(event: AuditEvent) = fail("A refused event must not reach the store")
+            override suspend fun record(event: AuditEvent) = fail("A refused event must not reach the store")
         })
         try {
             sink.record(event(branch = "task/$token"))

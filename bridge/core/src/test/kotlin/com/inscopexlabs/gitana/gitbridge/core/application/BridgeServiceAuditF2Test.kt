@@ -42,7 +42,7 @@ class BridgeServiceAuditF2Test {
 
     private class Collector : AuditSinkPort {
         val events = mutableListOf<AuditEvent>()
-        override fun record(event: AuditEvent) {
+        override suspend fun record(event: AuditEvent) {
             events += event
         }
     }

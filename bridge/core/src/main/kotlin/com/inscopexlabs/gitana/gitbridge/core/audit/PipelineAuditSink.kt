@@ -16,6 +16,8 @@ import com.inscopexlabs.gitana.gitbridge.core.application.AuditSink
  *                       mutating dispatch into `OUTCOME_UNKNOWN`, so the request is never retried
  *                       as if nothing had happened, and refuses a mutating request before dispatch
  *                       when storage is known to be unavailable.
+ * Standard 2 – Stage 4: all calls suspend cleanly in the caller's scope and rethrow cancellation.
+ * Standard 2 – Stage 5: wraps an injected [AuditEmitter] with no hidden dependencies.
  */
 class PipelineAuditSink(private val emitter: AuditEmitter) : AuditSink {
 

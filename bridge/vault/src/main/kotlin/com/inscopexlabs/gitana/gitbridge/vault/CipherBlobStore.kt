@@ -21,6 +21,10 @@ import javax.crypto.spec.SecretKeySpec
  *                       reported as [VaultBlobCorruptedException] (fail closed, never
  *                       returned as plaintext); aliases are validated; writes are
  *                       atomic (temporary file plus rename); no plaintext touches disk.
+ * Standard 2 – Stage 4: all file and cipher operations serialize cleanly under an internal lock
+ *                       so concurrent coroutines never race on `.tmp` writes or torn reads; zero
+ *                       scopes or background threads owned.
+ * Standard 2 – Stage 5: constructor-injected [VaultKeyProvider] and [File] directory.
  */
 class CipherBlobStore(
     private val keyProvider: VaultKeyProvider,
@@ -28,6 +32,7 @@ class CipherBlobStore(
 ) {
 
     private val directory: File
+    private val ioLock = Any()
 
     init {
         require(!directory.path.contains('\u0000')) { "Vault directory path contains a NUL byte." }
@@ -41,7 +46,7 @@ class CipherBlobStore(
     }
 
     /** Encrypts [plaintext] and stores it under [alias], replacing any previous blob. */
-    fun store(alias: String, plaintext: CharArray) {
+    fun store(alias: String, plaintext: CharArray) = synchronized(ioLock) {
         validateAlias(alias)
         val key = keyProvider.getOrCreateKey()
         val cipher = try {
@@ -86,10 +91,10 @@ class CipherBlobStore(
      * Loads and decrypts the blob for [alias] as a [SecretBuffer], or returns `null`
      * when no blob exists. Tampered or corrupt blobs are deleted and reported.
      */
-    fun load(alias: String): SecretBuffer? {
+    fun load(alias: String): SecretBuffer? = synchronized(ioLock) {
         validateAlias(alias)
         val file = fileFor(alias)
-        if (!file.isFile) return null
+        if (!file.isFile) return@synchronized null
         val blob = try {
             file.readBytes()
         } catch (e: IOException) {
@@ -116,32 +121,44 @@ class CipherBlobStore(
         }
         // Decode from the decrypted bytes and clear the byte copy immediately: the
         // plaintext exists on disk only as ciphertext and in memory only inside the buffer.
-        val chars = String(plaintext, StandardCharsets.UTF_8).toCharArray()
-        plaintext.fill(0)
-        return SecretBuffer(chars)
+        return@synchronized try {
+            val charBuffer = StandardCharsets.UTF_8.decode(java.nio.ByteBuffer.wrap(plaintext))
+            val chars = CharArray(charBuffer.remaining()).also { charBuffer.get(it) }
+            if (charBuffer.hasArray()) {
+                charBuffer.array().fill('\u0000')
+            }
+            try {
+                SecretBuffer(chars)
+            } finally {
+                chars.fill('\u0000')
+            }
+        } finally {
+            plaintext.fill(0)
+        }
     }
 
     /** Deletes the blob for [alias]; returns whether one existed. */
-    fun delete(alias: String): Boolean {
+    fun delete(alias: String): Boolean = synchronized(ioLock) {
         validateAlias(alias)
-        return fileFor(alias).delete()
+        fileFor(alias).delete()
     }
 
     /**
      * Whether a ciphertext blob exists for [alias], without decrypting.
      * Used by provisioned checks so a presence query never materialises plaintext.
      */
-    fun exists(alias: String): Boolean {
+    fun exists(alias: String): Boolean = synchronized(ioLock) {
         validateAlias(alias)
-        return fileFor(alias).isFile
+        fileFor(alias).isFile
     }
 
     /** Aliases currently stored, in their canonical form. */
-    fun aliases(): Set<String> =
+    fun aliases(): Set<String> = synchronized(ioLock) {
         directory.listFiles { f -> f.isFile && f.name.endsWith(BLOB_SUFFIX) }
             ?.mapNotNull { f -> f.name.removeSuffix(BLOB_SUFFIX) }
             ?.toSet()
             ?: emptySet()
+    }
 
     private fun fileFor(alias: String): File = File(directory, alias + BLOB_SUFFIX)
 

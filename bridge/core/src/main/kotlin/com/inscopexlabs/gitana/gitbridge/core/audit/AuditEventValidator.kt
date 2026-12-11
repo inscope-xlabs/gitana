@@ -14,6 +14,8 @@ import com.inscopexlabs.gitana.gitbridge.contracts.tool.ToolOperation
  *                       or `outcome`, and an over-long or multi-line value are all refused, so
  *                       file content, a token or a body cannot be carried in an event (RTB-09,
  *                       RTB-54). A violation names the field only, never the value.
+ * Standard 2 – Stage 4: pure stateless functions; thread-safe and allocation-bounded.
+ * Standard 2 – Stage 5: pure JVM object requiring no Android or Room setup.
  *
  * The schema is `additionalProperties: false`; [AuditEvent] has no field that could carry
  * content, and this validator closes the string fields that could.

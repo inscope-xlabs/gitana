@@ -17,6 +17,7 @@ import com.inscopexlabs.gitana.gitbridge.core.audit.AuditRejectedException
 import com.inscopexlabs.gitana.gitbridge.core.audit.ValidatingAuditSink
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,7 +41,7 @@ class RoomAuditSinkF2Test {
     private val sha = "0123456789abcdef0123456789abcdef01234567"
     private val secret = "SECRET_FILE_CONTENT_F2"
 
-    private fun <T> withSink(clock: ClockPort, block: (RoomAuditSink) -> T): T {
+    private suspend fun <T> withSink(clock: ClockPort, block: suspend (RoomAuditSink) -> T): T {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = BridgeDatabase.open(context, "f2_audit_${System.nanoTime()}.db")
         try {
@@ -61,7 +62,7 @@ class RoomAuditSinkF2Test {
     )
 
     @Test
-    fun `an emitted outcome is stored in the real Room sink without content`() {
+    fun `an emitted outcome is stored in the real Room sink without content`() = runBlocking<Unit> {
         val clock = FixedClock()
         withSink(clock) { sink ->
             val emitter = AuditEmitter(ValidatingAuditSink(sink), clock)
@@ -80,7 +81,7 @@ class RoomAuditSinkF2Test {
     }
 
     @Test
-    fun `an event carrying a token is refused before it reaches Room and nothing is stored`() {
+    fun `an event carrying a token is refused before it reaches Room and nothing is stored`() = runBlocking<Unit> {
         val clock = FixedClock()
         withSink(clock) { sink ->
             val event = AuditEvent(
@@ -106,7 +107,7 @@ class RoomAuditSinkF2Test {
     }
 
     @Test
-    fun `a storage failure is counted by the emitter and does not throw`() {
+    fun `a storage failure is counted by the emitter and does not throw`() = runBlocking<Unit> {
         val clock = FixedClock()
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = BridgeDatabase.open(context, "f2_audit_closed_${System.nanoTime()}.db")

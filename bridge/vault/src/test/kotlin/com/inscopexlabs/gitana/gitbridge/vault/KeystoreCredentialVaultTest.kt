@@ -127,4 +127,31 @@ class KeystoreCredentialVaultTest {
         vault.revoke(CredentialClass.GITHUB_PAT)
         assertFalse(vault.isProvisioned(CredentialClass.GITHUB_PAT))
     }
+
+    @Test
+    fun `readForTransport fails closed with null on tampered blob and withGitHubToken maps unavailable key to AUTH_FAILED`() {
+        val vault = newVault()
+        vault.store(CredentialClass.RELAY_DEVICE, "relay_secret_12345".toCharArray())
+        val blobFile = temporaryFolder.root.resolve("vault/RELAY_DEVICE.bin")
+        val bytes = blobFile.readBytes()
+        bytes[bytes.size - 1] = (bytes[bytes.size - 1].toInt() xor 0x33).toByte()
+        blobFile.writeBytes(bytes)
+
+        assertEquals(null, vault.readForTransport(CredentialClass.RELAY_DEVICE))
+        assertFalse(vault.isProvisioned(CredentialClass.RELAY_DEVICE))
+
+        val lockedVault = KeystoreCredentialVault(
+            CipherBlobStore(
+                object : VaultKeyProvider {
+                    override fun getOrCreateKey(): javax.crypto.SecretKey =
+                        throw VaultKeyUnavailableException("Android Keystore locked", SecurityException("locked"))
+                },
+                temporaryFolder.newFolder("vault-locked"),
+            ),
+        )
+        val exception = assertThrows(BridgeException::class.java) {
+            lockedVault.withGitHubToken { it.size }
+        }
+        assertEquals(ErrorCode.AUTH_FAILED, exception.error.code)
+    }
 }

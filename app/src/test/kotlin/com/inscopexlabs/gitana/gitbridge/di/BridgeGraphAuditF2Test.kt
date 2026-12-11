@@ -76,12 +76,13 @@ class BridgeGraphAuditF2Test {
                 )
                 assertEquals(RequestState.REJECTED, response.state)
 
-                val stored = graph.roomAuditSink.listRecent().single { it.requestId == "req-f2-graph-deny" }
+                val auditPort = GraphAuditPort(graph)
+                val stored = auditPort.listRecent().single { it.requestId == "req-f2-graph-deny" }
                 assertEquals("denied", stored.decision)
                 assertEquals("rejected", stored.outcome)
                 assertEquals("relay-agent:f2", stored.principalId)
 
-                assertTrue(graph.clearAudit() >= 1)
+                assertTrue(auditPort.clearAll() >= 1)
                 assertTrue(graph.roomAuditSink.listRecent().isEmpty())
             } finally {
                 graph.close()

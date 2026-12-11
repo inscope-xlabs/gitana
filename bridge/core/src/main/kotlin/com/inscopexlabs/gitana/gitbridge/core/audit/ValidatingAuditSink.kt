@@ -14,14 +14,16 @@ class AuditRejectedException(val fields: List<String>) :
  * Standard 1 – Stage 2: [inner] is injected, so the Room sink and a test sink are both wrapped.
  * Standard 1 – Stage 3: a refused event never reaches [inner]; the exception carries field names
  *                       only, so a refusal cannot leak the value it refused (RTB-09, RTB-54).
+ * Standard 2 – Stage 4: suspends directly in the caller's scope with no blocking or owned scope.
+ * Standard 2 – Stage 5: wraps any [AuditSinkPort] for isolated unit tests.
  */
 class ValidatingAuditSink(private val inner: AuditSinkPort) : AuditSinkPort {
 
-    override fun record(event: AuditEvent) {
+    override suspend fun record(event: AuditEvent) {
         val fields = AuditEventValidator.violations(event)
         if (fields.isNotEmpty()) throw AuditRejectedException(fields)
         inner.record(event)
     }
 
-    override fun probe() = inner.probe()
+    override suspend fun probe() = inner.probe()
 }

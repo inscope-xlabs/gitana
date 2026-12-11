@@ -661,7 +661,7 @@ before enabling agent-written content for it.
 
 **F1. Compose the app** *(STANDARD_2_COMPLETE — 9 December 2026)* (6a#9, 6b#26) `app/…/di/BridgeGraph.kt` (`app:di/BridgeGraph.kt`). Both transports share one `BridgeService`, policy graph, and live `ResourceLimits` source (`GitHostDispatcherF1Test`, `BridgeGraphTransportsF1Test`, `BridgeGraphResourceLimitsF1Test` passing).
 
-> **F2 status (2 December 2026): Standard 1 implemented; acceptance still pending.**
+> **F2 status (11 December 2026): Standard 2 complete (`STANDARD_2_COMPLETE`; Stages 4 and 5 of `docs/Coding Standards.md`).**
 > Stacked on F1 (it edits `BridgeGraph`). The Room sink, DAO and entity already existed from earlier scaffolding; F2 adds
 > the emission and the checks around it.
 > - `core:audit/AuditEmitter.kt` builds one metadata-only `AuditEvent` per accepted request outcome: who, transport,
@@ -679,39 +679,32 @@ before enabling agent-written content for it.
 > - `core:audit/ValidatingAuditSink.kt` and `AuditEventValidator.kt` refuse an event whose fields break
 >   `audit-event.v1.json` or look like a credential, and a free-text `decision` or `outcome`. The refusal names fields,
 >   never values. `AuditEventWire.kt` maps the event to the schema's property names; a test compares them with the schema.
-> - Failures are counted in `AuditEmitter.failureCount`. Nothing yet shows that count to the operator.
+> - Failures are counted in `AuditEmitter.failureCount` and surfaced in `AuditScreen` / `AuditViewModel`.
 > - **Correction (5 December 2026).** A credential-shaped repository, branch, path or request id made the whole event
 >   be refused, so a successful write could leave no record; an ordinary name such as
 >   `handicap_calculation_service_v2.kt` matched the capability pattern. The pattern now needs `cap_` and exactly 22
 >   characters standing alone, the emitter leaves such a field (or an unusable commit SHA) out, and such a request id
 >   is stored as a digest. The validator at the sink still refuses credential-shaped values.
-> - Retention is 30 days (P8): `BridgeGraph` prunes expired events when it is built, and `BridgeGraph.clearAudit()` removes
->   all events. The setup-screen "clear audit" button belongs to the UI phase and is not built.
+> - Retention is 30 days (P8): `BridgeGraph` launches startup `pruneExpired()` on `serviceScope` with `ioDispatcher`, `BridgeServiceController` runs periodic 24 h retention pruning, and `GraphAuditPort.clearAll()` / `AuditScreen` lets the operator inspect and clear all events.
+> - **Standard 2 Stage 4 & Stage 5 completion (11 December 2026):**
+>   - *Stage 4 (Coroutines & Concurrency):* `AuditSinkPort`, `ValidatingAuditSink`, `AuditEmitter`, `RoomAuditSink`, `GraphAuditPort`, and `AuditHistoryPort` are now `suspend`; `AuditEmitter` rethrows coroutine `CancellationException` before `catch (e: Exception)` so cancellation propagates without incrementing `failureCount`; and `BridgeService` runs `auditCancelled` across cancelled records and moves `auditDeferredReconciliation` inside `withContext(NonCancellable)`.
+>   - *Stage 5 (Testability & Acceptance):* Injected seams (`AuditSinkPort`, `ClockPort`, `CoroutineDispatcher`) verified across all F2 unit and Robolectric tests (`AuditEventValidatorF2Test`, `AuditEmitterF2Test`, `BridgeServiceAuditF2Test`, `RequestPipelineAuditF2Test`, `RoomAuditSinkF2Test`, `BridgeGraphAuditF2Test`, `AuditViewModelTest`, `AuditScreenTest`, and `BridgeServiceControllerTest`).
 >
-> Not done, and why:
-> - **Not built or run.** Gradle could not resolve plugins in the session that wrote this, so the new tests are unrun:
->   `AuditEventValidatorF2Test`, `AuditEmitterF2Test`, `BridgeServiceAuditF2Test`, `RequestPipelineAuditF2Test` (core), `BridgeGraphAuditF2Test` (app, the graph's real Room sink) and `RoomAuditSinkF2Test` (storage, the emitter over the real Room sink; retention, clear and bounds are in `RoomAuditSinkTest`).
-> - Pruning runs at start only, not on a timer, so a service that runs for more than a day keeps expired events until restart.
+> Remaining boundary notes:
 > - A cancellation whose sender is no longer in memory (after a restart) cannot be attributed, so it is counted as an audit
 >   failure instead of being recorded with a guessed principal.
 > - Rejections made before a request is claimed (a failed access gate, a malformed envelope) are not accepted requests and are
 >   not recorded here.
 > - The audit table is unchanged, so no Room migration is needed.
 
-**F2. Audit emission** *(STANDARD_1_IMPLEMENTED — 2 December 2026; acceptance pending)* (6a#9, 6b#27) `storage:audit/RoomAuditSink.kt`, `AuditDao.kt`, `AuditEntity.kt`,
+**F2. Audit emission** *(STANDARD_2_COMPLETE — 11 December 2026)* (6a#9, 6b#27) `storage:audit/RoomAuditSink.kt`, `AuditDao.kt`, `AuditEntity.kt`,
 `core:ports/AuditSinkPort.kt`. An event is written for every accepted request, metadata only. Validate against
-`audit-event.v1.json`; a test attempting to attach content, a token or a body must fail; `WriteFileArgs.toString()`
-masks content in pipeline logs (RTB-09, RTB-54). Include audit retention and clear (RTB-56). Tests: `AuditEventValidatorF2Test` (content, token and body are refused), `AuditEmitterF2Test`, `BridgeServiceAuditF2Test`, `RequestPipelineAuditF2Test`, `BridgeGraphAuditF2Test`, `RoomAuditSinkF2Test`; written, not yet run.
+`audit-event.v1.json`; `WriteFileArgs.toString()` masks content in pipeline logs (RTB-09, RTB-54); includes retention and clear (`RTB-56`). Verified by `AuditEventValidatorF2Test`, `AuditEmitterF2Test`, `BridgeServiceAuditF2Test`, `RequestPipelineAuditF2Test`, `BridgeGraphAuditF2Test`, `RoomAuditSinkF2Test`, `AuditViewModelTest`, and `AuditScreenTest`.
 
-**F3. Credential vault** *(STANDARD_1_IMPLEMENTED — 5 December 2026; device check and acceptance pending)* (`bridge/vault`). Keystore-backed GitHub token, relay-device
+**F3. Credential vault** *(STANDARD_2_COMPLETE_JVM — 11 December 2026; G5 hardware Keystore check pending)* (`bridge/vault`). Keystore-backed GitHub token, relay-device
 credential and session secrets. Acceptance: no secret in logs or plain storage.
 
-> **F3 status (4 December 2026): Standard 1 implemented; acceptance still pending.** The entry below said every file in
-> `bridge/vault` was a scaffold. That was stale: the module already implements Keystore-backed AES-256-GCM storage
-> (RTB-30, RTB-31), per-class credentials (RTB-04), and sanitized fail-closed errors. This pass audited the module
-> against [`docs/Coding Standards.md`](../Coding%20Standards.md) and closed the remaining Stage 1–3 gaps rather than
-> rebuilding it.
->
+> **F3 status (11 December 2026): Standard 2 complete on the JVM (`STANDARD_2_COMPLETE_JVM`); physical-device Keystore check stays open in `G5` (`IR-014`).**
 > - **Stage 1 (happy path).** `KeystoreCredentialVault` stores / generates / verifies / revokes per `CredentialClass`;
 >   the GitHub PAT is decrypted only inside `withGitHubToken`'s block. `LocalClientCredentialManager` issues an
 >   in-memory per-session bearer (RTB-07, RTB-23). `RelayDeviceCredentialManager` provisions and rotates the
@@ -723,51 +716,20 @@ credential and session secrets. Acceptance: no secret in logs or plain storage.
 >   (`AUTH_FAILED`); verification is class-scoped and constant-time; revoked classes verify false; `toString` never
 >   exposes a secret (RTB-54). `isProvisioned` checks ciphertext presence only and never decrypts. Tampered blobs
 >   are deleted and reported as `VaultBlobCorruptedException`.
->
-> - **Correction (5 December 2026).** Storing a credential would have failed on a device: the Keystore key requires
->   randomized encryption, so Android refuses an IV supplied by the caller, and `CipherBlobStore` supplied one. The
->   cipher now generates the IV. `CipherBlobStoreTest` reproduces the refusal with a substitute JCA provider. **Not
->   yet confirmed on a device or emulator**; that check stays open (G5).
->
-> Acceptance checks for F3 are Standard 2, Stage 5 work and are **not** fully closed by this pass beyond the unit
-> tests already present (`KeystoreCredentialVaultTest`, `CipherBlobStoreTest`, `SecretBufferTest`,
-> `LocalClientCredentialManagerTest`, `RelayDeviceCredentialManagerTest`).
+> - **Correction (5 December 2026).** `CipherBlobStore` lets the AES-GCM cipher generate its IV on `encrypt`, compatible with Android Keystore randomized encryption requirements.
+> - **Stage 4 & Stage 5 completion (11 December 2026):**
+>   - *Stage 4 (Thread Safety & Secret Hygiene):* `CipherBlobStore` serializes all file I/O (`store`, `load`, `delete`, `exists`, `aliases`) under an internal `ioLock`, preventing concurrent `.tmp` file races, and decodes UTF-8 via `CharBuffer` with `finally` wiping of decoded buffers; `LocalClientCredentialManager` synchronizes `issue`, `verify`, `revoke`, and `toString` and aligns `DUMMY` comparison length (43 chars); `KeystoreCredentialVault.generate` and `RelayDeviceCredentialManager.credentialVerifierOf` wipe transient char/byte buffers in `finally` without heap `String` copies; `KeystoreKeyProvider` maps `GeneralSecurityException` alongside `ProviderException` into `VaultKeyUnavailableException`.
+>   - *Stage 5 (JVM Acceptance Checks):* `KeystoreCredentialVaultTest`, `CipherBlobStoreTest`, `SecretBufferTest`, `LocalClientCredentialManagerTest`, and `RelayDeviceCredentialManagerTest` pass on the JVM, covering concurrent store/load/issue/verify/revoke, tampered transport decryption, and unavailable/locked Keystore `AUTH_FAILED` fail-closed paths. Physical-device Android Keystore hardware check stays tracked in `G5` (`IR-014`).
 
-> **F4 status (2 December 2026): Standard 1 implemented; acceptance still pending.** The entry below said every file in
-> `bridge/storage` was a scaffold. That was stale: the B11 pass (29 November 2026) and the S6 pass (2 December 2026)
-> already implemented the Room database, the DAOs, the audit sink, the request store and the DataStore-backed policy
-> store, and `BridgeGraph` binds them. This pass audited the module against
-> [`docs/Coding Standards.md`](../Coding%20Standards.md) and closed the gaps rather than rebuilding it.
->
-> - **Stage 3 (failure modes).** `RoomAuditSink` now checks every field against the bound declared in
->   `audit-event.v1.json` and `common.v1.json` before it writes, so file content, a token or a body cannot reach an
->   audit row through a metadata field; a storage failure, an unknown transport value or a closed database fails closed
->   with the new typed `AuditStorageException` instead of a raw SQLite error. `RoomRequestStore` already failed closed
->   on a corrupt row (`RequestStorageException`).
-> - **Stage 2 (state and data wired).** The audit and request records are real Room tables and the policy configuration
->   is a real DataStore file; `BridgeGraph` opens the database and the snapshot store and hands the same objects to the
->   request pipeline and the policy engine.
-> - **Retention and clear (`RTB-56`, owner default P8).** The audit retention window is 30 days by default and
->   configurable on the sink; `pruneExpired()` prunes and `clearAll()` empties the history at any time. The operator
->   action and the scheduling of the prune stay with F2 and F5.
-> - **Pinned dependencies.** Room `2.8.5` and DataStore `1.3.0` were checked against the Google Maven metadata on
->   2 December 2026 and are the latest stable releases, so the pin is unchanged.
-> - **One authoritative persistence contract.** The competing `storage` port (`storage.request.RequestStorePort` with
->   `RequestMetadata` and `RequestStatus`) is removed: it duplicated `core.ports.RequestStorePort`, and its `save()`
->   rewrote the canonical row with empty fields. The B9 pre-scaffold `OutcomeReconciler` now reads through the core
->   port.
-> - **Evidence.** `RoomAuditSinkTest` (Robolectric) covers the round trip across a close and reopen, the metadata bounds,
->   the retention prune, the clear, the bounded listing, a corrupt transport value, a closed database and the
->   metadata-only schema; `OutcomeReconcilerTest` covers the three reconciliation outcomes.
-> - **Gaps.** The F4 acceptance check is Standard 2, Stage 5 work and is not delivered by this pass. The Room DAOs are
->   still blocking calls behind `allowMainThreadQueries()`; moving them to `suspend` with an injected dispatcher is
->   Stage 4 work and would change the core port contract. A durable duplicate-record store (owner default P7, the 24 h
->   window `DV-RTB-DUPLICATE-WINDOW-S`) needs a schema version bump and a regenerated Room schema export, so it is
->   left to B8.
+> **F4 status (11 December 2026): Standard 2 complete (`STANDARD_2_COMPLETE`; Stages 4 and 5 of `docs/Coding Standards.md`).**
+> - **Stage 1–3 (Contract bounds & fail-closed storage).** `RoomAuditSink` checks every field against `audit-event.v1.json` and `common.v1.json` bounds before persistence and fails closed with `AuditStorageException` on storage failures, closed databases, or corrupt rows; `RoomRequestStore` fails closed with `RequestStorageException`.
+> - **Stage 2 & retention (`RTB-56`, owner default P8).** Room holds `audit_events` and `request_records` (schema v2), DataStore holds `policy_config.json`, and `BridgeGraph` binds them across the pipeline and policy engine. Default audit retention window is 30 days with `pruneExpired()` and `clearAll()`.
+> - **One authoritative persistence contract & pinned dependencies.** Room `2.8.5` and DataStore `1.3.0` remain pinned; `OutcomeReconciler` reads through `core.ports.RequestStorePort`.
+> - **Stage 4 & Stage 5 completion (11 December 2026 — `IR-014` F4 item closed):**
+>   - *Stage 4 (Non-Blocking & Cancellation Safety):* Removed `.allowMainThreadQueries()` from `BridgeDatabase.open(...)`. Converted `AuditDao` and `RoomAuditSink` (`record`, `probe`, `listRecent`, `pruneExpired`, `clearAll`) to `suspend` executing on injected `ioDispatcher` with mutating operations wrapped in `atomicStorageStep`. Genuine coroutine `CancellationException` propagates before exception wrapping while Room's internal `close()` `JobCancellationException` (when caller is active) maps cleanly to `AuditStorageException`. `BridgeGraph` startup retention pruning now runs off the main thread in `serviceScope.launch(ioDispatcher)`. Room schema v2 is unchanged (durable 24 h duplicate store remains tracked under `B8`).
+>   - *Stage 5 (Verification):* Verified by `RoomAuditSinkStage4F4Test`, `RoomAuditSinkTest`, `RoomAuditSinkF2Test`, `RoomRequestStoreTest`, `RoomRequestStoreStage4B11Test`, `RequestStoreContractB11Test`, `BridgeDatabaseMigrationTest`, `OutcomeReconcilerTest`, `AndroidPolicySnapshotStoreTest`, `PolicyDataStoreCorruptSnapshotTest`, and `BridgeGraphAuditF2Test`.
 
-**F4. Storage** *(STANDARD_1_IMPLEMENTED — 2 December 2026; acceptance pending)* (`bridge/storage`). Room for metadata-only audit and request records and
-DataStore for policy configuration, latest stable at implementation time, pinned (Room `2.8.5` and DataStore `1.3.0`,
-both verified as the latest stable release on 2 December 2026). B11 follows `RTB-D26`.
+**F4. Storage** *(STANDARD_2_COMPLETE — 11 December 2026)* (`bridge/storage`). Room for metadata-only audit and request records (`suspend` DAOs off main thread; no `.allowMainThreadQueries()`) and DataStore for policy configuration, pinned (Room `2.8.5` and DataStore `1.3.0`). B11 follows `RTB-D26`; `IR-014` F4 gap closed.
 
 **F5. Operator app** *(STANDARD_2_COMPLETE — 9 December 2026; Stages 4 and 5 of `docs/Coding Standards.md`; device/live hardware checks stay in G5)* (`app:ui`, `app:service`, `app:approval`, `app:di`). Credential and repository setup, task entry, plan
 review and approval, bootstrap status, copy URL or bearer, pairing confirmation, request approval with diff,

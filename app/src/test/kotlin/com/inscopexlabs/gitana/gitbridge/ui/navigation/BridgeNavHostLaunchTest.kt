@@ -59,8 +59,8 @@ class BridgeNavHostLaunchTest {
     }
 
     private class EmptyAudit : AuditHistoryPort {
-        override fun listRecent(limit: Int): List<AuditEvent> = emptyList()
-        override fun clearAll(): Int = 0
+        override suspend fun listRecent(limit: Int): List<AuditEvent> = emptyList()
+        override suspend fun clearAll(): Int = 0
         override fun failureCount(): Int = 0
     }
 

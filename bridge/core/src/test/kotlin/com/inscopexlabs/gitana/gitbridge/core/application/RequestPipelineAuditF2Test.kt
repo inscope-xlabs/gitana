@@ -37,11 +37,11 @@ class RequestPipelineAuditF2Test {
 
     private class Sink(var writeFails: Boolean = false, var probeFails: Boolean = false) : AuditSinkPort {
         val events = mutableListOf<AuditEvent>()
-        override fun record(event: AuditEvent) {
+        override suspend fun record(event: AuditEvent) {
             if (writeFails) throw IllegalStateException("disk full")
             events += event
         }
-        override fun probe() {
+        override suspend fun probe() {
             if (probeFails) throw IllegalStateException("closed")
         }
     }

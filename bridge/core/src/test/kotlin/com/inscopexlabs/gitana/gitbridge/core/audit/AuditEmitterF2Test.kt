@@ -17,6 +17,8 @@ import com.inscopexlabs.gitana.gitbridge.contracts.version.ContractVersion
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestPipeline.PipelineResult
 import com.inscopexlabs.gitana.gitbridge.core.ports.AuditSinkPort
 import com.inscopexlabs.gitana.gitbridge.core.ports.TestClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,7 +34,7 @@ class AuditEmitterF2Test {
 
     private class Collector : AuditSinkPort {
         val events = mutableListOf<AuditEvent>()
-        override fun record(event: AuditEvent) {
+        override suspend fun record(event: AuditEvent) {
             events += event
         }
     }
@@ -50,7 +52,7 @@ class AuditEmitterF2Test {
     )
 
     @Test
-    fun `a successful write is recorded with its commit, status category and transport`() {
+    fun `a successful write is recorded with its commit, status category and transport`() = runTest {
         val sink = Collector()
         emitter(sink).record(write(), PipelineResult.Success(ToolResult.FileWritten("docs/hello.md", sha)), "docs/hello.md")
 
@@ -70,7 +72,7 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `file content and the commit message never appear in the event`() {
+    fun `file content and the commit message never appear in the event`() = runTest {
         val sink = Collector()
         emitter(sink).record(write(), PipelineResult.Success(ToolResult.FileWritten("docs/hello.md", sha)), "docs/hello.md")
 
@@ -80,7 +82,7 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `a refusal, an expiry, a cancellation and an unknown outcome are each recorded`() {
+    fun `a refusal, an expiry, a cancellation and an unknown outcome are each recorded`() = runTest {
         val sink = Collector()
         val audit = emitter(sink)
         audit.record(write("req-f2-denied-1"), PipelineResult.Reject("no", ErrorCode.POLICY_DENIED), null)
@@ -97,7 +99,7 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `a provider failure records the status category and not the message`() {
+    fun `a provider failure records the status category and not the message`() = runTest {
         val sink = Collector()
         val error = BridgeError(
             code = ErrorCode.INTERNAL,
@@ -116,7 +118,7 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `a pull request number is recorded and not its title or body`() {
+    fun `a pull request number is recorded and not its title or body`() = runTest {
         val sink = Collector()
         val request = write("req-f2-pr-1").copy(
             operation = ToolOperation.CREATE_PULL_REQUEST,
@@ -131,7 +133,7 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `a repository or branch that breaks the schema is left out and the event is still written`() {
+    fun `a repository or branch that breaks the schema is left out and the event is still written`() = runTest {
         val sink = Collector()
         val request = write("req-f2-badname-1").copy(
             arguments = WriteFileArgs("not a repo", "docs/hello.md", secret, "bad branch name", "m"),
@@ -147,7 +149,7 @@ class AuditEmitterF2Test {
     private val capability = "cap_" + "A1b2C3d4E5f6G7h8I9j0K1"
     private val token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"
 
-    private fun record(request: RequestEnvelope, canonicalPath: String? = null): AuditEvent {
+    private suspend fun record(request: RequestEnvelope, canonicalPath: String? = null): AuditEvent {
         val sink = Collector()
         val audit = emitter(sink)
         audit.recordOrThrow(request, RequestState.SUCCEEDED, ToolResult.FileWritten("x", sha), null, canonicalPath)
@@ -156,14 +158,14 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `a word that merely contains cap_ is not a capability, so the path is kept`() {
+    fun `a word that merely contains cap_ is not a capability, so the path is kept`() = runTest {
         val path = "src/handicap_calculation_service_v2.kt"
 
         assertEquals(path, record(write(), path).path)
     }
 
     @Test
-    fun `a credential-shaped path or branch is left out and the write is still recorded`() {
+    fun `a credential-shaped path or branch is left out and the write is still recorded`() = runTest {
         val request = write().copy(
             arguments = WriteFileArgs("example-org/sandbox", "docs/$capability.md", secret, "task/$token", "m"),
         )
@@ -179,7 +181,7 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `a credential-shaped or malformed request id is replaced by a stable digest`() {
+    fun `a credential-shaped or malformed request id is replaced by a stable digest`() = runTest {
         for (requestId in listOf(capability, token, "short")) {
             val first = record(write(requestId))
             val again = record(write(requestId))
@@ -191,7 +193,7 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `an unusable commit id from the provider is left out and the event is still written`() {
+    fun `an unusable commit id from the provider is left out and the event is still written`() = runTest {
         val sink = Collector()
         emitter(sink).record(write(), PipelineResult.Success(ToolResult.FileWritten("docs/hello.md", "abc")), null)
 
@@ -199,9 +201,9 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `an event the sink cannot store is counted and never thrown`() {
+    fun `an event the sink cannot store is counted and never thrown`() = runTest {
         val failing = object : AuditSinkPort {
-            override fun record(event: AuditEvent) = throw IllegalStateException("disk full")
+            override suspend fun record(event: AuditEvent) = throw IllegalStateException("disk full")
         }
         val audit = AuditEmitter(ValidatingAuditSink(failing), clock)
 
@@ -212,7 +214,7 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `a refusal made before dispatch carries no upstream status category`() {
+    fun `a refusal made before dispatch carries no upstream status category`() = runTest {
         val sink = Collector()
         val error = BridgeError(
             code = ErrorCode.VALIDATION_FAILED,
@@ -228,7 +230,7 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `a declined approval and a timed out approval are told apart from a policy denial`() {
+    fun `a declined approval and a timed out approval are told apart from a policy denial`() = runTest {
         val sink = Collector()
         val audit = emitter(sink)
         audit.record(write("req-f2-declined"), PipelineResult.Reject("no", ErrorCode.APPROVAL_DECLINED), null)
@@ -239,9 +241,9 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `recordOrThrow lets a storage failure reach the caller and counts it`() {
+    fun `recordOrThrow lets a storage failure reach the caller and counts it`() = runTest {
         val failing = object : AuditSinkPort {
-            override fun record(event: AuditEvent) = throw IllegalStateException("disk full")
+            override suspend fun record(event: AuditEvent) = throw IllegalStateException("disk full")
         }
         val audit = AuditEmitter(ValidatingAuditSink(failing), clock)
 
@@ -255,10 +257,10 @@ class AuditEmitterF2Test {
     }
 
     @Test
-    fun `probe reports an unavailable sink and counts it`() {
+    fun `probe reports an unavailable sink and counts it`() = runTest {
         val failing = object : AuditSinkPort {
-            override fun record(event: AuditEvent) = Unit
-            override fun probe() = throw IllegalStateException("closed")
+            override suspend fun record(event: AuditEvent) = Unit
+            override suspend fun probe() = throw IllegalStateException("closed")
         }
         val audit = AuditEmitter(ValidatingAuditSink(failing), clock)
 
@@ -268,5 +270,31 @@ class AuditEmitterF2Test {
         } catch (expected: IllegalStateException) {
             assertEquals(1, audit.failureCount)
         }
+    }
+
+    @Test
+    fun `coroutine cancellation propagates from record, recordOrThrow, and probe without counting as a storage failure`() = runTest {
+        val cancelling = object : AuditSinkPort {
+            override suspend fun record(event: AuditEvent): Unit = throw CancellationException("cancelled write")
+            override suspend fun probe(): Unit = throw CancellationException("cancelled probe")
+        }
+        val audit = AuditEmitter(ValidatingAuditSink(cancelling), clock)
+
+        try {
+            audit.record(write(), RequestState.SUCCEEDED, ToolResult.FileWritten("docs/hello.md", sha), null, "docs/hello.md")
+            org.junit.Assert.fail("Expected CancellationException to propagate")
+        } catch (_: CancellationException) {
+        }
+        try {
+            audit.recordOrThrow(write(), RequestState.SUCCEEDED, ToolResult.FileWritten("docs/hello.md", sha), null, "docs/hello.md")
+            org.junit.Assert.fail("Expected CancellationException to propagate")
+        } catch (_: CancellationException) {
+        }
+        try {
+            audit.probe()
+            org.junit.Assert.fail("Expected CancellationException to propagate")
+        } catch (_: CancellationException) {
+        }
+        assertEquals(0, audit.failureCount)
     }
 }

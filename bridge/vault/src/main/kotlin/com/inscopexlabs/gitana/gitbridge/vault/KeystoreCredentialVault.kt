@@ -21,6 +21,11 @@ import java.security.SecureRandom
  *                       sanitized [BridgeException]; verification compares in constant
  *                       time against only the credential's own class; revoked classes
  *                       verify as false; `toString` never exposes any credential.
+ * Standard 2 – Stage 4: no owned scopes or static singletons; temporary char/byte arrays are
+ *                       wiped in `finally` blocks across both normal and error paths; delegates
+ *                       synchronized blob access to [CipherBlobStore].
+ * Standard 2 – Stage 5: constructor-injected [CipherBlobStore] and [SecureRandom] behind
+ *                       [CredentialStorePort].
  *
  * Session classes ([CredentialClass.SESSION_KEY], [CredentialClass.TASK_SESSION]) may be
  * generated here for issuance, but per A10/RTB-07 live session state stays in memory and
@@ -52,8 +57,12 @@ class KeystoreCredentialVault(
         val bytes = ByteArray(lengthBytes).also { secureRandom.nextBytes(it) }
         val chars = generatedChars(bytes)
         bytes.fill(0)
-        blobs.store(aliasOf(credentialClass), chars)
-        return SecretBuffer(chars).also { chars.fill('\u0000') }
+        return try {
+            blobs.store(aliasOf(credentialClass), chars)
+            SecretBuffer(chars)
+        } finally {
+            chars.fill('\u0000')
+        }
     }
 
     /**

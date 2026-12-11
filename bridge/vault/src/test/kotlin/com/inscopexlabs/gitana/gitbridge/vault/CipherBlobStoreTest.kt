@@ -8,6 +8,8 @@ import java.security.Provider
 import java.security.SecureRandom
 import java.security.Security
 import java.security.spec.AlgorithmParameterSpec
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.CipherSpi
@@ -180,6 +182,43 @@ class CipherBlobStoreTest {
             assertTrue("the substitute cipher was not used", RejectsCallerIvCipher.encryptions.get() > 0)
         } finally {
             Security.removeProvider(provider.name)
+        }
+    }
+
+    @Test
+    fun `concurrent store, load, and exists calls serialize cleanly without corrupting blobs`() {
+        val store = newStore()
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val tasks = (1..24).map { idx ->
+                Callable {
+                    val value = "pat-secret-$idx"
+                    store.store("GITHUB_PAT", value.toCharArray())
+                    assertTrue(store.exists("GITHUB_PAT"))
+                    val loaded = store.load("GITHUB_PAT")
+                    assertNotNull(loaded)
+                    loaded!!.use { chars -> assertTrue(String(chars).startsWith("pat-secret-")) }
+                }
+            }
+            pool.invokeAll(tasks).forEach { it.get() }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `key provider failure fails closed with VaultKeyUnavailableException without writing plaintext`() {
+        val failingProvider = object : VaultKeyProvider {
+            override fun getOrCreateKey(): javax.crypto.SecretKey =
+                throw VaultKeyUnavailableException("Keystore unavailable", SecurityException("locked"))
+        }
+        val dir = temporaryFolder.newFolder("vault-fail")
+        val store = CipherBlobStore(failingProvider, dir)
+        try {
+            store.store("GITHUB_PAT", "secret-token".toCharArray())
+            throw AssertionError("Expected VaultKeyUnavailableException")
+        } catch (_: VaultKeyUnavailableException) {
+            assertFalse(store.exists("GITHUB_PAT"))
         }
     }
 }

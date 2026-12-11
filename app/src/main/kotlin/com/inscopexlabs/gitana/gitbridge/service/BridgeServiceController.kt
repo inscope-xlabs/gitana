@@ -7,6 +7,7 @@ import com.inscopexlabs.gitana.gitbridge.relay.RelayConfig
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConfigValidation
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConnectionManager
 import com.inscopexlabs.gitana.gitbridge.relay.RelayConnectionState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -36,7 +37,7 @@ class BridgeServiceController(
     private val isRelayCredentialProvisioned: () -> Boolean,
     private val networkMonitor: NetworkMonitor?,
     private val expireSessionsDue: () -> Int,
-    private val pruneExpiredAudit: () -> Int = { 0 },
+    private val pruneExpiredAudit: suspend () -> Int = { 0 },
     private val expiryTickMillis: Long = DEFAULT_EXPIRY_TICK_MILLIS,
 ) {
     private val running = AtomicBoolean(false)
@@ -92,8 +93,18 @@ class BridgeServiceController(
         jobs += scope.launch {
             while (isActive) {
                 delay(expiryTickMillis)
-                runCatching { expireSessionsDue() }
-                runCatching { pruneExpiredAudit() }
+                try {
+                    expireSessionsDue()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
+                try {
+                    pruneExpiredAudit()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
             }
         }
         observerJobs = jobs

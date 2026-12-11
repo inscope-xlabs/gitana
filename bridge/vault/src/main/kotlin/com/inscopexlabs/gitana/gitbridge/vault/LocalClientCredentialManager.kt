@@ -13,10 +13,16 @@ import java.security.SecureRandom
  * Standard 1 – Stage 3: verification is constant-time and per class only; a revoked or
  *                       absent bearer verifies as false with comparable timing;
  *                       `toString` never exposes the bearer.
+ * Standard 2 – Stage 4: all reads, rotations, and revocations of the in-memory bearer synchronize
+ *                       under an internal lock so concurrent Ktor handlers never observe a
+ *                       half-wiped array.
+ * Standard 2 – Stage 5: pure JVM manager with constructor-injected [SecureRandom].
  */
 class LocalClientCredentialManager(
     private val random: SecureRandom = SecureRandom(),
 ) {
+
+    private val lock = Any()
 
     /** Owned by this manager; wiped on rotate and revoke. Never persisted. */
     private var bearer: CharArray? = null
@@ -40,27 +46,30 @@ class LocalClientCredentialManager(
         val bytes = ByteArray(GENERATED_BYTES).also { random.nextBytes(it) }
         val chars = KeystoreCredentialVault.generatedChars(bytes)
         bytes.fill(0)
-        wipeBearer()
-        bearer = chars
-        this.scope = scope.trim()
-        return SecretBuffer(chars)
+        return synchronized(lock) {
+            wipeBearer()
+            bearer = chars
+            this.scope = scope.trim()
+            SecretBuffer(chars)
+        }
     }
 
     /** Constant-time check of a presented bearer against the issued one only. */
-    fun verify(presented: CharArray): Boolean {
-        val current = bearer ?: return againstDummy(presented)
-        return SecretBuffer.constantTimeEquals(current, presented)
+    fun verify(presented: CharArray): Boolean = synchronized(lock) {
+        val current = bearer ?: return@synchronized againstDummy(presented)
+        SecretBuffer.constantTimeEquals(current, presented)
     }
 
     /** Wipes the issued bearer; verification fails closed afterwards. */
-    fun revoke() {
+    fun revoke() = synchronized(lock) {
         wipeBearer()
         scope = null
     }
 
     /** Masked on purpose: never returns or logs the bearer (RTB-54). */
-    override fun toString(): String =
+    override fun toString(): String = synchronized(lock) {
         "LocalClientCredentialManager(scope=${scope ?: "none"}, issued=${bearer != null})"
+    }
 
     private fun wipeBearer() {
         bearer?.fill('\u0000')
@@ -72,6 +81,7 @@ class LocalClientCredentialManager(
 
     companion object {
         const val GENERATED_BYTES = 32
-        private val DUMMY = CharArray(GENERATED_BYTES)
+        private const val GENERATED_BASE64URL_CHARS = 43
+        private val DUMMY = CharArray(GENERATED_BASE64URL_CHARS)
     }
 }

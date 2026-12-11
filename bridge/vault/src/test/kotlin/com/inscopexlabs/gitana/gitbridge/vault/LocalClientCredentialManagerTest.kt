@@ -8,6 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 class LocalClientCredentialManagerTest {
 
@@ -91,5 +93,27 @@ class LocalClientCredentialManagerTest {
         val manager = newManager()
         val bearer = manager.issue("session-1").use { it.copyOf() }
         assertFalse(manager.toString().contains(bearer.concatToString()))
+    }
+
+    @Test
+    fun `concurrent issue, verify, and revoke calls never corrupt bearer state`() {
+        val manager = newManager()
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val tasks = (1..40).map { i ->
+                Callable {
+                    if (i % 5 == 0) {
+                        manager.revoke()
+                    } else {
+                        val issued = manager.issue("session-$i").use { it.copyOf() }
+                        manager.verify(issued)
+                        assertFalse(manager.verify("wrong-bearer-value-xxxxxxxxxxxxxxxxxxxxxxxxxxx".toCharArray()))
+                    }
+                }
+            }
+            pool.invokeAll(tasks).forEach { it.get() }
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }

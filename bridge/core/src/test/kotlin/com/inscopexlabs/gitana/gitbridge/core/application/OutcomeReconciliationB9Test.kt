@@ -730,7 +730,7 @@ class OutcomeReconciliationB9Test {
             val dispatchCalls = AtomicInteger(0)
             val auditEvents = mutableListOf<AuditEvent>()
             val auditSink = object : AuditSinkPort {
-                override fun record(event: AuditEvent) {
+                override suspend fun record(event: AuditEvent) {
                     auditEvents += event
                 }
             }

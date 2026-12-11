@@ -16,6 +16,9 @@ import java.util.Base64
  * Standard 1 – Stage 3: rotation is atomic (the new secret replaces the old in one
  *                       store); revocation removes the ciphertext, after which the
  *                       class verifies false; `toString` never exposes the secret.
+ * Standard 2 – Stage 4: no owned scopes or main-thread stalls; temporary char/UTF-8 buffers are
+ *                       wiped in `finally` blocks during verifier derivation.
+ * Standard 2 – Stage 5: constructor-injected [KeystoreCredentialVault] and [SecureRandom].
  */
 class RelayDeviceCredentialManager(
     private val vault: KeystoreCredentialVault,
@@ -80,9 +83,18 @@ class RelayDeviceCredentialManager(
          * Must match `credentialVerifier` in `relay/worker/src/registry.ts`.
          */
         fun credentialVerifierOf(credentialChars: CharArray): String {
-            val utf8 = String(credentialChars).toByteArray(Charsets.UTF_8)
-            val digest = MessageDigest.getInstance("SHA-256").digest(utf8)
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+            val byteBuffer = Charsets.UTF_8.encode(java.nio.CharBuffer.wrap(credentialChars))
+            val utf8 = ByteArray(byteBuffer.remaining())
+            byteBuffer.get(utf8)
+            if (byteBuffer.hasArray()) {
+                byteBuffer.array().fill(0)
+            }
+            return try {
+                val digest = MessageDigest.getInstance("SHA-256").digest(utf8)
+                Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+            } finally {
+                utf8.fill(0)
+            }
         }
     }
 }

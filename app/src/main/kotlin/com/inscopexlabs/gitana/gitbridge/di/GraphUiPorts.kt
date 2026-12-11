@@ -57,9 +57,14 @@ class GraphSetupPort(private val graph: BridgeGraph) : SetupPort {
         graph.recordChannelQualification(applicationId, plan, mode, observations)
 }
 
-/** The audit screen's port, over the graph's Room sink and emitter (plan tasks F2, F5). */
+/**
+ * The audit screen's port, over the graph's Room sink and emitter (plan tasks F2, F5).
+ *
+ * Standard 2 – Stage 4: delegates history reads/clears via suspending DAO operations off main thread.
+ * Standard 2 – Stage 5: narrows the UI/ViewModel contract to [AuditHistoryPort].
+ */
 class GraphAuditPort(private val graph: BridgeGraph) : AuditHistoryPort {
-    override fun listRecent(limit: Int): List<AuditEvent> = graph.roomAuditSink.listRecent(limit)
-    override fun clearAll(): Int = graph.clearAudit()
+    override suspend fun listRecent(limit: Int): List<AuditEvent> = graph.roomAuditSink.listRecent(limit)
+    override suspend fun clearAll(): Int = graph.clearAudit()
     override fun failureCount(): Int = graph.auditEmitter.failureCount
 }

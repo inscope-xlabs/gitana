@@ -852,15 +852,16 @@ class BridgeService(
         val result = reconciler.reconcile(requestId)
         // The read-back has resolved: keep the replay cache, audit trail, and principal table in step
         // even if the caller has gone.
-        val record = withContext(NonCancellable) {
-            runCatching { requestStore.find(requestId) }.getOrNull()
+        val (record, resolved) = withContext(NonCancellable) {
+            val found = runCatching { requestStore.find(requestId) }.getOrNull()
+            syncDuplicateOutcomeAfterReconciliation(requestId, result, found?.fingerprint)
+            auditDeferredReconciliation(requestId, found, result)
+            found to result
         }
-        syncDuplicateOutcomeAfterReconciliation(requestId, result, record?.fingerprint)
-        auditDeferredReconciliation(requestId, record, result)
-        return result
+        return resolved
     }
 
-    private fun auditDeferredReconciliation(
+    private suspend fun auditDeferredReconciliation(
         requestId: String,
         record: RequestRecord?,
         result: ReconciliationResult,
@@ -892,7 +893,7 @@ class BridgeService(
     }
 
     /** Writes the audit event for [request]; a failure to audit never changes its outcome. */
-    private fun auditRequest(
+    private suspend fun auditRequest(
         request: RequestEnvelope,
         state: RequestState,
         result: ToolResult?,
@@ -904,7 +905,7 @@ class BridgeService(
     }
 
     /** Audits a cancellation made by [cancel] or [cancelUndispatched], which hold no envelope. */
-    private fun auditCancelled(record: RequestRecord) {
+    private suspend fun auditCancelled(record: RequestRecord) {
         val emitter = audit ?: return
         val principal = principals.remove(record.requestId)
         if (principal == null) {
@@ -1142,7 +1143,10 @@ class BridgeService(
                     runCatching { duplicateDetector.releaseBeforeDispatch(record.requestId, record.fingerprint) }
                 }
             }
-            records.map { it.requestId }.also { records.forEach(::auditCancelled) }
+            for (record in records) {
+                auditCancelled(record)
+            }
+            records.map { it.requestId }
         }
         // Ends the wait for approval, or the work that follows it.
         cancelled.forEach { jobs[it]?.cancel() }

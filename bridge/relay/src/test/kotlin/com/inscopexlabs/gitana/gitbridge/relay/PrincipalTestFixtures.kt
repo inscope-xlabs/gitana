@@ -243,7 +243,7 @@ internal object PrincipalTestFixtures {
         }
 
         private val auditSinkPort = object : AuditSinkPort {
-            override fun record(event: AuditEvent) {
+            override suspend fun record(event: AuditEvent) {
                 auditEvents += event
             }
         }

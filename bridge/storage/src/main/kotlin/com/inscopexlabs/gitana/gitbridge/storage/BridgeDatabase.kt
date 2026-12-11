@@ -16,6 +16,12 @@ import com.inscopexlabs.gitana.gitbridge.storage.request.RequestRecordEntity
  *
  * Intentionally omits any destructive migration fallback so unrecognized schemas or corrupt
  * migrations fail closed rather than silently resetting persisted state.
+ *
+ * Standard 2 – Stage 4: Main-thread queries are prohibited (`allowMainThreadQueries()` removed,
+ *                       `IR-014`); all request and audit DAOs run asynchronously via `suspend`
+ *                       and injected IO dispatchers (`RoomRequestStore`, `RoomAuditSink`).
+ * Standard 2 – Stage 5: Opened with an explicit context and database name so unit/Robolectric
+ *                       tests isolate databases cleanly.
  */
 @Database(
     entities = [
@@ -62,9 +68,6 @@ abstract class BridgeDatabase : RoomDatabase() {
             name,
         )
             .addMigrations(MIGRATION_1_2)
-            // Still needed by the blocking audit DAO (F2/F4). Request storage does not rely on it:
-            // RoomRequestStore moves every query to its IO dispatcher (B11, Standard 2).
-            .allowMainThreadQueries()
             .build()
     }
 }

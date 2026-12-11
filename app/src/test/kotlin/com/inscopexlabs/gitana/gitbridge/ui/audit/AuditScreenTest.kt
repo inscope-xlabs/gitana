@@ -48,8 +48,8 @@ class AuditScreenTest {
         )
         var failures = 3
 
-        override fun listRecent(limit: Int): List<AuditEvent> = items.toList()
-        override fun clearAll(): Int {
+        override suspend fun listRecent(limit: Int): List<AuditEvent> = items.toList()
+        override suspend fun clearAll(): Int {
             val count = items.size
             items.clear()
             return count

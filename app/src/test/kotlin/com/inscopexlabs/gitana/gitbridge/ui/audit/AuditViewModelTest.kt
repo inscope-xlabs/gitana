@@ -39,12 +39,12 @@ class AuditViewModelTest {
         var throwOnList: Exception? = null
         var throwOnClear: Exception? = null
 
-        override fun listRecent(limit: Int): List<AuditEvent> {
+        override suspend fun listRecent(limit: Int): List<AuditEvent> {
             throwOnList?.let { throw it }
             return stored.take(limit)
         }
 
-        override fun clearAll(): Int {
+        override suspend fun clearAll(): Int {
             throwOnClear?.let { throw it }
             val count = stored.size
             stored.clear()

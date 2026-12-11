@@ -28,7 +28,7 @@ this register records what is known to be missing, deviating or unfinished.
 | [IR-011](#ir-011-limits-of-the-relay-navigation-adapter) | Limits of the relay navigation adapter | E, G1, G2 | Outstanding work | Open | 5 December 2026 |
 | [IR-012](#ir-012-the-approval-of-o5-and-o6-is-recorded-inconsistently) | The approval of O5 and O6 is recorded inconsistently | A11, E | Outstanding work | Open | 5 December 2026 |
 | [IR-013](#ir-013-saved-resource-limits-are-not-applied) | Saved resource limits are not applied | F1 | Defect | Closed | 5 December 2026 |
-| [IR-014](#ir-014-phase-f-work-still-open) | Phase F work still open (F5 line diff closed 9 December 2026; F3 device check & F4 suspending DAO open) | F3, F4 | Outstanding work | Open | 5 December 2026 |
+| [IR-014](#ir-014-phase-f-work-still-open) | Phase F work still open (F5 line diff closed 9 December 2026; F4 suspending DAO closed 11 December 2026; F3 G5 device Keystore check open) | F3 | Outstanding work | Open | 5 December 2026 |
 
 ## Entries
 
@@ -212,10 +212,15 @@ this register records what is known to be missing, deviating or unfinished.
   `ApprovalCoordinator.kt`, `BridgeGraph.kt`, and `ApprovalsScreen.kt` now read the target branch file baseline and
   display a real unified line difference (`+added / -removed` metrics and semantic diff hunks, degrading safely to the
   submitted content preview when unavailable without blocking approval), verified by `ApprovalCoordinatorB6Test` and
-  `ApprovalsScreenTest`. Remaining items are outside F5: the F3 encryption fix has not been confirmed on a device or
-  emulator (`G5`, because JVM tests cannot use Android Keystore), and the audit screen's port / Room DAO remain
-  blocking behind `allowMainThreadQueries()` for `F4` Standard 2 assessment.
-- **Impact:** F3 and F4 still have non-F5 acceptance items open.
-- **Proposed path:** store and read a token on a device (`G5`), and make the audit port suspending in the F4 Standard 2 pass.
+  `ApprovalsScreenTest`. **F4 suspending DAO closed (11 December 2026):** `.allowMainThreadQueries()` was removed from
+  `BridgeDatabase.open(...)`, `AuditDao`, `RoomAuditSink`, `AuditSinkPort`, `ValidatingAuditSink`, `AuditEmitter`,
+  `GraphAuditPort`, and `AuditHistoryPort` were converted to `suspend` on injected `ioDispatcher` with explicit
+  `CancellationException` propagation and off-main startup pruning in `BridgeGraph`, verified across `bridge:core`,
+  `bridge:storage`, and `app` tests (`RoomAuditSinkStage4F4Test`, `RoomRequestStoreStage4B11Test`,
+  `RequestStoreContractB11Test`, `BridgeGraphAuditF2Test`, `AuditViewModelTest`, `AuditScreenTest`). Remaining item is
+  outside JVM verification: the F3 Keystore hardware encryption fix has not yet been confirmed on a physical device or
+  emulator (`G5`, because JVM/Robolectric tests cannot exercise hardware Android Keystore).
+- **Impact:** F3 hardware Keystore verification still waits on a physical device or emulator (`G5`).
+- **Proposed path:** store and read a token through Android Keystore on a physical device during `G5`.
 - **Decision needed:** who runs the device check.
-- **Closes when:** each remaining F3/F4 point is done and recorded in the plan.
+- **Closes when:** the F3 device Keystore check passes during `G5` and is recorded in the plan.

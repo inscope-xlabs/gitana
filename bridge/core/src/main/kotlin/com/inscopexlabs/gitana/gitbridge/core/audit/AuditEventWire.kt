@@ -8,6 +8,9 @@ import java.time.Instant
  *
  * Absent optional fields are left out, as the schema has no null. A test compares these keys with
  * the schema's `properties`, so the Kotlin type and the schema cannot drift apart.
+ *
+ * Standard 2 – Stage 4: stateless pure mapping with zero shared mutable state.
+ * Standard 2 – Stage 5: pure JVM utility verified directly against JSON schema (`AuditEventValidatorF2Test`).
  */
 object AuditEventWire {
 

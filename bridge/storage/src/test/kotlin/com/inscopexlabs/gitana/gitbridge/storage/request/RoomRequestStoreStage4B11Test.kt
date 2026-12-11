@@ -9,14 +9,10 @@ import com.inscopexlabs.gitana.gitbridge.core.ports.RequestRecord
 import com.inscopexlabs.gitana.gitbridge.core.ports.RequestStorageException
 import com.inscopexlabs.gitana.gitbridge.storage.BridgeDatabase
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,12 +21,13 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 
 /** Standard 2 evidence for [RoomRequestStore]: dispatcher confinement, cancellation, failure mapping. */
-@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class RoomRequestStoreStage4B11Test {
@@ -66,34 +63,51 @@ class RoomRequestStoreStage4B11Test {
     }
 
     @Test
-    fun `a write already started commits and reports success to a cancelled caller`() = runTest {
+    fun `a write already started commits and reports success to a cancelled caller`() = runBlocking<Unit> {
         val database = BridgeDatabase.open(context(), "b11_cancel_${System.nanoTime()}.db")
+        val executor = Executors.newSingleThreadExecutor()
+        val io = executor.asCoroutineDispatcher()
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val gatedDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                io.dispatch(context) {
+                    started.countDown()
+                    gate.await()
+                    block.run()
+                }
+            }
+        }
         try {
-            val store = RoomRequestStore(database, StandardTestDispatcher(testScheduler))
+            val store = RoomRequestStore(database, gatedDispatcher)
             var inserted: Boolean? = null
             var continued = false
-            val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+            val job = launch(Dispatchers.Default) {
                 inserted = store.insert(record("in-flight"))
                 yield()
                 continued = true
             }
 
+            assertTrue(started.await(5, TimeUnit.SECONDS))
             job.cancel()
-            advanceUntilIdle()
+            gate.countDown()
+            job.join()
 
             assertEquals(true, inserted)
             assertFalse(continued)
             assertEquals(RequestState.RECEIVED, store.find("in-flight")?.state)
         } finally {
+            gate.countDown()
             database.close()
+            io.close()
         }
     }
 
     @Test
-    fun `a corrupt stored error fails closed`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a corrupt stored error fails closed`() = runBlocking<Unit> {
         val database = BridgeDatabase.open(context(), "b11_bad_error_${System.nanoTime()}.db")
         try {
-            val store = RoomRequestStore(database, UnconfinedTestDispatcher(testScheduler))
+            val store = RoomRequestStore(database)
             store.insert(record("bad-error"))
             database.openHelper.writableDatabase.execSQL(
                 "UPDATE request_records SET terminalErrorCode = 'NOT_A_CODE' WHERE requestId = 'bad-error'",

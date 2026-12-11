@@ -155,21 +155,28 @@ class BridgeGraph(
     /** Metadata-only Room database for request lifecycle records and audit history (`RTB-07`). */
     val database: BridgeDatabase = BridgeDatabase.open(appContext)
     val requestStore: RoomRequestStore = RoomRequestStore(database, ioDispatcher)
-    val roomAuditSink: RoomAuditSink = RoomAuditSink(database.auditDao(), clock)
+    val roomAuditSink: RoomAuditSink = RoomAuditSink(database.auditDao(), clock, ioDispatcher = ioDispatcher)
 
     /**
      * Audit emission (F2). Every event passes [ValidatingAuditSink] before the Room sink stores it, so
      * content, a token or a body cannot be written (RTB-09, RTB-54). Retention is 30 days (plan P8,
-     * RTB-56); expired events are removed when the graph is built, and [clearAudit] removes all.
+     * RTB-56); expired events are removed asynchronously when the graph is built, and [clearAudit] removes all.
      */
     val auditEmitter: AuditEmitter = AuditEmitter(ValidatingAuditSink(roomAuditSink), clock)
 
     init {
-        runCatching { roomAuditSink.pruneExpired() }
+        serviceScope.launch(ioDispatcher) {
+            try {
+                roomAuditSink.pruneExpired()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 
     /** The operator's "clear audit" action (RTB-56). Returns how many events were removed. */
-    fun clearAudit(): Int = roomAuditSink.clearAll()
+    suspend fun clearAudit(): Int = roomAuditSink.clearAll()
 
     /** Durable DataStore-backed policy store (`RTB-07`, `Q30`); defaults fail-closed until loaded. */
     private val policySnapshotStore: AndroidPolicySnapshotStore = AndroidPolicySnapshotStore.create(appContext, ioDispatcher = ioDispatcher)
@@ -643,7 +650,15 @@ class BridgeGraph(
         isRelayCredentialProvisioned = { relayDeviceCredentialManager.isProvisioned() },
         networkMonitor = networkMonitor,
         expireSessionsDue = { sessionService.expireDue() },
-        pruneExpiredAudit = { runCatching { roomAuditSink.pruneExpired() }.getOrDefault(0) },
+        pruneExpiredAudit = {
+            try {
+                roomAuditSink.pruneExpired()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                0
+            }
+        },
     )
 
     val selfTestRunner: SelfTestRunner = SelfTestRunner(
