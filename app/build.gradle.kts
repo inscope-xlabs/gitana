@@ -13,6 +13,14 @@ val appVersionCode: Int = providers.environmentVariable("VERSION_CODE")
   .orElse(providers.provider { ((System.currentTimeMillis() / 1000L - 1_735_689_600L) / 60L).toInt() })
   .get()
 
+// Debug builds are named 0.1.0-debug.<counter>. CI passes DEBUG_BUILD_NUMBER (the workflow's run
+// number, which rises by one on every run); a local or AI Studio build without it is named
+// 0.1.0-debug.local.
+val debugBuildNumber: String = providers.environmentVariable("DEBUG_BUILD_NUMBER")
+  .map { it.trim() }
+  .orElse("local")
+  .get()
+
 android {
   namespace = "com.inscopexlabs.gitana.gitbridge"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -53,6 +61,7 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      versionNameSuffix = "-debug.$debugBuildNumber"
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
