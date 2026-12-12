@@ -15,21 +15,26 @@ import org.junit.Test
  */
 class GitHubDeliveryBranchCommitterTest {
 
+    private val repo = RepositoryRef("acme", "widgets")
+    private val otherRepo = RepositoryRef("globex", "gadgets")
     private val taskId = "task-k9m2p4q7x1"
     private val branch = V31.deliveryBranch(taskId)
     private val baseSha = "d444444444444444444444444444444444444444"
 
     private val fake = FakeGitHubPort()
     private val journal = InMemoryOperationJournal()
-    private val binding = RepositoryBinding().apply { bind(RepositoryRef("acme", "widgets")) }
     private val committer = GitHubDeliveryBranchCommitter(
         gitHub = fake,
         journal = journal,
-        repository = binding,
     )
 
-    private suspend fun commit(baseSha: String = this.baseSha, operationId: String = "delivery-op-1") =
+    private suspend fun commit(
+        repository: RepositoryRef = repo,
+        baseSha: String = this.baseSha,
+        operationId: String = "delivery-op-1",
+    ) =
         committer.commit(
+            repository = repository,
             taskId = taskId,
             branch = branch,
             baseSha = baseSha,
@@ -82,6 +87,7 @@ class GitHubDeliveryBranchCommitterTest {
     @Test
     fun `the deleted paths are removed from the delivery branch`() = runTest {
         committer.commit(
+            repository = repo,
             taskId = taskId,
             branch = branch,
             baseSha = baseSha,
@@ -93,5 +99,41 @@ class GitHubDeliveryBranchCommitterTest {
         )
 
         assertNull(fake.files[branch + "|docs/readme.md"])
+    }
+
+    @Test
+    fun `one committer materializes delivery branches on distinct repositories independently`() = runTest {
+        val isolated = FakeGitHubPort(isolateRepositories = true)
+        val isolatedCommitter = GitHubDeliveryBranchCommitter(
+            gitHub = isolated,
+            journal = InMemoryOperationJournal(),
+        )
+        val shaA = isolatedCommitter.commit(
+            repository = repo,
+            taskId = taskId,
+            branch = branch,
+            baseSha = baseSha,
+            baseTree = emptyMap(),
+            files = mapOf("src/A.kt" to "class A\n".toByteArray(Charsets.UTF_8)),
+            deletedPaths = emptyList(),
+            message = "Deliver A",
+            operationId = "delivery-a",
+        )
+        val shaB = isolatedCommitter.commit(
+            repository = otherRepo,
+            taskId = "task-z1y2x3w4v5",
+            branch = V31.deliveryBranch("task-z1y2x3w4v5"),
+            baseSha = baseSha,
+            baseTree = emptyMap(),
+            files = mapOf("src/B.kt" to "class B\n".toByteArray(Charsets.UTF_8)),
+            deletedPaths = emptyList(),
+            message = "Deliver B",
+            operationId = "delivery-b",
+        )
+
+        assertEquals(shaA, isolated.branchHead(repo, branch))
+        assertEquals(shaB, isolated.branchHead(otherRepo, V31.deliveryBranch("task-z1y2x3w4v5")))
+        assertNull(isolated.branchHead(otherRepo, branch))
+        assertNull(isolated.branchHead(repo, V31.deliveryBranch("task-z1y2x3w4v5")))
     }
 }

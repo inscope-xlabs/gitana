@@ -5,6 +5,7 @@ import com.inscopexlabs.gitana.bbranch.contract.JsonValue
 import com.inscopexlabs.gitana.bbranch.contract.jsonObject
 import com.inscopexlabs.gitana.bbranch.delivery.patch.ParsedPatch
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchChangeKind
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.v31.contract.Btc12Contract
 import com.inscopexlabs.gitana.bbranch.v31.patch.InMemoryPatchApplier
 import com.inscopexlabs.gitana.bbranch.v31.records.TaskBaselineRecord
@@ -35,8 +36,8 @@ data class TaskHead(val sha: String, val tree: Map<String, ByteArray>)
  */
 interface TaskHeadReader {
 
-    /** The head of the branch of the task. */
-    suspend fun head(taskId: String): TaskHead
+    /** The head of the branch of the task in [repository]. */
+    suspend fun head(repository: RepositoryRef, taskId: String): TaskHead
 }
 
 /**
@@ -51,6 +52,7 @@ interface TransferCommitter {
     /**
      * Commits the content of a transfer.
      *
+     * @param repository the repository that owns the task.
      * @param taskId the task that the transfer belongs to.
      * @param files the content that the transfer writes.
      * @param deletedPaths the paths that the transfer removes.
@@ -60,6 +62,7 @@ interface TransferCommitter {
      * @return the identifier of the commit.
      */
     suspend fun commit(
+        repository: RepositoryRef,
         taskId: String,
         files: Map<String, ByteArray>,
         deletedPaths: List<String>,
@@ -184,6 +187,22 @@ class TransferExecutor(
      * @return how the transfer ended.
      */
     suspend fun transfer(input: TransferInput): TransferOutcome {
+        val repository = runCatching { RepositoryRef.parse(input.baseline.repository) }.getOrElse { error ->
+            return TransferOutcome(
+                status = TransferStatus.REFUSED,
+                failures = listOf(
+                    TransferFailure(
+                        TransferGate.T1,
+                        "REPOSITORY_INVALID",
+                        error.message ?: "The baseline repository is missing or malformed.",
+                    ),
+                ),
+                conflicts = emptyList(),
+                record = null,
+                tree = emptyMap(),
+                evidence = emptyMap(),
+            )
+        }
         if (!lock.tryAcquire(input.taskId, input.holder, input.at)) {
             return TransferOutcome(
                 status = TransferStatus.REFUSED,
@@ -201,7 +220,7 @@ class TransferExecutor(
             )
         }
         try {
-            val head = heads.head(input.taskId)
+            val head = heads.head(repository, input.taskId)
             val application = applyAccepted(head.tree, input.acceptedPatches)
             val conflict = application.exceptionOrNull() as? TransferConflictException
             if (conflict != null) {
@@ -241,7 +260,7 @@ class TransferExecutor(
             files[TransferPolicy.ledgerPath(input.taskId)] =
                 Json.write(ledger.toJson()).toByteArray(Charsets.UTF_8)
 
-            val second = heads.head(input.taskId)
+            val second = heads.head(repository, input.taskId)
             val gate = TransferGate.evaluate(
                 TransferGateInput(
                     taskId = input.taskId,
@@ -280,6 +299,7 @@ class TransferExecutor(
             val operationId = "transfer-" + input.taskId + "-" + input.responseId + "-" + head.sha
             val commit = try {
                 committer.commit(
+                    repository = repository,
                     taskId = input.taskId,
                     files = files,
                     deletedPaths = deletedPaths,
@@ -332,7 +352,7 @@ class TransferExecutor(
             )
             val failures = mutableListOf<TransferFailure>()
             failures += TransferGate.verifyRecordLinks(record, acceptedWork, commit)
-            failures += verifyCommitted(input, files, deletedPaths, commit)
+            failures += verifyCommitted(repository, input, files, deletedPaths, commit)
             val move = ResponseLifecycle.move(
                 responseId = input.responseId,
                 from = input.fromState,
@@ -424,13 +444,14 @@ class TransferExecutor(
      * The check reads the branch back, so that the transfer is not only made but proven.
      */
     private suspend fun verifyCommitted(
+        repository: RepositoryRef,
         input: TransferInput,
         files: Map<String, ByteArray>,
         deletedPaths: List<String>,
         commit: String,
     ): List<TransferFailure> {
         val failures = mutableListOf<TransferFailure>()
-        val after = heads.head(input.taskId)
+        val after = heads.head(repository, input.taskId)
         if (after.sha != commit) {
             failures += TransferFailure(
                 TransferGate.T7,

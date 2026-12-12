@@ -2,6 +2,7 @@ package com.inscopexlabs.gitana.bbranch.v31.github
 
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubPullRequestRequest
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.v31.delivery.OpenedPullRequest
 import com.inscopexlabs.gitana.bbranch.v31.delivery.PullRequestClient
 import com.inscopexlabs.gitana.bbranch.v31.delivery.PullRequestSpec
@@ -15,17 +16,17 @@ import com.inscopexlabs.gitana.bbranch.v31.delivery.PullRequestSpec
  * of the delivery carries only accepted work.
  *
  * @property gitHub the provider port.
- * @property repository the repository that the task is worked on.
  */
 class GitHubPullRequestClient(
     private val gitHub: BBranchGitHubPort,
-    private val repository: RepositorySource,
 ) : PullRequestClient {
 
-    override suspend fun createPullRequest(spec: PullRequestSpec): OpenedPullRequest {
-        val repo = repository.require()
+    override suspend fun createPullRequest(
+        repository: RepositoryRef,
+        spec: PullRequestSpec,
+    ): OpenedPullRequest {
         val opened = gitHub.createPullRequest(
-            repository = repo,
+            repository = repository,
             request = GitHubPullRequestRequest(
                 title = spec.title,
                 body = spec.body,

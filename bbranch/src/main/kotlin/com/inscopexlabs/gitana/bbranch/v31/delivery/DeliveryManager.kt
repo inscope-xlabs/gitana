@@ -3,6 +3,7 @@ package com.inscopexlabs.gitana.bbranch.v31.delivery
 import com.inscopexlabs.gitana.bbranch.contract.JsonValue
 import com.inscopexlabs.gitana.bbranch.contract.jsonObject
 import com.inscopexlabs.gitana.bbranch.delivery.patch.ParsedPatch
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.v31.V31
 import com.inscopexlabs.gitana.bbranch.v31.contract.Btc12Contract
 import com.inscopexlabs.gitana.bbranch.v31.patch.InMemoryPatchApplier
@@ -36,7 +37,7 @@ data class TargetBranchHead(
  * the caller.
  */
 interface TargetBranchReader {
-    suspend fun head(branch: String): TargetBranchHead
+    suspend fun head(repository: RepositoryRef, branch: String): TargetBranchHead
 }
 
 /**
@@ -44,6 +45,7 @@ interface TargetBranchReader {
  */
 interface DeliveryBranchCommitter {
     suspend fun commit(
+        repository: RepositoryRef,
         taskId: String,
         branch: String,
         baseSha: String,
@@ -84,7 +86,7 @@ data class OpenedPullRequest(
  * Opens the final pull request after Gate P1–P8 succeeds.
  */
 interface PullRequestClient {
-    suspend fun createPullRequest(spec: PullRequestSpec): OpenedPullRequest
+    suspend fun createPullRequest(repository: RepositoryRef, spec: PullRequestSpec): OpenedPullRequest
 }
 
 /**
@@ -171,7 +173,19 @@ class DeliveryManager(
      * Executes Phase 5 delivery materialization and Gate P1–P8 verification.
      */
     suspend fun deliver(input: DeliveryInput): DeliveryOutcome {
-        val targetHead = targetHeads.head(input.targetBranch)
+        val repository = runCatching { RepositoryRef.parse(input.baseline.repository) }.getOrElse { error ->
+            return refusedOutcome(
+                failures = listOf(
+                    DeliveryFailure(
+                        DeliveryGate.P1,
+                        "REPOSITORY_INVALID",
+                        error.message ?: "The baseline repository is missing or malformed.",
+                    ),
+                ),
+                tree = emptyMap(),
+            )
+        }
+        val targetHead = targetHeads.head(repository, input.targetBranch)
         val deliveryBranch = V31.deliveryBranch(input.taskId)
 
         if (!GitRefValidator.isExplicitCommitSha(targetHead.sha)) {
@@ -235,7 +249,7 @@ class DeliveryManager(
             )
         }
 
-        val taskHead = taskHeads.head(input.taskId)
+        val taskHead = taskHeads.head(repository, input.taskId)
         val ledger = AcceptedWorkLedger.parse(taskHead.tree[TransferPolicy.ledgerPath(input.taskId)])
 
         // Materialize ONLY accepted deliverables onto targetHead.tree — never merge task/<task-id>.
@@ -351,6 +365,7 @@ class DeliveryManager(
         val materializedFiles = changedPaths.associateWith { path -> workingTree.getValue(path) }
         val operationId = "delivery-${input.taskId}-${targetHead.sha}-${responseIds.joinToString("-")}"
         val deliveryCommitSha = deliveryCommitter.commit(
+            repository = repository,
             taskId = input.taskId,
             branch = deliveryBranch,
             baseSha = targetHead.sha,
@@ -362,7 +377,7 @@ class DeliveryManager(
         )
 
         val acceptanceReport = input.acceptanceRunner.evaluate(workingTree, deliveryCommitSha)
-        val latestTarget = targetHeads.head(input.targetBranch)
+        val latestTarget = targetHeads.head(repository, input.targetBranch)
         val gate = DeliveryGate.evaluate(
             DeliveryGateInput(
                 taskId = input.taskId,
@@ -395,7 +410,8 @@ class DeliveryManager(
         }
 
         val pr = pullRequests.createPullRequest(
-            PullRequestSpec(
+            repository = repository,
+            spec = PullRequestSpec(
                 taskId = input.taskId,
                 headBranch = deliveryBranch,
                 baseBranch = input.targetBranch,

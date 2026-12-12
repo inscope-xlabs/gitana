@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.v31.github
 
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.v31.V31
 import com.inscopexlabs.gitana.bbranch.v31.transfer.TaskHead
 import com.inscopexlabs.gitana.bbranch.v31.transfer.TaskHeadReader
@@ -18,21 +19,18 @@ import com.inscopexlabs.gitana.bbranch.v31.transfer.TaskHeadReader
  * caller.
  *
  * @property gitHub the provider port.
- * @property repository the repository that the task is worked on.
  * @property treeReader the reader of the tree of a commit.
  */
 class GitHubTaskHeadReader(
     private val gitHub: BBranchGitHubPort,
-    private val repository: RepositorySource,
     private val treeReader: GitHubTreeReader = GitHubTreeReader(gitHub),
 ) : TaskHeadReader {
 
-    override suspend fun head(taskId: String): TaskHead {
-        val repo = repository.require()
+    override suspend fun head(repository: RepositoryRef, taskId: String): TaskHead {
         val branch = V31.taskBranch(taskId)
-        val sha = gitHub.readBranchHead(repo, branch)
+        val sha = gitHub.readBranchHead(repository, branch)
             ?: throw IllegalStateException("The branch of the task " + taskId + " does not exist.")
-        val snapshot = treeReader.read(repo, sha)
+        val snapshot = treeReader.read(repository, sha)
         return TaskHead(sha = sha, tree = snapshot.tree)
     }
 }

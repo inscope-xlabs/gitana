@@ -19,6 +19,22 @@ data class RepositoryRef(
 ) {
     /** The owner/name form used by the provider and by the agent prompt. */
     val fullName: String get() = "$owner/$name"
+
+    companion object {
+        /** Parses an `owner/name` repository slug, failing closed if malformed. */
+        fun parse(slug: String): RepositoryRef {
+            val parts = slug.split('/')
+            require(parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                "The repository slug '$slug' must be in owner/name form."
+            }
+            val owner = parts[0].trim()
+            val name = parts[1].trim()
+            require(owner == parts[0] && name == parts[1]) {
+                "The repository slug '$slug' must not contain leading or trailing whitespace."
+            }
+            return RepositoryRef(owner = owner, name = name)
+        }
+    }
 }
 
 /**

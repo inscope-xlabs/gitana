@@ -16,13 +16,14 @@ import org.junit.Test
  */
 class GitHubTaskHeadReaderTest {
 
+    private val repo = RepositoryRef("acme", "widgets")
+    private val otherRepo = RepositoryRef("globex", "gadgets")
     private val taskId = "task-k9m2p4q7x1"
     private val branch = V31.taskBranch(taskId)
     private val head = "a52053232509f76c875eb3d2733c639f3e340319"
 
     private val fake = FakeGitHubPort()
-    private val binding = RepositoryBinding().apply { bind(RepositoryRef("acme", "widgets")) }
-    private val reader = GitHubTaskHeadReader(gitHub = fake, repository = binding)
+    private val reader = GitHubTaskHeadReader(gitHub = fake)
 
     private fun seedTree() {
         fake.branches[branch] = head
@@ -34,7 +35,7 @@ class GitHubTaskHeadReaderTest {
     fun `the head carries the revision and the content of every file of the tree`() = runTest {
         seedTree()
 
-        val result = reader.head(taskId)
+        val result = reader.head(repo, taskId)
 
         assertEquals(head, result.sha)
         assertEquals(2, result.tree.size)
@@ -44,7 +45,7 @@ class GitHubTaskHeadReaderTest {
 
     @Test
     fun `a branch that does not exist is refused`() = runTest {
-        val failure = runCatching { reader.head(taskId) }.exceptionOrNull()
+        val failure = runCatching { reader.head(repo, taskId) }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
         assertTrue(failure!!.message!!.contains("does not exist"))
@@ -57,7 +58,7 @@ class GitHubTaskHeadReaderTest {
             GitHubTreeEntry(path = "link", mode = "120000", type = "blob", sha = "blob-1", sizeBytes = 0),
         )
 
-        val failure = runCatching { reader.head(taskId) }.exceptionOrNull()
+        val failure = runCatching { reader.head(repo, taskId) }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
         assertTrue(failure!!.message!!.contains("symlink"))
@@ -70,7 +71,7 @@ class GitHubTaskHeadReaderTest {
             GitHubTreeEntry(path = "vendor", mode = "160000", type = "commit", sha = "c1", sizeBytes = 0),
         )
 
-        val failure = runCatching { reader.head(taskId) }.exceptionOrNull()
+        val failure = runCatching { reader.head(repo, taskId) }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
         assertTrue(failure!!.message!!.contains("submodule"))
@@ -81,11 +82,10 @@ class GitHubTaskHeadReaderTest {
         seedTree()
         val limited = GitHubTaskHeadReader(
             gitHub = fake,
-            repository = binding,
             treeReader = GitHubTreeReader(fake, GitHubTreeLimits(maxEntries = 1)),
         )
 
-        val failure = runCatching { limited.head(taskId) }.exceptionOrNull()
+        val failure = runCatching { limited.head(repo, taskId) }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
         assertTrue(failure!!.message!!.contains("more than the limit"))
@@ -96,11 +96,10 @@ class GitHubTaskHeadReaderTest {
         seedTree()
         val limited = GitHubTaskHeadReader(
             gitHub = fake,
-            repository = binding,
             treeReader = GitHubTreeReader(fake, GitHubTreeLimits(maxFileBytes = 4)),
         )
 
-        val failure = runCatching { limited.head(taskId) }.exceptionOrNull()
+        val failure = runCatching { limited.head(repo, taskId) }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
         assertTrue(failure!!.message!!.contains("more than the limit"))
@@ -111,18 +110,27 @@ class GitHubTaskHeadReaderTest {
         seedTree()
         fake.truncateTree = true
 
-        val failure = runCatching { reader.head(taskId) }.exceptionOrNull()
+        val failure = runCatching { reader.head(repo, taskId) }.exceptionOrNull()
 
         assertTrue(failure is GitHubProviderException)
     }
 
     @Test
-    fun `an adapter without a bound repository refuses`() = runTest {
-        val unbound = GitHubTaskHeadReader(gitHub = fake, repository = RepositoryBinding())
+    fun `one reader reads distinct repositories independently`() = runTest {
+        val isolated = FakeGitHubPort(isolateRepositories = true)
+        val isolatedReader = GitHubTaskHeadReader(gitHub = isolated)
+        val otherHead = "b6316434361a087d986fc4e3844d74a04f451420"
+        isolated.seedBranch(repo, branch, head)
+        isolated.seedCommitFile(repo, head, "docs/readme.md", "Alpha readme.\n")
+        isolated.seedBranch(otherRepo, branch, otherHead)
+        isolated.seedCommitFile(otherRepo, otherHead, "docs/readme.md", "Beta readme.\n")
 
-        val failure = runCatching { unbound.head(taskId) }.exceptionOrNull()
+        val alpha = isolatedReader.head(repo, taskId)
+        val beta = isolatedReader.head(otherRepo, taskId)
 
-        assertTrue(failure is IllegalStateException)
-        assertTrue(failure!!.message!!.contains("No repository is bound"))
+        assertEquals(head, alpha.sha)
+        assertEquals("Alpha readme.\n", alpha.tree.getValue("docs/readme.md").toString(Charsets.UTF_8))
+        assertEquals(otherHead, beta.sha)
+        assertEquals("Beta readme.\n", beta.tree.getValue("docs/readme.md").toString(Charsets.UTF_8))
     }
 }

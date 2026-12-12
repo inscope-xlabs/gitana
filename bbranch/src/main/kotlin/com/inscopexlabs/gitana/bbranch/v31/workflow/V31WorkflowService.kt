@@ -236,6 +236,12 @@ class V31WorkflowService(
             return V31ActionResult.refused("The contract could not be read: " + (error.message ?: "unknown error"))
         }
         val taskId = contract.taskId ?: return V31ActionResult.refused("The contract names no task.")
+        val contractRepo = contract.repositorySlug
+        if (contractRepo != null && contractRepo != repository.fullName) {
+            return V31ActionResult.refused(
+                "The contract belongs to " + contractRepo + ", not " + repository.fullName + ".",
+            )
+        }
         val existing = ledger.baseline(taskId)
         if (existing != null && existing.contractSha != contract.contractSha) {
             return V31ActionResult.refused(
@@ -284,6 +290,11 @@ class V31WorkflowService(
         assignmentId: String,
     ): V31ActionResult {
         val baseline = ledger.baseline(taskId) ?: return V31ActionResult.refused("The task is not frozen.")
+        if (baseline.repository != repository.fullName) {
+            return V31ActionResult.refused(
+                "The task " + taskId + " belongs to " + baseline.repository + ", not " + repository.fullName + ".",
+            )
+        }
         if (agentId.isBlank()) {
             return V31ActionResult.refused("A response needs the agent that works on it.")
         }
@@ -335,6 +346,11 @@ class V31WorkflowService(
         agentVerified: Boolean,
     ): V31ActionResult {
         val baseline = ledger.baseline(taskId) ?: return V31ActionResult.refused("The task is not frozen.")
+        if (baseline.repository != repository.fullName) {
+            return V31ActionResult.refused(
+                "The task " + taskId + " belongs to " + baseline.repository + ", not " + repository.fullName + ".",
+            )
+        }
         val issuance = ledger.issuance(taskId, responseId)
             ?: return V31ActionResult.refused("The response " + responseId + " was never issued for this task.")
         val state = stateOf(taskId, responseId)
@@ -421,6 +437,11 @@ class V31WorkflowService(
         val executor = transferExecutor
             ?: return V31ActionResult.refused("The transfer is not available: its provider adapters are missing.")
         val baseline = ledger.baseline(taskId) ?: return V31ActionResult.refused("The task is not frozen.")
+        if (baseline.repository != repository.fullName) {
+            return V31ActionResult.refused(
+                "The task " + taskId + " belongs to " + baseline.repository + ", not " + repository.fullName + ".",
+            )
+        }
         val state = stateOf(taskId, responseId)
         if (state != ResponseState.SIGNED_OFF) {
             return V31ActionResult.refused("The response is " + state + ". Only a signed-off response can be transferred.")
@@ -493,6 +514,11 @@ class V31WorkflowService(
         val runner = acceptanceRunner
             ?: return V31ActionResult.refused("No acceptance runner is configured, so the delivery cannot be checked.")
         val baseline = ledger.baseline(taskId) ?: return V31ActionResult.refused("The task is not frozen.")
+        if (baseline.repository != repository.fullName) {
+            return V31ActionResult.refused(
+                "The task " + taskId + " belongs to " + baseline.repository + ", not " + repository.fullName + ".",
+            )
+        }
         val view = ledger.project(taskId)
         val inFlight = view.responses.filter { it.state in IN_FLIGHT }.map { it.responseId }
         val transfers = ledger.transfers(taskId)

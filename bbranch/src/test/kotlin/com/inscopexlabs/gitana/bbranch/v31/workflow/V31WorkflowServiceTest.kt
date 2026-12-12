@@ -5,7 +5,12 @@ import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
 import com.inscopexlabs.gitana.bbranch.v31.V31
 import com.inscopexlabs.gitana.bbranch.v31.V31Fixture
+import com.inscopexlabs.gitana.bbranch.v31.delivery.DeliveryManager
+import com.inscopexlabs.gitana.bbranch.v31.delivery.InMemoryDeliveryBranchCommitter
+import com.inscopexlabs.gitana.bbranch.v31.delivery.InMemoryPullRequestClient
+import com.inscopexlabs.gitana.bbranch.v31.delivery.InMemoryTargetBranchReader
 import com.inscopexlabs.gitana.bbranch.v31.delivery.SecretScanStatus
+import com.inscopexlabs.gitana.bbranch.v31.delivery.StructuralAcceptanceRunner
 import com.inscopexlabs.gitana.bbranch.v31.github.GitHubTreeReader
 import com.inscopexlabs.gitana.bbranch.v31.provision.DossierProvisioner
 import com.inscopexlabs.gitana.bbranch.v31.records.InMemoryTrustedRecordStore
@@ -54,11 +59,13 @@ class V31WorkflowServiceTest {
         scan: V31SecretScan? = clean,
         withOperator: Boolean = false,
         withTransfer: Boolean = false,
+        withDelivery: Boolean = false,
     ): Rig {
         val port = InMemoryGitHubPort().apply { hexCommitShas = true }
         val store = InMemoryTrustedRecordStore()
         val journal = InMemoryOperationJournal()
         val committer = InMemoryTransferCommitter()
+        val taskHeads = InMemoryTaskHeadReader(committer)
         val signOff = if (withOperator) {
             SignOffAuthority(
                 store = store,
@@ -73,7 +80,18 @@ class V31WorkflowServiceTest {
                 lock = InMemoryTransferLock(),
                 committer = committer,
                 store = store,
-                heads = InMemoryTaskHeadReader(committer),
+                heads = taskHeads,
+            )
+        } else {
+            null
+        }
+        val delivery = if (withDelivery) {
+            DeliveryManager(
+                targetHeads = InMemoryTargetBranchReader(),
+                taskHeads = taskHeads,
+                deliveryCommitter = InMemoryDeliveryBranchCommitter(),
+                pullRequests = InMemoryPullRequestClient(),
+                store = store,
             )
         } else {
             null
@@ -87,8 +105,9 @@ class V31WorkflowServiceTest {
             signOffAuthority = signOff,
             rebuildAuthority = null,
             transferExecutor = executor,
-            deliveryManager = null,
+            deliveryManager = delivery,
             secretScan = scan,
+            acceptanceRunner = if (withDelivery) StructuralAcceptanceRunner { Instant.parse("2026-12-09T10:00:00Z") } else null,
             clock = { Instant.parse("2026-12-09T10:00:00Z") },
             ids = { "0123456789abcdef0123456789abcdef" },
         )
@@ -276,14 +295,35 @@ class V31WorkflowServiceTest {
         val rig = rig(withOperator = true, withTransfer = true)
         assertTrue(rig.freeze().ok)
         val head = rig.port.readBranchHead(repository, V31.taskBranch(taskId))!!
-        rig.committer.seed(taskId, head, GitHubTreeReader(rig.port).read(repository, head).tree)
+        rig.committer.seed(repository, taskId, head, GitHubTreeReader(rig.port).read(repository, head).tree)
         val responseId = rig.issue().data.getValue("response_id")
         assertTrue(rig.handOver(responseId).ok)
         assertTrue(rig.service.signOff(taskId, responseId, token, SignOffDecision.ACCEPT).ok)
         val moved = rig.service.transfer(repository, taskId, responseId)
         assertTrue(moved.messages.joinToString(), moved.ok)
         assertEquals(ResponseState.TRANSFERRED, rig.service.view(taskId).responses.single().state)
-        assertTrue(rig.committer.tree(taskId).containsKey("bbranch/src/main/kotlin/Gate2.kt"))
+        assertTrue(rig.committer.tree(repository, taskId).containsKey("bbranch/src/main/kotlin/Gate2.kt"))
+    }
+
+    @Test
+    fun `a caller passing another repository is refused against the frozen baseline`() = runBlocking {
+        val rig = rig(withOperator = true, withTransfer = true, withDelivery = true)
+        assertTrue(rig.freeze().ok)
+        val wrongRepo = RepositoryRef("other-owner", "other-repo")
+        val responseId = rig.issue().data.getValue("response_id")
+        assertTrue(rig.handOver(responseId).ok)
+        assertTrue(rig.service.signOff(taskId, responseId, token, SignOffDecision.ACCEPT).ok)
+
+        val issued = rig.service.issueResponse(wrongRepo, taskId, "claude-code-cli", V31Fixture.ASSIGNMENT_ID)
+        val transferred = rig.service.transfer(wrongRepo, taskId, responseId)
+        val delivered = rig.service.deliver(wrongRepo, taskId)
+
+        assertFalse(issued.ok)
+        assertTrue(issued.messages.single().contains("belongs to inscope-xlabs/gitana"))
+        assertFalse(transferred.ok)
+        assertTrue(transferred.messages.single().contains("belongs to inscope-xlabs/gitana"))
+        assertFalse(delivered.ok)
+        assertTrue(delivered.messages.single().contains("belongs to inscope-xlabs/gitana"))
     }
 
     @Test

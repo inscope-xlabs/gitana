@@ -14,7 +14,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 | Phase | Packages | Done | State |
 |---|---|---|---|
 | 0 Decisions and designs | 6 | 0 | In progress (P0.1, P0.6 decided) |
-| 1 Containment | 3 | 0 | Not started |
+| 1 Containment | 3 | 0 | In progress (P1.1 in review) |
 | 2 Contract, persistence, migration | 6 | 0 | Not started |
 | 3 Transition authority | 5 | 0 | Not started |
 | 4 Recovery and concurrency | 4 | 0 | Not started |
@@ -39,7 +39,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
-| P1.1 | Explicit repository per operation | — | No | Not started | — | — |
+| P1.1 | Explicit repository per operation | — | Yes (AUTH-2, 2026-12-12) | In review | (local workspace — awaiting PR review) | `./gradlew :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `./gradlew :app:testDebugUnitTest` (pass); `V31GraphTest` (multi-repo interleaved + simulated restart), `V31WorkflowServiceTest`, `GitHub*Test`, `TransferTest`, `DeliveryTest` |
 | P1.2 | Intent before branch creation | — | No | Not started | — | — |
 | P1.3 | Verify before adopting a branch | P1.2 | No | Not started | — | — |
 
@@ -127,3 +127,4 @@ The only place where status is recorded. Work packages are defined in the [imple
 |---|---|
 | 2026-12-12 | Register created. Nothing authorised or started. |
 | 2026-12-12 | P0.1 and P0.6 recorded Done from owner answers. AUTH-1, AUTH-4, AUTH-6 = YES; AUTH-5 = NO. D-01..D-07 decided. ADD-001, ADD-002, ADD-004 approved; ADD-003 N/A. P4.0 added for token persistence (D-03 B / ADD-004). |
+| 2026-12-12 | AUTH-2 updated for P1.1 authorisation (`P1.1: YES; P1.2, P1.3 not authorised`). P1.1 implemented (`RepositoryBinding` removed; explicit `RepositoryRef` per operation across ports, adapters, `TransferExecutor`, `DeliveryManager`, `V31WorkflowService`, and `BuildBranchGraph`) and moved to `In review` after `:bbranch:testDebugUnitTest`, `:task:contract:test`, `:app:testDebugUnitTest`, and `:app:assembleDebug` passed. |

@@ -3,6 +3,7 @@ package com.inscopexlabs.gitana.bbranch.v31.transfer
 import com.inscopexlabs.gitana.bbranch.delivery.patch.ParsedPatch
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchParseResult
 import com.inscopexlabs.gitana.bbranch.delivery.patch.UnifiedDiffParser
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.v31.V31
 import com.inscopexlabs.gitana.bbranch.v31.V31Fixture
 import com.inscopexlabs.gitana.bbranch.v31.freeze.FreezeGate
@@ -451,6 +452,16 @@ class TransferTest {
         assertTrue(outcome.failedGates().contains("T4"))
     }
 
+    @Test
+    fun `a transfer whose baseline carries a malformed repository is refused`() = runTest {
+        seed()
+        val outcome = executor.transfer(
+            input().copy(baseline = baseline().copy(repository = "not-a-repo-slug")),
+        )
+        assertEquals(TransferStatus.REFUSED, outcome.status)
+        assertTrue(outcome.failures.any { it.code == "REPOSITORY_INVALID" })
+    }
+
     /** The gates that refused, for the assertions of the tests. */
     private fun TransferOutcome.failedGates(): List<String> = failures.map { it.gate }.distinct()
 
@@ -459,14 +470,14 @@ class TransferTest {
 
         private var reads = 0
 
-        override suspend fun head(taskId: String): TaskHead {
+        override suspend fun head(repository: RepositoryRef, taskId: String): TaskHead {
             reads++
             val sha = if (reads == 1) {
                 "1111111111111111111111111111111111111111"
             } else {
                 "9999999999999999999999999999999999999999"
             }
-            return TaskHead(sha, committer.tree(taskId))
+            return TaskHead(sha, committer.tree(repository, taskId))
         }
     }
 }

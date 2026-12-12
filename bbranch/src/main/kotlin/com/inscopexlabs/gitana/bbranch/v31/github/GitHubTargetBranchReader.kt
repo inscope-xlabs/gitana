@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.v31.github
 
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.v31.delivery.TargetBranchHead
 import com.inscopexlabs.gitana.bbranch.v31.delivery.TargetBranchReader
 
@@ -12,20 +13,17 @@ import com.inscopexlabs.gitana.bbranch.v31.delivery.TargetBranchReader
  * mode of a file it materialises.
  *
  * @property gitHub the provider port.
- * @property repository the repository that the task is worked on.
  * @property treeReader the reader of the tree of a commit.
  */
 class GitHubTargetBranchReader(
     private val gitHub: BBranchGitHubPort,
-    private val repository: RepositorySource,
     private val treeReader: GitHubTreeReader = GitHubTreeReader(gitHub),
 ) : TargetBranchReader {
 
-    override suspend fun head(branch: String): TargetBranchHead {
-        val repo = repository.require()
-        val sha = gitHub.readBranchHead(repo, branch)
+    override suspend fun head(repository: RepositoryRef, branch: String): TargetBranchHead {
+        val sha = gitHub.readBranchHead(repository, branch)
             ?: throw IllegalStateException("The branch " + branch + " does not exist.")
-        val snapshot = treeReader.read(repo, sha)
+        val snapshot = treeReader.read(repository, sha)
         return TargetBranchHead(
             branch = branch,
             sha = sha,

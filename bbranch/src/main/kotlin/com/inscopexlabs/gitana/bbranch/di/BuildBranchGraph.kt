@@ -44,7 +44,6 @@ import com.inscopexlabs.gitana.bbranch.v31.github.GitHubPullRequestClient
 import com.inscopexlabs.gitana.bbranch.v31.github.GitHubTargetBranchReader
 import com.inscopexlabs.gitana.bbranch.v31.github.GitHubTaskHeadReader
 import com.inscopexlabs.gitana.bbranch.v31.github.GitHubTransferCommitter
-import com.inscopexlabs.gitana.bbranch.v31.github.RepositoryBinding
 import com.inscopexlabs.gitana.bbranch.v31.transfer.FileOperatorDirectory
 import com.inscopexlabs.gitana.bbranch.v31.workflow.PatternSecretScanner
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
@@ -91,15 +90,6 @@ class BuildBranchGraph(
         tokenSource = tokenSource,
         dispatcher = dispatcher,
     )
-
-    /**
-     * The repository that the adapters of POC v3.1 work in.
-     *
-     * The binding holds no secret: the owner and the name of the repository are not a
-     * credential. It starts empty, so an adapter that is used before a task named its
-     * repository refuses instead of guessing one.
-     */
-    val repositoryBinding: RepositoryBinding = RepositoryBinding()
 
     /**
      * The directory of the operators that may sign off and that may resolve.
@@ -193,19 +183,17 @@ class BuildBranchGraph(
         journal = journal,
         rootDirectory = File(appContext.filesDir, "bbranch/v31"),
         adapters = v31Adapters ?: V31Adapters(
-            taskHeads = GitHubTaskHeadReader(gitHub = gitHub, repository = repositoryBinding),
+            taskHeads = GitHubTaskHeadReader(gitHub = gitHub),
             transferCommitter = GitHubTransferCommitter(
                 gitHub = gitHub,
                 journal = journal,
-                repository = repositoryBinding,
             ),
-            targetHeads = GitHubTargetBranchReader(gitHub = gitHub, repository = repositoryBinding),
+            targetHeads = GitHubTargetBranchReader(gitHub = gitHub),
             deliveryCommitter = GitHubDeliveryBranchCommitter(
                 gitHub = gitHub,
                 journal = journal,
-                repository = repositoryBinding,
             ),
-            pullRequests = GitHubPullRequestClient(gitHub = gitHub, repository = repositoryBinding),
+            pullRequests = GitHubPullRequestClient(gitHub = gitHub),
             operatorVerifier = GitHubOperatorIdentityVerifier(gitHub = gitHub),
             operatorDirectory = operatorDirectory,
             secretScan = PatternSecretScanner(),
@@ -262,6 +250,5 @@ class BuildBranchGraph(
         diffChecker = diffChecker,
         patchAdmission = patchAdmissionService,
         patchApplication = patchApplicationService,
-        repositoryBinding = repositoryBinding,
     )
 }

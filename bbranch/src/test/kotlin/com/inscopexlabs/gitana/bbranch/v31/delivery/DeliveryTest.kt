@@ -572,4 +572,25 @@ class DeliveryTest {
         assertTrue(outcome.failures.any { it.gate == DeliveryGate.P8 && it.code == "SECRET_SCANNER_NOT_CLEAN" })
         assertTrue(prClient.all().isEmpty())
     }
+
+    @Test
+    fun `delivery whose baseline carries a malformed repository is refused`() = runTest {
+        seedBranches()
+        val accepted = transferAcceptedResponse()
+
+        val outcome = deliveryManager.deliver(
+            DeliveryInput(
+                taskId = V31Fixture.TASK_ID,
+                contract = V31Fixture.contract(),
+                baseline = baseline().copy(repository = "bad-slug"),
+                acceptedTransfers = listOf(accepted),
+                acceptanceRunner = passingRunner(),
+                at = "2026-12-08T17:20:00Z",
+            ),
+        )
+
+        assertEquals(DeliveryStatus.REFUSED, outcome.status)
+        assertTrue(outcome.failures.any { it.code == "REPOSITORY_INVALID" })
+        assertTrue(prClient.all().isEmpty())
+    }
 }

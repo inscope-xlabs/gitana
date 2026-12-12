@@ -14,27 +14,28 @@ import org.junit.Test
  */
 class GitHubPullRequestClientTest {
 
+    private val repo = RepositoryRef("acme", "widgets")
+    private val otherRepo = RepositoryRef("globex", "gadgets")
     private val taskId = "task-k9m2p4q7x1"
     private val baseSha = "d444444444444444444444444444444444444444"
     private val headSha = "e666666666666666666666666666666666666666"
 
     private val fake = FakeGitHubPort()
-    private val binding = RepositoryBinding().apply { bind(RepositoryRef("acme", "widgets")) }
-    private val client = GitHubPullRequestClient(gitHub = fake, repository = binding)
+    private val client = GitHubPullRequestClient(gitHub = fake)
 
-    private fun spec() = PullRequestSpec(
-        taskId = taskId,
-        headBranch = V31.deliveryBranch(taskId),
+    private fun spec(id: String = taskId) = PullRequestSpec(
+        taskId = id,
+        headBranch = V31.deliveryBranch(id),
         baseBranch = "main",
         baseSha = baseSha,
         headCommitSha = headSha,
-        title = "Deliver task-k9m2p4q7x1",
-        body = "Task: task-k9m2p4q7x1",
+        title = "Deliver $id",
+        body = "Task: $id",
     )
 
     @Test
     fun `the pull request is opened from the delivery branch onto the target branch`() = runTest {
-        val opened = client.createPullRequest(spec())
+        val opened = client.createPullRequest(repo, spec())
 
         assertEquals(1, fake.pullRequests.size)
         val request = fake.pullRequests.first()
@@ -48,7 +49,7 @@ class GitHubPullRequestClientTest {
 
     @Test
     fun `the opened pull request carries the base and the head of the delivery`() = runTest {
-        val opened = client.createPullRequest(spec())
+        val opened = client.createPullRequest(repo, spec())
 
         assertEquals(V31.deliveryBranch(taskId), opened.headBranch)
         assertEquals("main", opened.baseBranch)
@@ -57,12 +58,13 @@ class GitHubPullRequestClientTest {
     }
 
     @Test
-    fun `a client without a bound repository refuses`() = runTest {
-        val unbound = GitHubPullRequestClient(gitHub = fake, repository = RepositoryBinding())
+    fun `one client opens pull requests against distinct repositories independently`() = runTest {
+        val first = client.createPullRequest(repo, spec())
+        val second = client.createPullRequest(otherRepo, spec("task-z1y2x3w4v5"))
 
-        val failure = runCatching { unbound.createPullRequest(spec()) }.exceptionOrNull()
-
-        assertTrue(failure is IllegalStateException)
-        assertTrue(failure!!.message!!.contains("No repository is bound"))
+        assertEquals("https://github.com/acme/widgets/pull/101", first.url)
+        assertEquals("https://github.com/globex/gadgets/pull/102", second.url)
+        assertEquals(repo, fake.pullRequestsByRepository[0].first)
+        assertEquals(otherRepo, fake.pullRequestsByRepository[1].first)
     }
 }

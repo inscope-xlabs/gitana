@@ -2,6 +2,7 @@ package com.inscopexlabs.gitana.bbranch.v31.github
 
 import com.inscopexlabs.gitana.bbranch.delivery.GitDataCommitter
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
 import com.inscopexlabs.gitana.bbranch.v31.V31
 import com.inscopexlabs.gitana.bbranch.v31.transfer.TransferCommitter
@@ -25,17 +26,16 @@ import com.inscopexlabs.gitana.bbranch.v31.transfer.TransferCommitter
  *
  * @property gitHub the provider port.
  * @property journal the journal that makes the commit idempotent.
- * @property repository the repository that the task is worked on.
  */
 class GitHubTransferCommitter(
     private val gitHub: BBranchGitHubPort,
     private val journal: OperationJournal,
-    private val repository: RepositorySource,
 ) : TransferCommitter {
 
     private val committer = GitDataCommitter(gitHub, journal)
 
     override suspend fun commit(
+        repository: RepositoryRef,
         taskId: String,
         files: Map<String, ByteArray>,
         deletedPaths: List<String>,
@@ -43,7 +43,6 @@ class GitHubTransferCommitter(
         parentSha: String,
         operationId: String,
     ): String {
-        val repo = repository.require()
         val branch = V31.taskBranch(taskId)
         journal.detail(operationId)?.let { recorded ->
             val sha = GitDataCommitter.shaOfDetail(recorded)
@@ -52,7 +51,7 @@ class GitHubTransferCommitter(
                 )
             return sha
         }
-        val head = gitHub.readBranchHead(repo, branch)
+        val head = gitHub.readBranchHead(repository, branch)
             ?: throw IllegalStateException("The branch of the task " + taskId + " does not exist.")
         if (head != parentSha) {
             throw IllegalStateException(
@@ -61,7 +60,7 @@ class GitHubTransferCommitter(
             )
         }
         val result = committer.commit(
-            repository = repo,
+            repository = repository,
             branch = branch,
             files = files,
             message = message,

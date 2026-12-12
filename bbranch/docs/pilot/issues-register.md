@@ -55,11 +55,13 @@ live in `TaskSetupUiState`, and loading a draft sets them to empty.
 `TaskSetupViewModel` rebinds it whenever a connection check succeeds. Checking repository B can therefore redirect a
 later operation of a task in repository A.
 **Closes when:** P1.1 tests with two repositories pass.
+**Verification note (2026-12-12):** `RepositoryBinding` removed in P1.1; interleaved multi-repository transfer and delivery without cross-repository redirection verified locally by `V31GraphTest` and per-adapter tests (`GitHub*Test`). Remains `Open` until the PR is created and merged.
 
 ### PIR-006: Binding after restart
 The only `bind` call is that connection check. After process death the operator screen can be restored while nothing is
 bound, so the adapters refuse.
 **Closes when:** operator actions work on a freshly built graph.
+**Verification note (2026-12-12):** Verified locally in P1.1 by `V31GraphTest` (`operator actions work on a freshly built graph after simulated restart`) with `RepositoryBinding` removed. Remains `Open` until the PR is created and merged.
 
 ### PIR-007: Global serialisation
 `V31WorkflowService.actions` is a single `Mutex`; `InMemoryTransferLock` is a plain mutable map.

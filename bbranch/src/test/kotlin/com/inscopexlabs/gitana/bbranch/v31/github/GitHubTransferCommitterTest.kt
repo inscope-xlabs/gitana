@@ -16,6 +16,8 @@ import org.junit.Test
  */
 class GitHubTransferCommitterTest {
 
+    private val repo = RepositoryRef("acme", "widgets")
+    private val otherRepo = RepositoryRef("globex", "gadgets")
     private val taskId = "task-k9m2p4q7x1"
     private val branch = V31.taskBranch(taskId)
     private val parentSha = "a52053232509f76c875eb3d2733c639f3e340319"
@@ -24,11 +26,9 @@ class GitHubTransferCommitterTest {
 
     private val fake = FakeGitHubPort()
     private val journal = InMemoryOperationJournal()
-    private val binding = RepositoryBinding().apply { bind(RepositoryRef("acme", "widgets")) }
     private val committer = GitHubTransferCommitter(
         gitHub = fake,
         journal = journal,
-        repository = binding,
     )
 
     private fun seedTaskBranch() {
@@ -36,7 +36,11 @@ class GitHubTransferCommitterTest {
         fake.simulateAgentCommit(branch, "docs/readme.md", "The readme.\n")
     }
 
-    private suspend fun commit(operationId: String = "transfer-op-1") = committer.commit(
+    private suspend fun commit(
+        repository: RepositoryRef = repo,
+        operationId: String = "transfer-op-1",
+    ) = committer.commit(
+        repository = repository,
         taskId = taskId,
         files = mapOf("src/main.kt" to "class Main\n".toByteArray(Charsets.UTF_8)),
         deletedPaths = emptyList(),
@@ -97,6 +101,7 @@ class GitHubTransferCommitterTest {
         seedTaskBranch()
 
         committer.commit(
+            repository = repo,
             taskId = taskId,
             files = mapOf("src/main.kt" to "class Main\n".toByteArray(Charsets.UTF_8)),
             deletedPaths = listOf("docs/readme.md"),
@@ -115,5 +120,39 @@ class GitHubTransferCommitterTest {
 
         assertTrue(failure is IllegalStateException)
         assertTrue(failure!!.message!!.contains("does not exist"))
+    }
+
+    @Test
+    fun `one committer writes transfers to distinct repositories independently`() = runTest {
+        val isolated = FakeGitHubPort(isolateRepositories = true)
+        val isolatedCommitter = GitHubTransferCommitter(gitHub = isolated, journal = InMemoryOperationJournal())
+        val otherTaskId = "task-z1y2x3w4v5"
+        val otherBranch = V31.taskBranch(otherTaskId)
+        isolated.seedBranch(repo, branch, parentSha)
+        isolated.seedBranch(otherRepo, otherBranch, parentSha)
+
+        val shaA = isolatedCommitter.commit(
+            repository = repo,
+            taskId = taskId,
+            files = mapOf("src/A.kt" to "class A\n".toByteArray(Charsets.UTF_8)),
+            deletedPaths = emptyList(),
+            message = "Transfer A",
+            parentSha = parentSha,
+            operationId = "op-repo-a",
+        )
+        val shaB = isolatedCommitter.commit(
+            repository = otherRepo,
+            taskId = otherTaskId,
+            files = mapOf("src/B.kt" to "class B\n".toByteArray(Charsets.UTF_8)),
+            deletedPaths = emptyList(),
+            message = "Transfer B",
+            parentSha = parentSha,
+            operationId = "op-repo-b",
+        )
+
+        assertEquals(shaA, isolated.branchHead(repo, branch))
+        assertEquals(shaB, isolated.branchHead(otherRepo, otherBranch))
+        assertNull(isolated.branchHead(otherRepo, branch))
+        assertNull(isolated.branchHead(repo, otherBranch))
     }
 }
