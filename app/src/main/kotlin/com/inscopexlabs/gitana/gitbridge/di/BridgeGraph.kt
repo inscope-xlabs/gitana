@@ -233,6 +233,11 @@ class BridgeGraph(
         override val maxInFlightOperations: Int get() = current().maxInFlightOperations
         override val maxLocalHttpConcurrency: Int get() = current().maxLocalHttpConcurrency
         override val localRateLimitPerMinute: Int get() = current().localRateLimitPerMinute
+        override val localRateLimitGlobalPerMinute: Int get() = current().localRateLimitGlobalPerMinute
+        override val localRateLimitHealthPerMinute: Int get() = current().localRateLimitHealthPerMinute
+        override val localRateLimitFailedAuthPerMinute: Int get() = current().localRateLimitFailedAuthPerMinute
+        override val localRateSessionBucketsMax: Int get() = current().localRateSessionBucketsMax
+        override val localRateSessionIdleMillis: Long get() = current().localRateSessionIdleMillis
         override val connectTimeoutMillis: Long get() = current().connectTimeoutMillis
         override val githubRequestTimeoutMillis: Long get() = current().githubRequestTimeoutMillis
         override val localRequestTimeoutMillis: Long get() = current().localRequestTimeoutMillis
@@ -631,6 +636,11 @@ class BridgeGraph(
                 requestTimeoutSeconds = (resourceLimits.localRequestTimeoutMillis / 1_000L)
                     .toInt().coerceIn(1, 120),
                 rateLimitPerMinute = resourceLimits.localRateLimitPerMinute.coerceIn(1, 600),
+                globalRateLimitPerMinute = resourceLimits.localRateLimitGlobalPerMinute.coerceIn(1, 1200),
+                healthRateLimitPerMinute = resourceLimits.localRateLimitHealthPerMinute.coerceIn(1, 600),
+                failedAuthRateLimitPerMinute = resourceLimits.localRateLimitFailedAuthPerMinute.coerceIn(1, 600),
+                maxSessionRateBuckets = resourceLimits.localRateSessionBucketsMax.coerceIn(1, 10_000),
+                sessionRateBucketIdleMillis = resourceLimits.localRateSessionIdleMillis.coerceIn(60_000L, 3_600_000L),
                 maxConcurrentRequests = resourceLimits.maxLocalHttpConcurrency.coerceAtLeast(1),
             )
         },
@@ -640,6 +650,19 @@ class BridgeGraph(
         listenerFactory = localListenerFactory,
         diagnostics = localDiagnostics,
     )
+
+    // IR-002 / P13: discard a session's local rate-limit bucket when the session ends (S6 path).
+    init {
+        // localListenerFactory is a KtorListenerFactory; expose its rate limiter for cleanup.
+        val factory = localListenerFactory as? KtorListenerFactory
+        if (factory != null) {
+            sessionService.addEndListener(
+                SessionEndListener { ended ->
+                    factory.rateLimiter.discardSession(ended.id)
+                },
+            )
+        }
+    }
 
     val networkMonitor: NetworkMonitor = NetworkMonitor(appContext)
 
