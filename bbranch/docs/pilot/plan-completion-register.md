@@ -13,7 +13,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | Phase | Packages | Done | State |
 |---|---|---|---|
-| 0 Decisions and designs | 6 | 0 | Not started |
+| 0 Decisions and designs | 6 | 0 | In progress (P0.1, P0.6 decided) |
 | 1 Containment | 3 | 0 | Not started |
 | 2 Contract, persistence, migration | 6 | 0 | Not started |
 | 3 Transition authority | 5 | 0 | Not started |
@@ -28,12 +28,12 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
-| P0.1 | Decisions D-01 to D-07 | Owner | No | Not started | — | — |
-| P0.2 | Transition tables | D-06 | No | Not started | — | — |
-| P0.3 | Threat model | — | No | Not started | — | — |
-| P0.4 | Contract mapping design | D-02, ADD-001 | No | Not started | — | — |
-| P0.5 | Migration inventory | ADD-002 | No | Not started | — | — |
-| P0.6 | Decide proposed addenda | Owner | No | Not started | — | — |
+| P0.1 | Decisions D-01 to D-07 | Owner | Yes (2026-12-12) | Done | (this PR) | Owner answers recorded 2026-12-12 |
+| P0.2 | Transition tables | D-06 | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
+| P0.3 | Threat model | — | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
+| P0.4 | Contract mapping design | D-02, ADD-001 | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
+| P0.5 | Migration inventory | ADD-002 | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
+| P0.6 | Decide proposed addenda | Owner | Yes (2026-12-12) | Done | (this PR) | ADD-001, ADD-002 approved; ADD-003 N/A; ADD-004 approved |
 
 ### Phase 1
 
@@ -68,8 +68,9 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
+| P4.0 | Token persistence and security review (ADD-004) | P0.3 | No | Not started | — | — |
 | P4.1 | Reconciliation | Phase 3 | No | Not started | — | — |
-| P4.2 | Credential-aware resume | P4.1, D-03 | No | Not started | — | — |
+| P4.2 | Credential-aware resume | P4.0, P4.1, D-03 | No | Not started | — | — |
 | P4.3 | Per-task concurrency | Phase 3 | No | Not started | — | — |
 | P4.4 | Local background work | D-05 | No | Not started | — | — |
 
@@ -125,3 +126,4 @@ The only place where status is recorded. Work packages are defined in the [imple
 | Date | Change |
 |---|---|
 | 2026-12-12 | Register created. Nothing authorised or started. |
+| 2026-12-12 | P0.1 and P0.6 recorded Done from owner answers. AUTH-1, AUTH-4, AUTH-6 = YES; AUTH-5 = NO. D-01..D-07 decided. ADD-001, ADD-002, ADD-004 approved; ADD-003 N/A. P4.0 added for token persistence (D-03 B / ADD-004). |
