@@ -1,0 +1,127 @@
+# Build Branch unified pilot: plan completion register
+
+The only place where status is recorded. Work packages are defined in the [implementation plan](implementation-plan.md).
+
+## How to use it
+
+- **Authorised:** only the owner sets `Yes`, with the date (and a decision register entry if conditional).
+- **Status:** `Not started`, `In progress`, `In review`, `Done`, `Blocked`, `Dropped`.
+- **Done** needs a merged pull request and evidence: CI run, test names, or a device record. A claim is not evidence.
+- Never delete a row. A dropped package keeps its row and reason.
+
+## Summary
+
+| Phase | Packages | Done | State |
+|---|---|---|---|
+| 0 Decisions and designs | 6 | 0 | Not started |
+| 1 Containment | 3 | 0 | Not started |
+| 2 Contract, persistence, migration | 6 | 0 | Not started |
+| 3 Transition authority | 5 | 0 | Not started |
+| 4 Recovery and concurrency | 4 | 0 | Not started |
+| 5 Operator interface | 3 | 0 | Not started |
+| 6 Boundaries and legacy removal | 6 | 0 | Not started |
+| 7 Verification | 4 | 0 | Not started |
+
+## Work packages
+
+### Phase 0
+
+| ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
+|---|---|---|---|---|---|---|
+| P0.1 | Decisions D-01 to D-07 | Owner | No | Not started | — | — |
+| P0.2 | Transition tables | D-06 | No | Not started | — | — |
+| P0.3 | Threat model | — | No | Not started | — | — |
+| P0.4 | Contract mapping design | D-02, ADD-001 | No | Not started | — | — |
+| P0.5 | Migration inventory | ADD-002 | No | Not started | — | — |
+| P0.6 | Decide proposed addenda | Owner | No | Not started | — | — |
+
+### Phase 1
+
+| ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
+|---|---|---|---|---|---|---|
+| P1.1 | Explicit repository per operation | — | No | Not started | — | — |
+| P1.2 | Intent before branch creation | — | No | Not started | — | — |
+| P1.3 | Verify before adopting a branch | P1.2 | No | Not started | — | — |
+
+### Phase 2
+
+| ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
+|---|---|---|---|---|---|---|
+| P2.1 | TaskContract mapping | P0.4, D-02 | No | Not started | — | — |
+| P2.2 | Room database | D-05 | No | Not started | — | — |
+| P2.3 | Artifact store | P2.2 | No | Not started | — | — |
+| P2.4 | Durable journal and events | P2.2, P1.2 | No | Not started | — | — |
+| P2.5 | Trusted record projection | P2.2 | No | Not started | — | — |
+| P2.6 | Migration | P0.5, P2.1 to P2.5 | No | Not started | — | — |
+
+### Phase 3
+
+| ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
+|---|---|---|---|---|---|---|
+| P3.1 | Transition boundary | Phase 2, P0.2 | No | Not started | — | — |
+| P3.2 | Original flow | P3.1 | No | Not started | — | — |
+| P3.3 | Guided setup | P3.1 | No | Not started | — | — |
+| P3.4 | v3.1 flow | P3.1, P1.1 | No | Not started | — | — |
+| P3.5 | Cut-over | P3.2 to P3.4 | No | Not started | — | — |
+
+### Phase 4
+
+| ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
+|---|---|---|---|---|---|---|
+| P4.1 | Reconciliation | Phase 3 | No | Not started | — | — |
+| P4.2 | Credential-aware resume | P4.1, D-03 | No | Not started | — | — |
+| P4.3 | Per-task concurrency | Phase 3 | No | Not started | — | — |
+| P4.4 | Local background work | D-05 | No | Not started | — | — |
+
+### Phase 5
+
+| ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
+|---|---|---|---|---|---|---|
+| P5.1 | Dashboard | Phase 3 | No | Not started | — | — |
+| P5.2 | Task workspace | P5.1 | No | Not started | — | — |
+| P5.3 | Host navigation and share target | P5.2 | No | Not started | — | — |
+
+### Phase 6
+
+| ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
+|---|---|---|---|---|---|---|
+| P6.1 | Repository port and registry | Phase 4 | No | Not started | — | — |
+| P6.2 | Admission and validation | Phase 4 | No | Not started | — | — |
+| P6.3 | Handoff and assurance level | Phase 4, D-04 | No | Not started | — | — |
+| P6.4 | Cancellation and expiry | Phase 4 | No | Not started | — | — |
+| P6.5 | Retention and deletion | Phase 4, D-07 | No | Not started | — | — |
+| P6.6 | Legacy removal | P6.1 to P6.5, Phase 5 | No | Not started | — | — |
+
+### Phase 7
+
+| ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
+|---|---|---|---|---|---|---|
+| P7.1 | Test matrix | Phase 6 | No | Not started | — | — |
+| P7.2 | Security review | Phase 6, P0.3 | No | Not started | — | — |
+| P7.3 | Device run | P7.1 | No | Not started | — | — |
+| P7.4 | Acceptance record | P7.1 to P7.3 | No | Not started | — | — |
+
+## Acceptance criteria (specification §17.2)
+
+| ID | Outcome | Status | Evidence | Accepted by owner |
+|---|---|---|---|---|
+| AC-01 | Independent tasks in both profiles | Not demonstrated | — | — |
+| AC-02 | Stable task ID | Not demonstrated | — | — |
+| AC-03 | Survives restart, all three flows | Not demonstrated | — | — |
+| AC-04 | UI reconstructs each workspace | Not demonstrated | — | — |
+| AC-05 | Interrupted operations reconciled | Not demonstrated | — | — |
+| AC-06 | Mismatch not adopted or deleted | Not demonstrated | — | — |
+| AC-07 | No cross-repository redirection | Not demonstrated | — | — |
+| AC-08 | Manual handoff, agent-neutral | Not demonstrated | — | — |
+| AC-09 | Task-scoped, auditable validation and delivery | Not demonstrated | — | — |
+| AC-10 | One contract model, digests unchanged | Not demonstrated | — | — |
+| AC-11 | Non-destructive migration | Not demonstrated | — | — |
+| AC-12 | No global in-memory dependence | Not demonstrated | — | — |
+| AC-13 | True assurance level shown | Not demonstrated | — | — |
+| AC-14 | Required tests pass in CI | Not demonstrated | — | — |
+
+## History
+
+| Date | Change |
+|---|---|
+| 2026-12-12 | Register created. Nothing authorised or started. |
