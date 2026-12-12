@@ -199,6 +199,11 @@ class GitHubResourceLimitsB10Test {
             override val maxInFlightOperations get() = currentLimits.maxInFlightOperations
             override val maxLocalHttpConcurrency get() = currentLimits.maxLocalHttpConcurrency
             override val localRateLimitPerMinute get() = currentLimits.localRateLimitPerMinute
+            override val localRateLimitGlobalPerMinute get() = currentLimits.localRateLimitGlobalPerMinute
+            override val localRateLimitHealthPerMinute get() = currentLimits.localRateLimitHealthPerMinute
+            override val localRateLimitFailedAuthPerMinute get() = currentLimits.localRateLimitFailedAuthPerMinute
+            override val localRateSessionBucketsMax get() = currentLimits.localRateSessionBucketsMax
+            override val localRateSessionIdleMillis get() = currentLimits.localRateSessionIdleMillis
             override val connectTimeoutMillis get() = currentLimits.connectTimeoutMillis
             override val githubRequestTimeoutMillis get() = currentLimits.githubRequestTimeoutMillis
             override val localRequestTimeoutMillis get() = currentLimits.localRequestTimeoutMillis
