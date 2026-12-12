@@ -13,13 +13,13 @@ words. **A is always the proposed default.** Do not put secrets in this file.
 
 | ID | Question | Proposed default (A) | Blocks | Status |
 |---|---|---|---|---|
-| D-01 | Where does Build Branch code live? | Keep `:bbranch` and `bridge/` | Phase 0 | Open |
-| D-02 | How do BTC and `TaskContract` become one? | `TaskContract` subtype, BTC bytes preserved | P0.4, P2.1 | Open |
-| D-03 | Persist the GitHub token? | No | P4.2 | Open |
-| D-04 | Is live broker enforcement required for the pilot? | No | P6.3 | Open |
-| D-05 | Approve Room in `:bbranch` and WorkManager? | Yes to both | P2.2, P4.4 | Open |
-| D-06 | Are both delivery profiles in the pilot? | Yes | P0.2 | Open |
-| D-07 | Retention for `single_branch` tasks? | Until the operator deletes | P6.5 | Open |
+| D-01 | Where does Build Branch code live? | Keep `:bbranch` and `bridge/` | Phase 0 | Decided |
+| D-02 | How do BTC and `TaskContract` become one? | `TaskContract` subtype, BTC bytes preserved | P0.4, P2.1 | Decided |
+| D-03 | Persist the GitHub token? | No | P4.2 | Decided |
+| D-04 | Is live broker enforcement required for the pilot? | No | P6.3 | Decided |
+| D-05 | Approve Room in `:bbranch` and WorkManager? | Yes to both | P2.2, P4.4 | Decided |
+| D-06 | Are both delivery profiles in the pilot? | Yes | P0.2 | Decided |
+| D-07 | Retention for `single_branch` tasks? | Until the operator deletes | P6.5 | Decided |
 
 ## Entries
 
@@ -32,7 +32,9 @@ at the root.
 - **B.** Restructure first, as a separately approved change. Cost: a large move with no functional gain, before any
   pilot work.
 
-**Answer:** · **Date:** · **Notes:**
+**Answer:** A  
+**Date:** 2026-12-12  
+**Notes:**  
 
 ### D-02: One contract
 
@@ -41,21 +43,27 @@ at the root.
 
 See ADD-001: there are two BTC classes to map, not one.
 
-**Answer:** · **Date:** · **Notes:**
+**Answer:** A  
+**Date:** 2026-12-12  
+**Notes:**  
 
 ### D-03: GitHub token
 
 - **A.** Memory only. Recovery of authenticated work waits for the operator to enter the token again.
 - **B.** Keystore-backed storage, allowing background reconciliation. Needs its own security review.
 
-**Answer:** · **Date:** · **Notes:**
+**Answer:** B  
+**Date:** 2026-12-12  
+**Notes:** Create an addendum requiring a sub-phase to satisfy this decision. See ADD-004.
 
 ### D-04: Push broker
 
 - **A.** Not required. Gitana does the writing (W1); direct agent pushes are labelled unbrokered (W3).
 - **B.** Deploy the broker and add its live adversarial tests to the acceptance gate.
 
-**Answer:** · **Date:** · **Notes:**
+**Answer:** A  
+**Date:** 2026-12-12  
+**Notes:**  
 
 ### D-05: Dependencies
 
@@ -64,21 +72,27 @@ See ADD-001: there are two BTC classes to map, not one.
 
 WorkManager is not in the version catalogue today, so A adds a new dependency.
 
-**Answer:** · **Date:** · **Notes:**
+**Answer:** A  
+**Date:** 2026-12-12  
+**Notes:**  
 
 ### D-06: Delivery profiles
 
 - **A.** Both `single_branch` and `dossier`.
 - **B.** `single_branch` first; dossier tasks visible read-only. If chosen, see ADD-003.
 
-**Answer:** · **Date:** · **Notes:**
+**Answer:** A  
+**Date:** 2026-12-12  
+**Notes:**  
 
 ### D-07: Retention for `single_branch`
 
 - **A.** Keep until the operator deletes.
 - **B.** Apply the V31-OI-13 periods.
 
-**Answer:** · **Date:** · **Notes:**
+**Answer:** A  
+**Date:** 2026-12-12  
+**Notes:**  
 
 ## Related authorisations
 
@@ -86,11 +100,11 @@ Separate from the decisions above. Blank means **not authorised**.
 
 | ID | Authorisation | Answer | Date |
 |---|---|---|---|
-| AUTH-1 | Implement Phase 0 documents | | |
+| AUTH-1 | Implement Phase 0 documents | YES | 2026-12-12 |
 | AUTH-2 | Implement Phase 1 | | |
 | AUTH-3 | Implement later phases (name them) | | |
-| AUTH-4 | Add approved dependencies | | |
-| AUTH-5 | Merge without separate approval | | |
-| AUTH-6 | Live GitHub or device operations by an agent | | |
+| AUTH-4 | Add approved dependencies | YES | 2026-12-12 |
+| AUTH-5 | Merge without separate approval | NO | 2026-12-12 |
+| AUTH-6 | Live GitHub or device operations by an agent | YES | 2026-12-12 |
 
 These apply to this pilot only. Authorisations recorded in `docs/x31/` do not carry over.
