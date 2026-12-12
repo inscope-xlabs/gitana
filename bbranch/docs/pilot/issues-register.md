@@ -1,0 +1,94 @@
+# Build Branch unified pilot: issues register
+
+Defects, deviations, gaps and risks for this pilot. The Tool Bridge has its own register in `docs/x31/`.
+
+## How to use it
+
+- IDs are `PIR-nnn`, in order, never reused.
+- **Type:** `Defect`, `Deviation`, `Gap` or `Risk`. **Status:** `Open`, `Accepted` (owner) or `Closed`.
+- **Severity:** `High` (loss of work, wrong target, or blocks the pilot), `Medium`, `Low`.
+- Close only when the closing condition is met; record date and pull request; keep the entry.
+
+**Basis:** found by reading the source at `4233c69`. None has been reproduced on a device or in a test. Each closing
+condition therefore starts with a test that shows the problem.
+
+## Summary
+
+| ID | Issue | Severity | Type | Addressed by | Status |
+|---|---|---|---|---|---|
+| PIR-001 | The original flow keeps only one task | High | Gap | P2.2, P3.2 | Open |
+| PIR-002 | A branch is created before any record of the task | High | Defect | P1.2 | Open |
+| PIR-003 | Guided-setup progress is lost on restart | High | Defect | P3.3 | Open |
+| PIR-004 | An existing branch is adopted without checking its base | High | Defect | P1.3 | Open |
+| PIR-005 | One repository binding is shared by all v3.1 operations | High | Defect | P1.1 | Open |
+| PIR-006 | The binding is not restored after a restart | Medium | Defect | P1.1 | Open |
+| PIR-007 | One mutex for all v3.1 actions; transfer lock is in memory and unsynchronised | Medium | Gap | P4.3 | Open |
+| PIR-008 | Three contract models exist | High | Deviation | P0.4, P2.1 | Open |
+| PIR-009 | Journal entries have mixed meanings under one `.done` name | High | Risk | P0.5, P2.6 | Open |
+| PIR-010 | Authenticated recovery cannot run unattended | Medium | Gap | P4.2, D-03 | Open |
+| PIR-011 | Branch-scoped write enforcement is not proven live | Medium | Gap | P6.3, D-04 | Open |
+| PIR-012 | Three state vocabularies coexist | Medium | Deviation | P0.2, P3.1 | Open |
+| PIR-013 | Uninstall or data clear loses all task state | Low | Risk | — | Open |
+
+## Entries
+
+### PIR-001: One task only
+`FileTaskRecordStore` writes `bbranch/task/task.txt`; `loadTask()` returns one task.
+**Closes when:** ten tasks persist across a restart.
+
+### PIR-002: Branch before record
+`BuildBranchCoordinator.createTask` calls `createBranch` and three `writeFile`s, and saves the task only after
+verification. Process death in between leaves a branch the app does not know.
+**Closes when:** P1.2 tests pass.
+
+### PIR-003: Guided setup loses progress
+Drafts and published contracts persist. The provisioned task, task state, delivery outcome, attestation and commit SHA
+live in `TaskSetupUiState`, and loading a draft sets them to empty.
+**Closes when:** each survives a restart. Could be pulled into Phase 1 if the owner wants it sooner.
+
+### PIR-004: Name-only adoption
+`ContractProvisioner.createBranch`: if the branch exists, it records the step as done, then writes onto it.
+**Closes when:** P1.3 tests pass.
+
+### PIR-005: Shared repository binding
+`BuildBranchGraph` creates one `RepositoryBinding` used by the v3.1 readers, committers and pull request client.
+`TaskSetupViewModel` rebinds it whenever a connection check succeeds. Checking repository B can therefore redirect a
+later operation of a task in repository A.
+**Closes when:** P1.1 tests with two repositories pass.
+
+### PIR-006: Binding after restart
+The only `bind` call is that connection check. After process death the operator screen can be restored while nothing is
+bound, so the adapters refuse.
+**Closes when:** operator actions work on a freshly built graph.
+
+### PIR-007: Global serialisation
+`V31WorkflowService.actions` is a single `Mutex`; `InMemoryTransferLock` is a plain mutable map.
+**Closes when:** different tasks run concurrently and a second transfer of one task is refused after restart.
+
+### PIR-008: Three contract models
+`task/contract/TaskContract`, `bbranch/contract/BuildTaskContract` (1.1) and `bbranch/v31/contract/Btc12Contract` (1.2).
+`:bbranch` does not depend on `:task:contract`. V31-OI-01 recorded 1.2 as an extension of `BuildTaskContract`, but the
+code has a separate class. Specification §4 and §6.3 say otherwise; see ADD-001.
+**Closes when:** both BTC forms map to one `TaskContract` subtype with digests unchanged.
+
+### PIR-009: Journal entry meanings
+`FileOperationJournal` stores any detail as `<id>.done`. `PatchApplicationService` records `candidate` **before**
+updating the ref and `committed` after verification. Importing every `.done` file as success would report unfinished
+patches as delivered. See ADD-002.
+**Closes when:** migration classifies each entry type, with a test for a candidate-only entry.
+
+### PIR-010: Token and recovery
+The token is held in memory only, so work needing GitHub waits for the operator.
+**Closes when:** pending operations are shown as awaiting a credential and resume correctly.
+
+### PIR-011: Broker not proven
+The v3.1 addendum records (V31-OI-03, 8 December 2026) that the broker is not deployed. Current state not checked.
+**Closes when:** assurance levels are shown truthfully, or the live adversarial tests pass.
+
+### PIR-012: State vocabularies
+`BuildBranchLifecycle`, `TaskStates` and the v3.1 task and response states.
+**Closes when:** one transition authority exists and the others are removed or are legacy import inputs only.
+
+### PIR-013: No backup
+`allowBackup="false"`; accepted for the pilot by specification §3.3 if the owner approves v2.
+**Closes when:** the owner marks it `Accepted` or an export is added.

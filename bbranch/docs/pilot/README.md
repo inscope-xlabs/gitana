@@ -1,1 +1,38 @@
-to-do
+# Build Branch unified pilot (v2)
+
+Planning and tracking documents for unifying the three Build Branch flows (original proof of concept, guided setup,
+v3.1 trusted workflow) into one task model, lifecycle, store and operator interface.
+
+> **State on 12 December 2026:** the specification is *proposed*. No decision is recorded, no work package is
+> authorised and no implementation has started. Merging these documents approves nothing.
+
+## Documents
+
+| Document | What it holds | Changes when |
+|---|---|---|
+| [Specification v2](unified-build-branch-pilot-architecture-specification-v2.md) | Architecture and requirements | Only through an approved addendum or a new version |
+| [Implementation plan](implementation-plan.md) | Phases, work packages, files, tests, requirement coverage | Work is re-sequenced or re-scoped |
+| [Plan completion register](plan-completion-register.md) | Status and evidence of every work package and acceptance criterion | Work starts, finishes or is verified |
+| [Decision register](decision-register.md) | Owner decisions D-01 onwards | The owner decides |
+| [Issues register](issues-register.md) | Defects, deviations, gaps and risks | Something is found or closed |
+| [Addendum register](addendum-register.md) | Corrections and changes to the specification | The specification is found wrong or must change |
+| [AGENTS.md](AGENTS.md) | Rules for agents working on the pilot | Working rules change |
+
+## Start here
+
+1. Read the specification, §1 to §7 first.
+2. Answer the open decisions in the [decision register](decision-register.md).
+3. Review the proposed addenda in the [addendum register](addendum-register.md).
+4. Authorise the first work packages.
+
+**Smallest useful first step:** Phase 1 (P1.1 to P1.3) fixes three existing hazards. It needs no new dependency and
+none of decisions D-02 to D-07, so it can be authorised ahead of the rest.
+
+## Related documents
+
+- [`docs/build-branch/`](../../../docs/build-branch/): functional specification v3 and the v3.1 addendum
+- [`docs/Coding Standards.md`](../../../docs/Coding%20Standards.md)
+- [`docs/xgn/`](../../../docs/xgn/): authoritative for agent ingress
+- [`bbranch/README.md`](../../README.md) and [`bbranch/docs/integration/`](../integration/)
+
+The registers in `docs/x31/` belong to the Tool Bridge plan, not to this pilot.
