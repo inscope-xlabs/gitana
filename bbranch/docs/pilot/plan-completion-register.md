@@ -138,3 +138,4 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-13 | P2.1 implemented (additive BuildBranchContract + tests); status In review. |
 | 2026-12-13 | P0.5 completed under AUTH-1 (`ADD-002` approved). Created `bbranch/docs/pilot/design/migration-inventory.md` confirming every on-device path, format, writer/reader, non-disk boundary, and `ADD-002` journal classification against `bb:` sources (including P2.1 additions); `P0.5` recorded `In review` (re-synced after PR #106 / P2.1 register merge) and `PIR-009` updated. |
 | 2026-12-13 | Earlier Build Branch plans closed (D-08) and open items raised as ADD-006 to ADD-012 (`Proposed`), mapped to P2.7, P5.2, P6.1, P6.2, P7.3 and P7.4. No authorisation or status changed. |
+| 2026-12-13 | Owner approved ADD-006 to ADD-012. No work package was authorised and no status changed. |

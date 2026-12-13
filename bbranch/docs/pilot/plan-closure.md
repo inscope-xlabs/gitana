@@ -3,9 +3,7 @@
 Authority: [D-08](decision-register.md). **In force once the owner merges the change that adds this file.** From then,
 the unified pilot is the only implementation pathway for Build Branch.
 
-The open items are carried by [ADD-006 to ADD-012](addendum-register.md), which are `Proposed`. Approve or reject each
-before merging. A rejected one means its item is not carried. While one is still `Proposed`, the rule it carries from a
-closed plan is not dropped: in particular, do not delete a task branch before its outputs are archived and verified.
+The open items are carried by [ADD-006 to ADD-012](addendum-register.md), approved by the owner on 2026-12-13.
 
 Closing a plan stops new work being taken from it. It does not delete the document, undo built code, or claim that
 the plan's acceptance checks passed.
@@ -31,8 +29,6 @@ the runbook, the state transitions and the manual test record also stay as they 
 stay.
 
 ## 2. Where each open item went
-
-Entries that name an ADD apply once that addendum is approved.
 
 Found by reading the plans and, where noted, the source at `bfef18f`. Nothing was built or run.
 

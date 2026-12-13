@@ -19,9 +19,6 @@ Status is tracked only in the [completion register](plan-completion-register.md)
 - **Done** means: exit check met, tests green in CI, registers updated, owner review where stated.
 - Where an addendum is `Proposed`, the work package says so. It must be decided before that package starts.
 
-Items that cite ADD-007 to ADD-011, including UI-8, UI-9, BR-5, PLN-4, AC-15 and AC-16, apply once that addendum is
-approved ([addendum register](addendum-register.md)).
-
 ## 2. Phase order
 
 ```text
