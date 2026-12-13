@@ -15,7 +15,6 @@ import com.inscopexlabs.gitana.task.contract.TaskIssue
 import com.inscopexlabs.gitana.task.contract.TaskIssueCode
 import com.inscopexlabs.gitana.task.contract.TaskValue
 import com.inscopexlabs.gitana.task.contract.Verification
-import java.security.MessageDigest
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
@@ -449,9 +448,6 @@ class BuildBranchContract private constructor(
         private val IDENTIFIER = Regex("[A-Za-z0-9._:/-]{1,256}")
     }
 }
-
-internal fun sha256Hex(bytes: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
 internal fun parseCreatedAtMillis(raw: String?): Long {
     if (raw.isNullOrBlank()) return 0L
