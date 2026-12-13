@@ -47,7 +47,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
-| P2.1 | TaskContract mapping | P0.4, D-02, ADD-005 | Yes (AUTH-3, 2026-12-13) | Not started | — | — |
+| P2.1 | TaskContract mapping | P0.4, D-02, ADD-005 | Yes (AUTH-3, 2026-12-13) | In review | (this PR) | Additive: `:task:contract` dep, `BuildBranchContract`, BTC 1.3 schema resource, wrap 1.1/1.2; unit tests added (Gradle not run in agent environment) |
 | P2.2 | Room database | D-05 | No | Not started | — | — |
 | P2.3 | Artifact store | P2.2 | No | Not started | — | — |
 | P2.4 | Durable journal and events | P2.2, P1.2 | No | Not started | — | — |
@@ -133,3 +133,4 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-12 | AUTH-2 updated for P1.3 authorisation (`P1.1, P1.2, P1.3: YES`). P1.3 implemented (`ContractProvisioner` records resulting head SHA after each `writeFile`, verifies `head == base` or journal-recorded commit chain before adopting an existing branch, refuses foreign/unrecorded branches cleanly; `GitDataCommitter` `createBranchIfMissing` refuses existing heads != `parentSha`; committer audit recorded under `PIR-004`) and moved to `In review` after `:bbranch:testDebugUnitTest`, `:task:contract:test`, `:app:testDebugUnitTest`, and `:app:assembleDebug` passed. |
 | 2026-12-12 | P1.1, P1.2, P1.3 marked Done after verification: CI runs #169, #170, #171 passed on their commits. No pull request exists (commits went directly to `main`); Merging this change records the owner's acceptance of those commits and CI runs in place of a merged pull request per package. Summary counts for Phases 0 and 4 corrected. |
 | 2026-12-13 | P0.4 Done: contract mapping design and BTC 1.3 schema (#106). ADD-005 approved; ADD-001 superseded. P2.1 authorised (AUTH-3) and re-scoped as additive; it no longer waits for P0.5. P2.7 added, not authorised. |
+| 2026-12-13 | P2.1 implemented (additive BuildBranchContract + tests); status In review. |
