@@ -4,7 +4,7 @@
 |---|---|
 | Specification | [v2](unified-build-branch-pilot-architecture-specification-v2.md) (Proposed) |
 | Code baseline | `4233c69`, read statically; nothing built or run |
-| Status | Proposed. No work package is authorised |
+| Status | Phases 0 and 1 authorised; see the [completion register](plan-completion-register.md) |
 | Prepared | 12 December 2026 |
 
 Status is tracked only in the [completion register](plan-completion-register.md).
@@ -112,6 +112,7 @@ P3.2 to P3.4 switch readers and writers together in one release through P3.5, so
 
 | ID | Work | Main files | Tests | Requirements |
 |---|---|---|---|---|
+| P4.0 | Token persistence and security review (ADD-004); needs P0.3 | `bb:github/`, `design/threat-model.md` | Storage, rotation and revocation | CRD-1 |
 | P4.1 | Reconciliation per operation type | `bb:application/recovery/` *(new)*, `bb:workflow/BuildBranchRecovery`, `bb:v31/github/`, `bb:delivery/` | Death before intent, after intent, during call, before commit; matching and mismatched resources | STA-2, OP-2, OP-3, OP-4, RCV-1, RCV-3, RCV-4, RCV-5, DEL-2 |
 | P4.2 | Credential-aware parking and resume | `bb:github/`, `bb:application/` | No token; wrong-repository token; offline | CRD-1, CRD-2, CRD-3 |
 | P4.3 | Per-task serialisation; durable transfer and delivery exclusion (PIR-007) | `bb:v31/workflow/V31WorkflowService`, `bb:v31/transfer/TransferLock`, `bb:v31/records/` | Concurrent tasks; second transfer refused after restart; thread safety | CNC-1, CNC-2, CNC-3, CNC-4, CNC-5 |
