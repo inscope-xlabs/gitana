@@ -14,7 +14,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 | Phase | Packages | Done | State |
 |---|---|---|---|
 | 0 Decisions and designs | 6 | 0 | In progress (P0.1, P0.6 decided) |
-| 1 Containment | 3 | 0 | In progress (P1.1, P1.2 in review) |
+| 1 Containment | 3 | 0 | In progress (P1.1, P1.2, P1.3 in review) |
 | 2 Contract, persistence, migration | 6 | 0 | Not started |
 | 3 Transition authority | 5 | 0 | Not started |
 | 4 Recovery and concurrency | 4 | 0 | Not started |
@@ -41,7 +41,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 |---|---|---|---|---|---|---|
 | P1.1 | Explicit repository per operation | — | Yes (AUTH-2, 2026-12-12) | In review | (local workspace — awaiting PR review) | `./gradlew :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `./gradlew :app:testDebugUnitTest` (pass); `V31GraphTest` (multi-repo interleaved + simulated restart), `V31WorkflowServiceTest`, `GitHub*Test`, `TransferTest`, `DeliveryTest` |
 | P1.2 | Intent before branch creation | — | Yes (AUTH-2, 2026-12-12) | In review | (local workspace — awaiting PR review) | `./gradlew :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `./gradlew :app:testDebugUnitTest` (pass); `OperationJournalTest` (file `.intent` persistence across restart, `.done` isolation, legacy `.done` readability), `BuildBranchCoordinatorTest` (failure before & after `createBranch` leaves durable `.intent` without overwriting `task.txt`), `ContractProvisionerTest`, `GitDataCommitterTest`, `ResponseIsolationTest` |
-| P1.3 | Verify before adopting a branch | P1.2 | No | Not started | — | — |
+| P1.3 | Verify before adopting a branch | P1.2 | Yes (AUTH-2, 2026-12-12) | In review | (local workspace — awaiting PR review) | `./gradlew :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug :app:testDebugUnitTest` (pass); `ContractProvisionerTest` (matching base adopted, foreign branch refused untouched, partial provisioning resumed across restart, unrecorded commit refused), `OperationJournalTest` (`detailsWithPrefix`), `GitDataCommitterTest` (`createBranchIfMissing` refuses foreign head & adopts matching `parentSha`); committer audit recorded in `issues-register.md` (`PIR-004`) |
 
 ### Phase 2
 
@@ -129,3 +129,4 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-12 | P0.1 and P0.6 recorded Done from owner answers. AUTH-1, AUTH-4, AUTH-6 = YES; AUTH-5 = NO. D-01..D-07 decided. ADD-001, ADD-002, ADD-004 approved; ADD-003 N/A. P4.0 added for token persistence (D-03 B / ADD-004). |
 | 2026-12-12 | AUTH-2 updated for P1.1 authorisation (`P1.1: YES; P1.2, P1.3 not authorised`). P1.1 implemented (`RepositoryBinding` removed; explicit `RepositoryRef` per operation across ports, adapters, `TransferExecutor`, `DeliveryManager`, `V31WorkflowService`, and `BuildBranchGraph`) and moved to `In review` after `:bbranch:testDebugUnitTest`, `:task:contract:test`, `:app:testDebugUnitTest`, and `:app:assembleDebug` passed. |
 | 2026-12-12 | AUTH-2 updated for P1.2 authorisation (`P1.1, P1.2: YES (P1.3 not authorised)`). P1.2 implemented (`OperationIntent`/`recordIntent` using separate `.intent` files in `OperationJournal`, recorded before every `createBranch` in `BuildBranchCoordinator`, `ContractProvisioner`, `GitDataCommitter`, and `ResponseBranchProvisioner`, without touching single-slot `task.txt`) and moved to `In review` after `:bbranch:testDebugUnitTest`, `:task:contract:test`, `:app:testDebugUnitTest`, and `:app:assembleDebug` passed. |
+| 2026-12-12 | AUTH-2 updated for P1.3 authorisation (`P1.1, P1.2, P1.3: YES`). P1.3 implemented (`ContractProvisioner` records resulting head SHA after each `writeFile`, verifies `head == base` or journal-recorded commit chain before adopting an existing branch, refuses foreign/unrecorded branches cleanly; `GitDataCommitter` `createBranchIfMissing` refuses existing heads != `parentSha`; committer audit recorded under `PIR-004`) and moved to `In review` after `:bbranch:testDebugUnitTest`, `:task:contract:test`, `:app:testDebugUnitTest`, and `:app:assembleDebug` passed. |

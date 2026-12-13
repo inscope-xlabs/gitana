@@ -85,10 +85,11 @@ class ContractProvisioner(
     }
 
     /**
-     * Creates the branch of the task.
+     * Creates or adopts the branch of the task.
      *
-     * A branch that already exists is kept: the provisioning never creates a second
-     * branch for the same task.
+     * An existing branch is adopted only when its head equals [base], or when every commit
+     * between its head and [base] is recorded by [journal] for [taskId]. Foreign or
+     * unverified branches are refused with a clear reason without modification (RCV-2).
      */
     private suspend fun createBranch(
         reference: RepositoryRef,
@@ -97,12 +98,22 @@ class ContractProvisioner(
         taskId: String,
     ) {
         val operation = operationId(taskId, "branch")
-        if (journal.isDone(operation)) {
+        val existingHead = gitHub.readBranchHead(reference, branch)
+        if (existingHead != null) {
+            verifyExistingBranch(reference, branch, base, existingHead, taskId)
+            if (!journal.isDone(operation)) {
+                journal.record(
+                    operation,
+                    "the branch was adopted at " + existingHead + " from " + base,
+                )
+            }
             return
         }
-        if (gitHub.branchExists(reference, branch)) {
-            journal.record(operation, "the branch existed already")
-            return
+        if (journal.isDone(operation)) {
+            throw IllegalStateException(
+                "The branch " + branch + " in " + reference.fullName +
+                    " was recorded in the journal, but it no longer exists on the provider.",
+            )
         }
         journal.recordIntent(
             OperationIntent(
@@ -119,8 +130,54 @@ class ContractProvisioner(
         journal.record(operation, "the branch was created from " + base)
     }
 
+    private suspend fun verifyExistingBranch(
+        reference: RepositoryRef,
+        branch: String,
+        base: String,
+        headSha: String,
+        taskId: String,
+    ) {
+        if (headSha == base) {
+            return
+        }
+        val recordedCommits = recordedWriteCommits(taskId)
+        val visited = linkedSetOf<String>()
+        var current = headSha
+        while (current != base) {
+            if (!visited.add(current)) {
+                throw IllegalStateException(
+                    "The branch " + branch + " in " + reference.fullName +
+                        " contains a commit cycle at " + current + " and cannot be adopted.",
+                )
+            }
+            if (visited.size > MAX_COMMIT_WALK_DEPTH) {
+                throw IllegalStateException(
+                    "The branch " + branch + " in " + reference.fullName +
+                        " has more commits above base " + base +
+                        " than provisioning can verify and cannot be adopted.",
+                )
+            }
+            if (!recordedCommits.contains(current)) {
+                throw IllegalStateException(
+                    "The branch " + branch + " in " + reference.fullName +
+                        " already exists at " + headSha + ", and commit " + current +
+                        " above base " + base + " is not recorded in the operation journal.",
+                )
+            }
+            val commitInfo = gitHub.readCommitInfo(reference, current)
+            if (commitInfo.parents.size != 1) {
+                throw IllegalStateException(
+                    "The branch " + branch + " in " + reference.fullName +
+                        " has commit " + current + " with " + commitInfo.parents.size +
+                        " parents; expected a linear chain from base " + base + ".",
+                )
+            }
+            current = commitInfo.parents.single()
+        }
+    }
+
     /**
-     * Writes one file onto the branch.
+     * Writes one file onto the branch and records the resulting commit head in the journal.
      */
     private suspend fun writeFile(
         reference: RepositoryRef,
@@ -134,7 +191,27 @@ class ContractProvisioner(
             return
         }
         gitHub.writeFile(reference, branch, path, content)
-        journal.record(operation, "the file was written")
+        val resultingHead = gitHub.readBranchHead(reference, branch)
+        val detail = if (!resultingHead.isNullOrBlank()) {
+            WRITE_COMMIT_PREFIX + resultingHead
+        } else {
+            WRITE_DETAIL_FALLBACK
+        }
+        journal.record(operation, detail)
+    }
+
+    private suspend fun recordedWriteCommits(taskId: String): Set<String> =
+        journal.detailsWithPrefix(operationId(taskId, "write", "")).values
+            .mapNotNull(::commitShaFromWriteDetail)
+            .toSet()
+
+    private fun commitShaFromWriteDetail(detail: String): String? {
+        if (!detail.startsWith(WRITE_COMMIT_PREFIX)) {
+            return null
+        }
+        return detail.removePrefix(WRITE_COMMIT_PREFIX)
+            .trim()
+            .takeIf { sha -> sha.isNotEmpty() && sha.none { it.isWhitespace() } }
     }
 
     /**
@@ -182,4 +259,10 @@ class ContractProvisioner(
      */
     private fun operationId(taskId: String, kind: String, path: String? = null): String =
         "provision-" + taskId + "-" + kind + (path?.let { "-" + it.replace("/", "_") } ?: "")
+
+    companion object {
+        const val WRITE_COMMIT_PREFIX: String = "the file was written at commit "
+        private const val WRITE_DETAIL_FALLBACK: String = "the file was written"
+        private const val MAX_COMMIT_WALK_DEPTH: Int = 100
+    }
 }

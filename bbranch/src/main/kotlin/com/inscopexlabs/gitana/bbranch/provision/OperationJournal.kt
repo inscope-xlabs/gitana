@@ -64,6 +64,9 @@ interface OperationJournal {
 
     /** Returns all pending [OperationIntent] entries not yet superseded by a completion record. */
     suspend fun pendingIntents(): List<OperationIntent>
+
+    /** Returns recorded completion details keyed by operation id for entries whose id starts with [prefix]. */
+    suspend fun detailsWithPrefix(prefix: String): Map<String, String>
 }
 
 /** The journal that keeps the operations in memory. */
@@ -92,6 +95,9 @@ class InMemoryOperationJournal : OperationJournal {
 
     override suspend fun pendingIntents(): List<OperationIntent> =
         intents.values.filterNot { operations.containsKey(it.operationId) }.toList()
+
+    override suspend fun detailsWithPrefix(prefix: String): Map<String, String> =
+        operations.filterKeys { it.startsWith(prefix) }.toMap()
 }
 
 /**
@@ -168,6 +174,19 @@ class FileOperationJournal(
                 if (file(opId).exists()) null else parseIntent(file)
             }
             ?: emptyList()
+    }
+
+    override suspend fun detailsWithPrefix(prefix: String): Map<String, String> = withContext(dispatcher) {
+        val directory = File(rootDirectory, "operations")
+        directory.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(DONE_SUFFIX) }
+            ?.mapNotNull { file ->
+                val operationId = file.name.removeSuffix(DONE_SUFFIX)
+                if (operationId.startsWith(prefix)) operationId to file.readText() else null
+            }
+            ?.sortedBy { it.first }
+            ?.toMap()
+            ?: emptyMap()
     }
 
     private fun ensureOperationsDirectory(target: File) {

@@ -179,4 +179,49 @@ class GitDataCommitterTest {
         assertTrue(journal.isDone("delivery-op-2"))
         assertTrue(journal.pendingIntents().isEmpty())
     }
+
+    @Test
+    fun `createBranchIfMissing refuses an existing branch whose head differs from parentSha`() = runTest {
+        val foreignSha = "9999999999999999999999999999999999999999"
+        provider.seedBranch(repository, "delivery/task-101", foreignSha)
+
+        val failure = runCatching {
+            committer().commit(
+                repository = repository,
+                branch = "delivery/task-101",
+                files = mapOf("src/Hello.kt" to "fun main() {}\n".toByteArray()),
+                message = "delivery",
+                parentSha = "parent-sha",
+                operationId = "delivery-op-foreign",
+                createBranchIfMissing = true,
+            )
+        }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertEquals(foreignSha, provider.branchHead(repository, "delivery/task-101"))
+        assertEquals(0, provider.calls.count { it == "createBranch" })
+        assertEquals(0, provider.calls.count { it == "createCommit" })
+        assertEquals(0, provider.calls.count { it == "updateRef" })
+        assertFalse(journal.isDone("delivery-op-foreign"))
+    }
+
+    @Test
+    fun `createBranchIfMissing adopts an existing branch pointing at parentSha`() = runTest {
+        provider.seedBranch(repository, "delivery/task-102", "parent-sha")
+
+        val result = committer().commit(
+            repository = repository,
+            branch = "delivery/task-102",
+            files = mapOf("src/Hello.kt" to "fun main() {}\n".toByteArray()),
+            message = "delivery",
+            parentSha = "parent-sha",
+            operationId = "delivery-op-match",
+            createBranchIfMissing = true,
+        )
+
+        assertFalse(result.noop)
+        assertEquals(0, provider.calls.count { it == "createBranch" })
+        assertEquals(result.sha, provider.branchHead(repository, "delivery/task-102"))
+        assertTrue(journal.isDone("delivery-op-match"))
+    }
 }

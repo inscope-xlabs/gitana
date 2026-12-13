@@ -103,6 +103,26 @@ class FakeGitHubPort(
         val bytes = content.toByteArray(Charsets.UTF_8)
         files[key(repository, branch, path)] = bytes
         writtenFiles += path
+        val bKey = branchKey(repository, branch)
+        val previousHead = branches[bKey]
+        if (previousHead != null) {
+            val raw = (if (isolateRepositories) repository.fullName + "|" else "") +
+                branch + "|" + path + "|" + previousHead + "|" + content
+            val commitSha = "commit-" + shaOf(raw.toByteArray(Charsets.UTF_8))
+            val cKey = commitKey(repository, commitSha)
+            commitInfos[cKey] = GitHubCommitInfo(
+                sha = commitSha,
+                treeSha = "tree-" + commitSha,
+                parents = listOf(previousHead),
+            )
+            val prefix = bKey + "|"
+            val snapshot = linkedMapOf<String, ByteArray>()
+            files.entries.filter { it.key.startsWith(prefix) }.forEach { (k, v) ->
+                snapshot[k.removePrefix(prefix)] = v
+            }
+            commitSnapshots[cKey] = snapshot
+            branches[bKey] = commitSha
+        }
         return GitHubFileEntry(path, bytes.size.toLong(), "sha-" + path.hashCode(), isDirectory = false)
     }
 

@@ -69,6 +69,16 @@ class GitDataCommitter(
                 paths = files.keys.toList(),
             )
         }
+        if (createBranchIfMissing) {
+            val existingHead = gitHub.readBranchHead(repository, branch)
+            if (existingHead != null && existingHead != parentSha) {
+                throw IllegalStateException(
+                    "The branch " + branch + " in " + repository.fullName +
+                        " already points at " + existingHead + " instead of the expected base " +
+                        parentSha + ".",
+                )
+            }
+        }
         val entries = files.map { (path, content) ->
             TreeEntry(
                 path = path,
@@ -83,19 +93,28 @@ class GitDataCommitter(
         val baseTree = gitHub.readCommitTree(repository, parentSha)
         val tree = gitHub.createTree(repository, baseTree, entries)
         val commit = gitHub.createCommit(repository, message, tree, listOf(parentSha))
-        if (createBranchIfMissing && !gitHub.branchExists(repository, branch)) {
-            journal.recordIntent(
-                OperationIntent(
-                    operationId = operationId,
-                    taskId = taskIdFromBranch(branch, operationId),
-                    operationType = OperationType.CREATE_BRANCH,
-                    repository = repository.fullName,
-                    branch = branch,
-                    baseSha = parentSha,
-                    recordedAtMillis = System.currentTimeMillis(),
-                ),
-            )
-            gitHub.createBranch(repository, branch, parentSha)
+        if (createBranchIfMissing) {
+            val headBeforeCreate = gitHub.readBranchHead(repository, branch)
+            if (headBeforeCreate == null) {
+                journal.recordIntent(
+                    OperationIntent(
+                        operationId = operationId,
+                        taskId = taskIdFromBranch(branch, operationId),
+                        operationType = OperationType.CREATE_BRANCH,
+                        repository = repository.fullName,
+                        branch = branch,
+                        baseSha = parentSha,
+                        recordedAtMillis = System.currentTimeMillis(),
+                    ),
+                )
+                gitHub.createBranch(repository, branch, parentSha)
+            } else if (headBeforeCreate != parentSha) {
+                throw IllegalStateException(
+                    "The branch " + branch + " in " + repository.fullName +
+                        " already points at " + headBeforeCreate + " instead of the expected base " +
+                        parentSha + ".",
+                )
+            }
         }
         gitHub.updateRef(repository, branch, commit)
         files.forEach { (path, content) ->

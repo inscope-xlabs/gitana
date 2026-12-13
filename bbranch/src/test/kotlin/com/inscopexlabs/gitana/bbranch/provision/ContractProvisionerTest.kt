@@ -9,20 +9,30 @@ import com.inscopexlabs.gitana.bbranch.contract.TransportBlock
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubBranch
+import com.inscopexlabs.gitana.bbranch.github.GitHubFileEntry
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.IOException
 
 /**
  * Standard 2, Stage 5: the provisioning is covered against the fake provider, so that the
  * branch, the files and the read back are proven without a network.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class ContractProvisionerTest {
+
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
 
     private val provider = FakeGitHubPort()
     private val journal = InMemoryOperationJournal()
@@ -214,5 +224,124 @@ class ContractProvisionerTest {
         assertEquals("1111111111111111111111111111111111111111", intentSeenBeforeCreateBranch!!.baseSha)
         assertFalse(journal.isDone("provision-task-abc123-branch"))
         assertEquals(listOf(intentSeenBeforeCreateBranch), journal.pendingIntents())
+    }
+
+    @Test
+    fun `an existing branch pointing at the base sha is verified and adopted`() = runTest {
+        val contract = ContractFixtures.valid()
+        val repository = RepositoryRef("acme", "widgets")
+        provider.seedBranch(repository, "bbranch/task-abc123", contract.repository.baseRevision)
+
+        val task = provisioner().provision(contract)
+
+        assertEquals(0, provider.calls.count { it == "createBranch" })
+        assertEquals("bbranch/task-abc123", task.branch)
+        assertTrue(journal.isDone("provision-task-abc123-branch"))
+        assertTrue(provider.files.containsKey("bbranch/task-abc123|.bbranch/tasks/task-abc123/contract.json"))
+        assertTrue(provider.files.containsKey("bbranch/task-abc123|.bbranch/tasks/task-abc123/TASK.md"))
+    }
+
+    @Test
+    fun `a foreign branch with a different head is refused and left untouched`() = runTest {
+        val contract = ContractFixtures.valid()
+        val repository = RepositoryRef("acme", "widgets")
+        val foreignSha = "9999999999999999999999999999999999999999"
+        provider.seedBranch(repository, "bbranch/task-abc123", foreignSha)
+        provider.files["bbranch/task-abc123|README.md"] = "foreign work".toByteArray(Charsets.UTF_8)
+
+        val failure = runCatching { provisioner().provision(contract) }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertTrue(failure!!.message!!.contains("not recorded in the operation journal"))
+        assertEquals(0, provider.calls.count { it == "createBranch" })
+        assertEquals(0, provider.calls.count { it == "writeFile" })
+        assertEquals(foreignSha, provider.branchHead(repository, "bbranch/task-abc123"))
+        assertEquals("foreign work", provider.files["bbranch/task-abc123|README.md"]!!.toString(Charsets.UTF_8))
+        assertFalse(provider.files.containsKey("bbranch/task-abc123|.bbranch/tasks/task-abc123/contract.json"))
+        assertFalse(journal.isDone("provision-task-abc123-branch"))
+    }
+
+    @Test
+    fun `partial provisioning resumes across restarts when every commit above base is in the journal`() = runTest {
+        val contract = ContractFixtures.valid()
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val fileJournal = FileOperationJournal(temporaryFolder.root, dispatcher)
+        var failTaskMd = true
+        val port = object : BBranchGitHubPort by provider {
+            override suspend fun writeFile(
+                repository: RepositoryRef,
+                branch: String,
+                path: String,
+                content: String,
+            ): GitHubFileEntry {
+                if (failTaskMd && path.endsWith("/TASK.md")) {
+                    throw IOException("interrupted before writing TASK.md")
+                }
+                return provider.writeFile(repository, branch, path, content)
+            }
+        }
+        val firstRun = ContractProvisioner(
+            gitHub = port,
+            journal = fileJournal,
+            identity = DefaultTaskIdentityGenerator(),
+        )
+
+        val firstFailure = runCatching { firstRun.provision(contract) }.exceptionOrNull()
+        assertNotNull(firstFailure)
+        val intermediateHead = provider.branchHead(RepositoryRef("acme", "widgets"), "bbranch/task-abc123")
+        assertNotNull(intermediateHead)
+        assertTrue(intermediateHead != contract.repository.baseRevision)
+        assertEquals(2, provider.calls.count { it == "writeFile" })
+
+        failTaskMd = false
+        val resumedJournal = FileOperationJournal(temporaryFolder.root, dispatcher)
+        val secondRun = ContractProvisioner(
+            gitHub = port,
+            journal = resumedJournal,
+            identity = DefaultTaskIdentityGenerator(),
+        )
+
+        val resumedTask = secondRun.provision(contract)
+
+        assertEquals(1, provider.calls.count { it == "createBranch" })
+        assertEquals(3, provider.calls.count { it == "writeFile" })
+        assertTrue(resumedTask.branchHeadSha != intermediateHead)
+        assertTrue(provider.files.containsKey("bbranch/task-abc123|.bbranch/tasks/task-abc123/TASK.md"))
+        assertTrue(resumedJournal.isDone("provision-task-abc123-branch"))
+    }
+
+    @Test
+    fun `resuming fails when an unrecorded commit was added above the journaled commits`() = runTest {
+        val contract = ContractFixtures.valid()
+        val repository = RepositoryRef("acme", "widgets")
+        var failTaskJson = true
+        val port = object : BBranchGitHubPort by provider {
+            override suspend fun writeFile(
+                repository: RepositoryRef,
+                branch: String,
+                path: String,
+                content: String,
+            ): GitHubFileEntry {
+                if (failTaskJson && path.endsWith("/task.json")) {
+                    throw IOException("interrupted")
+                }
+                return provider.writeFile(repository, branch, path, content)
+            }
+        }
+        val firstRun = ContractProvisioner(port, journal, DefaultTaskIdentityGenerator())
+        assertNotNull(runCatching { firstRun.provision(contract) }.exceptionOrNull())
+
+        val headAfterContractJson = provider.branchHead(repository, "bbranch/task-abc123")!!
+        val tree = provider.createTree(repository, "base", emptyList())
+        val externalCommit = provider.createCommit(repository, "external work", tree, listOf(headAfterContractJson))
+        provider.updateRef(repository, "bbranch/task-abc123", externalCommit)
+
+        failTaskJson = false
+        val failure = runCatching { firstRun.provision(contract) }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertTrue(failure!!.message!!.contains(externalCommit))
+        assertEquals(externalCommit, provider.branchHead(repository, "bbranch/task-abc123"))
+        assertFalse(provider.files.containsKey("bbranch/task-abc123|.bbranch/tasks/task-abc123/task.json"))
     }
 }

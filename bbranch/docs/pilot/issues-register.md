@@ -50,6 +50,7 @@ live in `TaskSetupUiState`, and loading a draft sets them to empty.
 ### PIR-004: Name-only adoption
 `ContractProvisioner.createBranch`: if the branch exists, it records the step as done, then writes onto it.
 **Closes when:** P1.3 tests pass.
+**Verification note & committer audit (2026-12-12):** Verified locally in P1.3 by `ContractProvisionerTest`, `OperationJournalTest`, and `GitDataCommitterTest`. Audited `GitDataCommitter` and v3.1 committers: `GitHubDeliveryBranchCommitter` checks `head == null || head == baseSha` and `GitDataCommitter` (`createBranchIfMissing = true`) now also rejects any existing head != `parentSha`; `GitHubTransferCommitter` and `ResponseIntake` require `readBranchHead` to match `parentSha`/`permittedBranch` before committing; `ResponseBranchProvisioner` refuses any already-existing response branch; `DossierProvisioner` passes `createBranchIfMissing = false` (never creates/adopts a branch by name, relying on non-forced `updateRef` to match git history). Remains `Open` until the PR is created and merged.
 
 ### PIR-005: Shared repository binding
 `BuildBranchGraph` creates one `RepositoryBinding` used by the v3.1 readers, committers and pull request client.

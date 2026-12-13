@@ -115,4 +115,50 @@ class OperationJournalTest {
         assertNull(journal.intent("op-1"))
         assertTrue(journal.pendingIntents().isEmpty())
     }
+
+    @Test
+    fun `detailsWithPrefix returns matching done entries only and survives restart`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val fileJournal = FileOperationJournal(temporaryFolder.root, dispatcher)
+        fileJournal.recordIntent(
+            OperationIntent(
+                operationId = "provision-task-1-write-pending",
+                taskId = "task-1",
+                operationType = OperationType.CREATE_BRANCH,
+                repository = "acme/widgets",
+                branch = "bbranch/task-1",
+                baseSha = "base",
+            ),
+        )
+        fileJournal.record("provision-task-1-write-a", "the file was written at commit c1")
+        fileJournal.record("provision-task-1-write-b", "the file was written at commit c2")
+        fileJournal.record("provision-task-2-write-a", "the file was written at commit c9")
+
+        val reopened = FileOperationJournal(temporaryFolder.root, dispatcher)
+        assertEquals(
+            mapOf(
+                "provision-task-1-write-a" to "the file was written at commit c1",
+                "provision-task-1-write-b" to "the file was written at commit c2",
+            ),
+            reopened.detailsWithPrefix("provision-task-1-write-"),
+        )
+
+        val memoryJournal = InMemoryOperationJournal()
+        memoryJournal.recordIntent(
+            OperationIntent(
+                operationId = "provision-task-1-write-pending",
+                taskId = "task-1",
+                operationType = OperationType.CREATE_BRANCH,
+                repository = "acme/widgets",
+                branch = "bbranch/task-1",
+                baseSha = "base",
+            ),
+        )
+        memoryJournal.record("provision-task-1-write-a", "detail-a")
+        memoryJournal.record("provision-task-2-write-a", "detail-other")
+        assertEquals(
+            mapOf("provision-task-1-write-a" to "detail-a"),
+            memoryJournal.detailsWithPrefix("provision-task-1-write-"),
+        )
+    }
 }
