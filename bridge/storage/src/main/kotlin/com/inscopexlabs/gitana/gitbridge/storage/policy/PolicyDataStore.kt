@@ -214,6 +214,11 @@ class PolicyDataStore(
         appendLine("maxInFlightOperations=${config.resourceLimits.maxInFlightOperations}")
         appendLine("maxLocalHttpConcurrency=${config.resourceLimits.maxLocalHttpConcurrency}")
         appendLine("localRateLimitPerMinute=${config.resourceLimits.localRateLimitPerMinute}")
+        appendLine("localRateLimitGlobalPerMinute=${config.resourceLimits.localRateLimitGlobalPerMinute}")
+        appendLine("localRateLimitHealthPerMinute=${config.resourceLimits.localRateLimitHealthPerMinute}")
+        appendLine("localRateLimitFailedAuthPerMinute=${config.resourceLimits.localRateLimitFailedAuthPerMinute}")
+        appendLine("localRateSessionBucketsMax=${config.resourceLimits.localRateSessionBucketsMax}")
+        appendLine("localRateSessionIdleMillis=${config.resourceLimits.localRateSessionIdleMillis}")
         appendLine("connectTimeoutMillis=${config.resourceLimits.connectTimeoutMillis}")
         appendLine("githubRequestTimeoutMillis=${config.resourceLimits.githubRequestTimeoutMillis}")
         appendLine("localRequestTimeoutMillis=${config.resourceLimits.localRequestTimeoutMillis}")
@@ -258,6 +263,11 @@ class PolicyDataStore(
         var maxInFlightOperations: Int? = null
         var maxLocalHttpConcurrency: Int? = null
         var localRateLimitPerMinute: Int? = null
+        var localRateLimitGlobalPerMinute: Int? = null
+        var localRateLimitHealthPerMinute: Int? = null
+        var localRateLimitFailedAuthPerMinute: Int? = null
+        var localRateSessionBucketsMax: Int? = null
+        var localRateSessionIdleMillis: Long? = null
         var connectTimeoutMillis: Long? = null
         var githubRequestTimeoutMillis: Long? = null
         var localRequestTimeoutMillis: Long? = null
@@ -293,6 +303,11 @@ class PolicyDataStore(
                 "maxInFlightOperations" -> maxInFlightOperations = value.toInt()
                 "maxLocalHttpConcurrency" -> maxLocalHttpConcurrency = value.toInt()
                 "localRateLimitPerMinute" -> localRateLimitPerMinute = value.toInt()
+                "localRateLimitGlobalPerMinute" -> localRateLimitGlobalPerMinute = value.toInt()
+                "localRateLimitHealthPerMinute" -> localRateLimitHealthPerMinute = value.toInt()
+                "localRateLimitFailedAuthPerMinute" -> localRateLimitFailedAuthPerMinute = value.toInt()
+                "localRateSessionBucketsMax" -> localRateSessionBucketsMax = value.toInt()
+                "localRateSessionIdleMillis" -> localRateSessionIdleMillis = value.toLong()
                 "connectTimeoutMillis" -> connectTimeoutMillis = value.toLong()
                 "githubRequestTimeoutMillis" -> githubRequestTimeoutMillis = value.toLong()
                 "localRequestTimeoutMillis" -> localRequestTimeoutMillis = value.toLong()
@@ -364,6 +379,18 @@ class PolicyDataStore(
                 maxInFlightOperations = requireNotNull(maxInFlightOperations),
                 maxLocalHttpConcurrency = requireNotNull(maxLocalHttpConcurrency),
                 localRateLimitPerMinute = requireNotNull(localRateLimitPerMinute),
+                // New IR-002 fields: a saved snapshot that lacks them loads the Appendix D defaults
+                // rather than failing closed on the whole policy.
+                localRateLimitGlobalPerMinute = localRateLimitGlobalPerMinute
+                    ?: DefaultResourceLimits.DEFAULT_LOCAL_RATE_LIMIT_GLOBAL_PER_MINUTE,
+                localRateLimitHealthPerMinute = localRateLimitHealthPerMinute
+                    ?: DefaultResourceLimits.DEFAULT_LOCAL_RATE_LIMIT_HEALTH_PER_MINUTE,
+                localRateLimitFailedAuthPerMinute = localRateLimitFailedAuthPerMinute
+                    ?: DefaultResourceLimits.DEFAULT_LOCAL_RATE_LIMIT_FAILED_AUTH_PER_MINUTE,
+                localRateSessionBucketsMax = localRateSessionBucketsMax
+                    ?: DefaultResourceLimits.DEFAULT_LOCAL_RATE_SESSION_BUCKETS_MAX,
+                localRateSessionIdleMillis = localRateSessionIdleMillis
+                    ?: DefaultResourceLimits.DEFAULT_LOCAL_RATE_SESSION_IDLE_MILLIS,
                 connectTimeoutMillis = requireNotNull(connectTimeoutMillis),
                 githubRequestTimeoutMillis = requireNotNull(githubRequestTimeoutMillis),
                 localRequestTimeoutMillis = requireNotNull(localRequestTimeoutMillis),

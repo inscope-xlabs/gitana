@@ -34,8 +34,35 @@ interface ResourceLimits {
     /** `DV-RTB-LOCAL-HTTP-CONCURRENCY`: Maximum concurrent local HTTP requests. */
     val maxLocalHttpConcurrency: Int
 
-    /** `DV-RTB-RATE-LOCAL`: Maximum local HTTP requests per minute. */
+    /** `DV-RTB-RATE-LOCAL`: Maximum local HTTP requests per minute **per session**. */
     val localRateLimitPerMinute: Int
+
+    /**
+     * `DV-RTB-RATE-LOCAL-GLOBAL`: Ceiling on authenticated local HTTP requests per minute
+     * across all sessions.
+     */
+    val localRateLimitGlobalPerMinute: Int
+
+    /** `DV-RTB-RATE-LOCAL-HEALTH`: Independent health-probe rate limit (requests per minute). */
+    val localRateLimitHealthPerMinute: Int
+
+    /**
+     * `DV-RTB-RATE-LOCAL-FAILED-AUTH`: Independent failed-authentication rate limit
+     * (requests per minute).
+     */
+    val localRateLimitFailedAuthPerMinute: Int
+
+    /**
+     * `DV-RTB-RATE-LOCAL-SESSION-BUCKETS-MAX`: Hard cap on concurrent per-session rate buckets.
+     * Exceeding the cap fails closed with 429.
+     */
+    val localRateSessionBucketsMax: Int
+
+    /**
+     * `DV-RTB-RATE-LOCAL-SESSION-IDLE-MS`: Idle session rate buckets are discarded after this
+     * many milliseconds (safety net alongside the S6 session-end path).
+     */
+    val localRateSessionIdleMillis: Long
 
     /** `DV-RTB-TIMEOUT-CONNECT-S`: Outbound connect timeout, in milliseconds. */
     val connectTimeoutMillis: Long
@@ -94,6 +121,11 @@ data class DefaultResourceLimits(
     override val maxInFlightOperations: Int = DEFAULT_MAX_IN_FLIGHT_OPERATIONS,
     override val maxLocalHttpConcurrency: Int = DEFAULT_MAX_LOCAL_HTTP_CONCURRENCY,
     override val localRateLimitPerMinute: Int = DEFAULT_LOCAL_RATE_LIMIT_PER_MINUTE,
+    override val localRateLimitGlobalPerMinute: Int = DEFAULT_LOCAL_RATE_LIMIT_GLOBAL_PER_MINUTE,
+    override val localRateLimitHealthPerMinute: Int = DEFAULT_LOCAL_RATE_LIMIT_HEALTH_PER_MINUTE,
+    override val localRateLimitFailedAuthPerMinute: Int = DEFAULT_LOCAL_RATE_LIMIT_FAILED_AUTH_PER_MINUTE,
+    override val localRateSessionBucketsMax: Int = DEFAULT_LOCAL_RATE_SESSION_BUCKETS_MAX,
+    override val localRateSessionIdleMillis: Long = DEFAULT_LOCAL_RATE_SESSION_IDLE_MILLIS,
     override val connectTimeoutMillis: Long = DEFAULT_CONNECT_TIMEOUT_MILLIS,
     override val githubRequestTimeoutMillis: Long = DEFAULT_GITHUB_REQUEST_TIMEOUT_MILLIS,
     override val localRequestTimeoutMillis: Long = DEFAULT_LOCAL_REQUEST_TIMEOUT_MILLIS,
@@ -126,6 +158,21 @@ data class DefaultResourceLimits(
         }
         require(localRateLimitPerMinute > 0) {
             "localRateLimitPerMinute must be > 0 (was $localRateLimitPerMinute)"
+        }
+        require(localRateLimitGlobalPerMinute > 0) {
+            "localRateLimitGlobalPerMinute must be > 0 (was $localRateLimitGlobalPerMinute)"
+        }
+        require(localRateLimitHealthPerMinute > 0) {
+            "localRateLimitHealthPerMinute must be > 0 (was $localRateLimitHealthPerMinute)"
+        }
+        require(localRateLimitFailedAuthPerMinute > 0) {
+            "localRateLimitFailedAuthPerMinute must be > 0 (was $localRateLimitFailedAuthPerMinute)"
+        }
+        require(localRateSessionBucketsMax > 0) {
+            "localRateSessionBucketsMax must be > 0 (was $localRateSessionBucketsMax)"
+        }
+        require(localRateSessionIdleMillis > 0L) {
+            "localRateSessionIdleMillis must be > 0 (was $localRateSessionIdleMillis)"
         }
         require(connectTimeoutMillis > 0L) {
             "connectTimeoutMillis must be > 0 (was $connectTimeoutMillis)"
@@ -181,8 +228,23 @@ data class DefaultResourceLimits(
         /** `DV-RTB-LOCAL-HTTP-CONCURRENCY`: 8 concurrent local HTTP requests. */
         const val DEFAULT_MAX_LOCAL_HTTP_CONCURRENCY: Int = 8
 
-        /** `DV-RTB-RATE-LOCAL`: 30 requests per minute. */
+        /** `DV-RTB-RATE-LOCAL`: 30 requests per minute per session. */
         const val DEFAULT_LOCAL_RATE_LIMIT_PER_MINUTE: Int = 30
+
+        /** `DV-RTB-RATE-LOCAL-GLOBAL`: 60 authenticated requests per minute across all sessions. */
+        const val DEFAULT_LOCAL_RATE_LIMIT_GLOBAL_PER_MINUTE: Int = 60
+
+        /** `DV-RTB-RATE-LOCAL-HEALTH`: 30 health probes per minute (independent bucket). */
+        const val DEFAULT_LOCAL_RATE_LIMIT_HEALTH_PER_MINUTE: Int = 30
+
+        /** `DV-RTB-RATE-LOCAL-FAILED-AUTH`: 30 failed-auth attempts per minute (independent bucket). */
+        const val DEFAULT_LOCAL_RATE_LIMIT_FAILED_AUTH_PER_MINUTE: Int = 30
+
+        /** `DV-RTB-RATE-LOCAL-SESSION-BUCKETS-MAX`: hard cap on concurrent session rate buckets. */
+        const val DEFAULT_LOCAL_RATE_SESSION_BUCKETS_MAX: Int = 64
+
+        /** `DV-RTB-RATE-LOCAL-SESSION-IDLE-MS`: idle session buckets discarded after 10 minutes. */
+        const val DEFAULT_LOCAL_RATE_SESSION_IDLE_MILLIS: Long = 600_000L
 
         /** `DV-RTB-TIMEOUT-CONNECT-S`: 15 seconds. */
         const val DEFAULT_CONNECT_TIMEOUT_MILLIS: Long = 15_000L

@@ -238,6 +238,9 @@ class BridgeGraphResourceLimitsF1Test {
                         relayApprovalWindowMillis = 15_000L,
                         localApprovalWindowMillis = 22_000L,
                         localRateLimitPerMinute = 2,
+                        // Health uses an independent bucket (IR-002); set it so the
+                        // health-probe assertion below still exercises the bound limit.
+                        localRateLimitHealthPerMinute = 2,
                         backoffInitialMillis = 200L,
                         backoffMaxMillis = 1_000L,
                         backoffMaxAttempts = 2,
@@ -288,7 +291,7 @@ class BridgeGraphResourceLimitsF1Test {
                 assertTrue(graph2.approvalCoordinator.deny("req-restart-relay-window"))
                 assertEquals(RequestState.REJECTED, wait.await().state)
 
-                // LocalServer wired from graph2.localListenerFactory obeys saved rateLimitPerMinute = 2.
+                // LocalServer wired from graph2.localListenerFactory obeys saved health rate limit = 2.
                 val port = freeLoopbackPort()
                 val server = LocalServer(
                     listenerFactory = graph2.localListenerFactory,
@@ -304,7 +307,10 @@ class BridgeGraphResourceLimitsF1Test {
                 val h3 = getLocalHealth(port)
                 assertTrue(h1.startsWith("HTTP/1.1 200"))
                 assertTrue(h2.startsWith("HTTP/1.1 200"))
-                assertTrue("Expected saved rateLimitPerMinute=2 to yield 429 on 3rd request, got: $h3", h3.startsWith("HTTP/1.1 429"))
+                assertTrue(
+                    "Expected saved localRateLimitHealthPerMinute=2 to yield 429 on 3rd health request, got: $h3",
+                    h3.startsWith("HTTP/1.1 429"),
+                )
             } finally {
                 restartedLocalServer?.stop()
                 graph2.close()

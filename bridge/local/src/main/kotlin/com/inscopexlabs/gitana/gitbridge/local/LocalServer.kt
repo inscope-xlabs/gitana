@@ -11,7 +11,7 @@ import com.inscopexlabs.gitana.gitbridge.core.session.AgentAuthenticator
 import com.inscopexlabs.gitana.gitbridge.local.limits.ContentLengthCheck
 import com.inscopexlabs.gitana.gitbridge.local.limits.InFlightLimiter
 import com.inscopexlabs.gitana.gitbridge.local.limits.LocalLimits
-import com.inscopexlabs.gitana.gitbridge.local.limits.LocalRateLimiter
+import com.inscopexlabs.gitana.gitbridge.local.limits.SessionLocalRateLimiter
 import com.inscopexlabs.gitana.gitbridge.local.mapping.LocalEnvelopeMapper
 import com.inscopexlabs.gitana.gitbridge.local.routes.CapabilitiesRoute
 import com.inscopexlabs.gitana.gitbridge.local.routes.HealthRoute
@@ -302,7 +302,8 @@ class KtorListenerFactory private constructor(
 
     private val guard = HostHeaderGuard()
     private val auth = LocalAuthPlugin(agents)
-    private val rateLimiter = LocalRateLimiter(clock = clock, perMinuteProvider = { limitsProvider().rateLimitPerMinute })
+    /** Per-session + global + health + failed-auth rate limiter (IR-002). */
+    val rateLimiter = SessionLocalRateLimiter(clock = clock, limitsProvider = limitsProvider)
     private val concurrency = InFlightLimiter(maximumProvider = { limitsProvider().maxConcurrentRequests })
     private val mapper = LocalEnvelopeMapper()
     private val healthRoute = HealthRoute(mapper)
@@ -372,18 +373,51 @@ class KtorListenerFactory private constructor(
                 call.reject(TransportErrors.internal)
                 return@intercept finish()
             }
+            // Rate-limit and auth outcomes (IR-002): health and failed-auth use independent
+            // buckets so they cannot starve an authenticated agent; authenticated traffic
+            // is limited per session and by a global authenticated ceiling.
             when (decision) {
-                AuthDecision.Exempt -> Unit
-                is AuthDecision.Ok -> call.attributes.put(GUARD, decision.guard)
+                AuthDecision.Exempt -> {
+                    val retryAfter = rateLimiter.tryAcquireHealth()
+                    if (retryAfter > 0) {
+                        call.reject(TransportErrors.rateLimited, retryAfter)
+                        return@intercept finish()
+                    }
+                }
+                is AuthDecision.Ok -> {
+                    call.attributes.put(GUARD, decision.guard)
+                    val retryAfter = rateLimiter.tryAcquireAuthenticated(decision.guard.owner)
+                    if (retryAfter > 0) {
+                        call.reject(TransportErrors.rateLimited, retryAfter)
+                        return@intercept finish()
+                    }
+                }
                 is AuthDecision.Refused -> {
+                    val retryAfter = rateLimiter.tryAcquireFailedAuth()
+                    if (retryAfter > 0) {
+                        call.reject(TransportErrors.rateLimited, retryAfter)
+                        return@intercept finish()
+                    }
                     call.reject(TransportErrors.refused(decision.errorCode))
                     return@intercept finish()
                 }
                 AuthDecision.Unauthorized -> {
+                    val retryAfter = rateLimiter.tryAcquireFailedAuth()
+                    if (retryAfter > 0) {
+                        call.reject(TransportErrors.rateLimited, retryAfter)
+                        return@intercept finish()
+                    }
                     call.reject(TransportErrors.unauthorized)
                     return@intercept finish()
                 }
                 AuthDecision.TokenInQuery -> {
+                    // Token-in-query is a client error (400), not a failed credential; still
+                    // keep it out of the authenticated session bucket.
+                    val retryAfter = rateLimiter.tryAcquireFailedAuth()
+                    if (retryAfter > 0) {
+                        call.reject(TransportErrors.rateLimited, retryAfter)
+                        return@intercept finish()
+                    }
                     call.reject(TransportErrors.tokenInQuery)
                     return@intercept finish()
                 }
@@ -398,11 +432,6 @@ class KtorListenerFactory private constructor(
                     return@intercept finish()
                 }
                 ContentLengthCheck.ACCEPTED -> Unit
-            }
-            val retryAfter = rateLimiter.tryAcquire()
-            if (retryAfter > 0) {
-                call.reject(TransportErrors.rateLimited, retryAfter)
-                return@intercept finish()
             }
             if (!concurrency.tryAcquire()) {
                 call.reject(TransportErrors.busy, BUSY_RETRY_SECONDS)
