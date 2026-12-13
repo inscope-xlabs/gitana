@@ -136,4 +136,4 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-12 | P1.1, P1.2, P1.3 marked Done after verification: CI runs #169, #170, #171 passed on their commits. No pull request exists (commits went directly to `main`); Merging this change records the owner's acceptance of those commits and CI runs in place of a merged pull request per package. Summary counts for Phases 0 and 4 corrected. |
 | 2026-12-13 | P0.4 Done: contract mapping design and BTC 1.3 schema (#106). ADD-005 approved; ADD-001 superseded. P2.1 authorised (AUTH-3) and re-scoped as additive; it no longer waits for P0.5. P2.7 added, not authorised. |
 | 2026-12-13 | P2.1 implemented (additive BuildBranchContract + tests); status In review. |
-| 2026-12-13 | Earlier Build Branch plans closed (D-08, ADD-006) and open items carried by ADD-007 to ADD-012 into P2.7, P5.2, P6.1, P6.2, P7.3 and P7.4. No authorisation or status changed. |
+| 2026-12-13 | Earlier Build Branch plans closed (D-08) and open items raised as ADD-006 to ADD-012 (`Proposed`), mapped to P2.7, P5.2, P6.1, P6.2, P7.3 and P7.4. No authorisation or status changed. |

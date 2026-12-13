@@ -18,13 +18,13 @@ specification file is not edited in place while the pilot runs; approved addenda
 | ADD-003 | Acceptance if only one profile ships | §17.2 AC-01 | N/A (D-06 = A) | — |
 | ADD-004 | Keystore-backed GitHub token (D-03 B) | §8.4, §8.5, CRD-1, P4.2 | Approved | P4.2 |
 | ADD-005 | Single class, BTC v1.3, typeId gitana.buildbranch | §4 B9, §6.3, CON-1 | Approved | P2.1, P2.7 |
-| ADD-006 | One implementation pathway | §2, §18 | Approved | — |
-| ADD-007 | Dossier tasks are operable from the app | §10.3 | Approved | P5.2 |
-| ADD-008 | Each delivery path is demonstrated on a device | §17.2 | Approved | P7.3 |
-| ADD-009 | Duplicate a task | §10.3 | Approved | P5.2 |
-| ADD-010 | No branch deletion before a verified archive | §6, BR rules | Approved | P6.1 |
-| ADD-011 | v3 requirement status and contract operations | §17.2, §18 | Approved | P2.7, P7.4 |
-| ADD-012 | Deferred items inherited from earlier plans | §3.2 | Approved | — |
+| ADD-006 | One implementation pathway | §2, §18 | Proposed | — |
+| ADD-007 | Dossier tasks are operable from the app | §10.3 | Proposed | P5.2 |
+| ADD-008 | Each delivery path is demonstrated on a device | §17.2 | Proposed | P7.3 |
+| ADD-009 | Duplicate a task | §10.3 | Proposed | P5.2 |
+| ADD-010 | No branch deletion before a verified archive | §6, BR rules | Proposed | P6.1 |
+| ADD-011 | v3 requirement status and contract operations | §17.2, §18 | Proposed | P2.7, P7.4 |
+| ADD-012 | Deferred items inherited from earlier plans | §3.2 | Proposed | — |
 
 ## Entries
 
@@ -96,8 +96,8 @@ specification file is not edited in place while the pilot runs; approved addenda
 - **Decision:** Approved  
 - **Date:** 2026-12-13
 
-ADD-006 to ADD-012 carry D-08. Like every entry here they are the owner's to approve: they are recorded as `Approved`
-and take force only when the owner merges the change. To refuse one, have it marked `Rejected` before merging.
+ADD-006 to ADD-012 were raised to carry D-08. They are `Proposed`: D-08 asks for the gaps to be moved here, and only
+the owner approves the text. Until one is approved it is not part of the pilot.
 
 ### ADD-006: One implementation pathway
 
@@ -106,7 +106,7 @@ and take force only when the owner merges the change. To refuse one, have it mar
   `plan-closure.md` authorise no work. Where a closed plan is listed there as reference, its rules describe existing
   behaviour; this specification, its approved addenda and the sources in the table above prevail. For the v3.1
   addendum, 'governing source' means its rules, not its phased plan."
-- **Decision:** Approved on merge (D-08)  
+- **Decision:** Proposed; awaits the owner (raised under D-08)  
 - **Date:** 2026-12-13
 
 ### ADD-007: Dossier tasks are operable from the app
@@ -116,7 +116,7 @@ and take force only when the owner merges the change. To refuse one, have it mar
   app. AC-01 needs both profiles. Read from source; not reproduced.
 - **Add** to §10.3: "**UI-8** For the dossier profile the operator can, from the app, create and freeze a task, issue a
   response, and submit a result to it, as well as review, sign off, transfer and deliver."
-- **Decision:** Approved on merge (D-08)  
+- **Decision:** Proposed; awaits the owner (raised under D-08)  
 - **Date:** 2026-12-13
 
 ### ADD-008: Each delivery path is demonstrated on a device
@@ -126,17 +126,19 @@ and take force only when the owner merges the change. To refuse one, have it mar
 - **Add** to §17.2: "**AC-15** On a device, against a disposable private repository, and recorded in
   `bbranch/docs/manual-test-record.md`: a multi-file task delivered by a text-only agent as an envelope; one delivered
   as a unified diff; one pushed by a git-capable agent with an out-of-policy change flagged; and one dossier task from
-  freeze to pull request."
-- **Decision:** Approved on merge (D-08)  
+  freeze to pull request. Each single-branch run ends with the output collected, the archive verified and the task branch
+  deleted."
+- **Decision:** Proposed; awaits the owner (raised under D-08)  
 - **Date:** 2026-12-13
 
 ### ADD-009: Duplicate a task
 
-- **Reason:** the addendum plan required duplicating a task from history. Templates can be saved, but a task cannot be
-  duplicated.
+- **Reason:** the addendum plan required duplicating a task from history. The setup wizard can copy another guided-setup
+  draft (`copyFromDraft`), but not its advanced settings, and there is no way to duplicate an original-flow or dossier
+  task.
 - **Add** to §10.3: "**UI-9** The operator can create a new draft from any existing task. It gets a new task ID and
   carries no attempts, results or authorisations."
-- **Decision:** Approved on merge (D-08)  
+- **Decision:** Proposed; awaits the owner (raised under D-08)  
 - **Date:** 2026-12-13
 
 ### ADD-010: No branch deletion before a verified archive
@@ -146,7 +148,7 @@ and take force only when the owner merges the change. To refuse one, have it mar
 - **Add** after BR-4: "**BR-5** A `single_branch` task branch is deleted only after the delivered files are archived on
   the device and verified, or after the operator explicitly abandons them with that loss stated. A failed or unverified
   archive blocks deletion."
-- **Decision:** Approved on merge (D-08)  
+- **Decision:** Proposed; awaits the owner (raised under D-08)  
 - **Date:** 2026-12-13
 
 ### ADD-011: v3 requirement status and contract operations
@@ -157,7 +159,7 @@ and take force only when the owner merges the change. To refuse one, have it mar
   deferred with a reason, or not applicable."
 - **Add** to §18: "**PLN-4** By the end of the BTC 1.3 cut-over, each contract operation has documented pre-conditions,
   post-conditions and failure modes."
-- **Decision:** Approved on merge (D-08)  
+- **Decision:** Proposed; awaits the owner (raised under D-08)  
 - **Date:** 2026-12-13
 
 ### ADD-012: Deferred items inherited from earlier plans
@@ -169,5 +171,5 @@ and take force only when the owner merges the change. To refuse one, have it mar
   remote artifact archive; credential brokerage and short-lived credentials; live push broker (D-04); repository
   rulesets and protected CI enforcement by the app; pause and resume, leases, heartbeats; machine-checked success
   criteria; and the deferred items of v3.1 §15."
-- **Decision:** Approved on merge (D-08)  
+- **Decision:** Proposed; awaits the owner (raised under D-08)  
 - **Date:** 2026-12-13

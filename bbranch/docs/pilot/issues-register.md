@@ -32,7 +32,7 @@ condition therefore starts with a test that shows the problem.
 | PIR-014 | A write that is not yet journalled blocks resume | Low | Gap | P4.1 | Open |
 | PIR-015 | A dossier task cannot be started or fed from the app | High | Gap | P5.2 (ADD-007) | Open |
 | PIR-016 | No end-to-end device run is recorded | High | Gap | P7.3 (ADD-008) | Open |
-| PIR-017 | A task cannot be duplicated | Low | Gap | P5.2 (ADD-009) | Open |
+| PIR-017 | Duplicating a task is only partly possible | Low | Gap | P5.2 (ADD-009) | Open |
 | PIR-018 | The pilot did not require a verified archive before branch deletion | Medium | Risk | P6.1 (ADD-010) | Open |
 | PIR-019 | No record of v3 requirement status or contract operation conditions | Medium | Gap | P2.7, P7.4 (ADD-011) | Open |
 | PIR-020 | Patch delivery extension is still proposed, with approvals open | Low | Gap | Owner | Open |
@@ -126,8 +126,9 @@ only with a task ID passed up from the original flow's screen.
 last in the plan; an earlier run on the current build would find faults sooner, if the owner wants it.
 **Closes when:** AC-15 is recorded.
 
-### PIR-017: No duplicate
-Templates can be saved from the wizard; no action creates a draft from an existing task.
+### PIR-017: Duplicate is partial
+The wizard can copy another guided-setup draft (`copyFromDraft`), without its execution limits, transport or policy
+paths. No action creates a draft from an original-flow or dossier task.
 **Closes when:** UI-9 has a test.
 
 ### PIR-018: Archive before deletion
