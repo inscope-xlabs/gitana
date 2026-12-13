@@ -3,8 +3,9 @@
 Planning and tracking documents for unifying the three Build Branch flows (original proof of concept, guided setup,
 v3.1 trusted workflow) into one task model, lifecycle, store and operator interface.
 
-> **State on 12 December 2026:** the specification is *proposed*. No decision is recorded, no work package is
-> authorised and no implementation has started. Merging these documents approves nothing.
+> **State on 12 December 2026:** the specification is *proposed*. Decisions D-01 to D-07 are recorded, Phase 0, Phase 1
+> and P2.1 are authorised, and Phase 1 is implemented. P0.4 is done; P0.2, P0.3 and P0.5 are not started.
+> The [completion register](plan-completion-register.md) holds the current status.
 
 ## Documents
 
@@ -14,6 +15,7 @@ v3.1 trusted workflow) into one task model, lifecycle, store and operator interf
 | [Implementation plan](implementation-plan.md) | Phases, work packages, files, tests, requirement coverage | Work is re-sequenced or re-scoped |
 | [Plan completion register](plan-completion-register.md) | Status and evidence of every work package and acceptance criterion | Work starts, finishes or is verified |
 | [Decision register](decision-register.md) | Owner decisions D-01 onwards | The owner decides |
+| [Contract mapping](design/contract-mapping.md) | BTC 1.3, the `TaskContract` mapping and legacy rules (P0.4) | The contract design changes |
 | [Issues register](issues-register.md) | Defects, deviations, gaps and risks | Something is found or closed |
 | [Addendum register](addendum-register.md) | Corrections and changes to the specification | The specification is found wrong or must change |
 | [AGENTS.md](AGENTS.md) | Rules for agents working on the pilot | Working rules change |
@@ -21,12 +23,12 @@ v3.1 trusted workflow) into one task model, lifecycle, store and operator interf
 ## Start here
 
 1. Read the specification, §1 to §7 first.
-2. Answer the open decisions in the [decision register](decision-register.md).
-3. Review the proposed addenda in the [addendum register](addendum-register.md).
-4. Authorise the first work packages.
+2. Read the recorded decisions in the [decision register](decision-register.md).
+3. Read the approved addenda in the [addendum register](addendum-register.md).
+4. Check authorisation and status in the [completion register](plan-completion-register.md).
 
-**Smallest useful first step:** Phase 1 (P1.1 to P1.3) fixes three existing hazards. It needs no new dependency and
-none of decisions D-02 to D-07, so it can be authorised ahead of the rest.
+**Next step:** P2.1, and the remaining Phase 0 documents (P0.2, P0.3, P0.5). The rest of Phase 2 depends on P0.5 and
+needs the owner's authorisation.
 
 ## Related documents
 

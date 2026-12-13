@@ -17,18 +17,19 @@ condition therefore starts with a test that shows the problem.
 | ID | Issue | Severity | Type | Addressed by | Status |
 |---|---|---|---|---|---|
 | PIR-001 | The original flow keeps only one task | High | Gap | P2.2, P3.2 | Open |
-| PIR-002 | A branch is created before any record of the task | High | Defect | P1.2 | Open |
+| PIR-002 | A branch is created before any record of the task | High | Defect | P1.2 | Closed |
 | PIR-003 | Guided-setup progress is lost on restart | High | Defect | P3.3 | Open |
-| PIR-004 | An existing branch is adopted without checking its base | High | Defect | P1.3 | Open |
-| PIR-005 | One repository binding is shared by all v3.1 operations | High | Defect | P1.1 | Open |
-| PIR-006 | The binding is not restored after a restart | Medium | Defect | P1.1 | Open |
+| PIR-004 | An existing branch is adopted without checking its base | High | Defect | P1.3 | Closed |
+| PIR-005 | One repository binding is shared by all v3.1 operations | High | Defect | P1.1 | Closed |
+| PIR-006 | The binding is not restored after a restart | Medium | Defect | P1.1 | Closed |
 | PIR-007 | One mutex for all v3.1 actions; transfer lock is in memory and unsynchronised | Medium | Gap | P4.3 | Open |
-| PIR-008 | Three contract models exist | High | Deviation | P0.4, P2.1 | Open |
+| PIR-008 | Three contract models exist | High | Deviation | P0.4, P2.1, P2.7 | Open |
 | PIR-009 | Journal entries have mixed meanings under one `.done` name | High | Risk | P0.5, P2.6 | Open |
 | PIR-010 | Authenticated recovery cannot run unattended | Medium | Gap | P4.2, D-03 | Open |
 | PIR-011 | Branch-scoped write enforcement is not proven live | Medium | Gap | P6.3, D-04 | Open |
 | PIR-012 | Three state vocabularies coexist | Medium | Deviation | P0.2, P3.1 | Open |
 | PIR-013 | Uninstall or data clear loses all task state | Low | Risk | — | Open |
+| PIR-014 | A write that is not yet journalled blocks resume | Low | Gap | P4.1 | Open |
 
 ## Entries
 
@@ -40,7 +41,7 @@ condition therefore starts with a test that shows the problem.
 `BuildBranchCoordinator.createTask` calls `createBranch` and three `writeFile`s, and saves the task only after
 verification. Process death in between leaves a branch the app does not know.
 **Closes when:** P1.2 tests pass.
-**Verification note (2026-12-12):** Verified locally in P1.2 by `OperationJournalTest`, `BuildBranchCoordinatorTest` (failures on and after `createBranch` retain a durable `.intent` record in `FileOperationJournal` without overwriting `task.txt`), `ContractProvisionerTest`, `GitDataCommitterTest`, and `ResponseIsolationTest`. Remains `Open` until the PR is created and merged.
+**Verification note (2026-12-12):** Verified locally in P1.2 by `OperationJournalTest`, `BuildBranchCoordinatorTest` (failures on and after `createBranch` retain a durable `.intent` record in `FileOperationJournal` without overwriting `task.txt`), `ContractProvisionerTest`, `GitDataCommitterTest`, and `ResponseIsolationTest`. Closed 2026-12-12: `6d2afb6` on `main`, CI Build Debug APK #170 passed; no pull request.
 
 ### PIR-003: Guided setup loses progress
 Drafts and published contracts persist. The provisioned task, task state, delivery outcome, attestation and commit SHA
@@ -50,20 +51,20 @@ live in `TaskSetupUiState`, and loading a draft sets them to empty.
 ### PIR-004: Name-only adoption
 `ContractProvisioner.createBranch`: if the branch exists, it records the step as done, then writes onto it.
 **Closes when:** P1.3 tests pass.
-**Verification note & committer audit (2026-12-12):** Verified locally in P1.3 by `ContractProvisionerTest`, `OperationJournalTest`, and `GitDataCommitterTest`. Audited `GitDataCommitter` and v3.1 committers: `GitHubDeliveryBranchCommitter` checks `head == null || head == baseSha` and `GitDataCommitter` (`createBranchIfMissing = true`) now also rejects any existing head != `parentSha`; `GitHubTransferCommitter` and `ResponseIntake` require `readBranchHead` to match `parentSha`/`permittedBranch` before committing; `ResponseBranchProvisioner` refuses any already-existing response branch; `DossierProvisioner` passes `createBranchIfMissing = false` (never creates/adopts a branch by name, relying on non-forced `updateRef` to match git history). Remains `Open` until the PR is created and merged.
+**Verification note & committer audit (2026-12-12):** Verified locally in P1.3 by `ContractProvisionerTest`, `OperationJournalTest`, and `GitDataCommitterTest`. Audited `GitDataCommitter` and v3.1 committers: `GitHubDeliveryBranchCommitter` checks `head == null || head == baseSha` and `GitDataCommitter` (`createBranchIfMissing = true`) now also rejects any existing head != `parentSha`; `GitHubTransferCommitter` and `ResponseIntake` require `readBranchHead` to match `parentSha`/`permittedBranch` before committing; `ResponseBranchProvisioner` refuses any already-existing response branch; `DossierProvisioner` passes `createBranchIfMissing = false` (never creates/adopts a branch by name, relying on non-forced `updateRef` to match git history). Closed 2026-12-12: `504dd5f` on `main`, CI Build Debug APK #171 passed; no pull request.
 
 ### PIR-005: Shared repository binding
 `BuildBranchGraph` creates one `RepositoryBinding` used by the v3.1 readers, committers and pull request client.
 `TaskSetupViewModel` rebinds it whenever a connection check succeeds. Checking repository B can therefore redirect a
 later operation of a task in repository A.
 **Closes when:** P1.1 tests with two repositories pass.
-**Verification note (2026-12-12):** `RepositoryBinding` removed in P1.1; interleaved multi-repository transfer and delivery without cross-repository redirection verified locally by `V31GraphTest` and per-adapter tests (`GitHub*Test`). Remains `Open` until the PR is created and merged.
+**Verification note (2026-12-12):** `RepositoryBinding` removed in P1.1; interleaved multi-repository transfer and delivery without cross-repository redirection verified locally by `V31GraphTest` and per-adapter tests (`GitHub*Test`). Closed 2026-12-12: `09a0b17` on `main`, CI Build Debug APK #169 passed; no pull request.
 
 ### PIR-006: Binding after restart
 The only `bind` call is that connection check. After process death the operator screen can be restored while nothing is
 bound, so the adapters refuse.
 **Closes when:** operator actions work on a freshly built graph.
-**Verification note (2026-12-12):** Verified locally in P1.1 by `V31GraphTest` (`operator actions work on a freshly built graph after simulated restart`) with `RepositoryBinding` removed. Remains `Open` until the PR is created and merged.
+**Verification note (2026-12-12):** Verified locally in P1.1 by `V31GraphTest` (`operator actions work on a freshly built graph after simulated restart`) with `RepositoryBinding` removed. Closed 2026-12-12: `09a0b17` on `main`, CI Build Debug APK #169 passed; no pull request.
 
 ### PIR-007: Global serialisation
 `V31WorkflowService.actions` is a single `Mutex`; `InMemoryTransferLock` is a plain mutable map.
@@ -72,8 +73,9 @@ bound, so the adapters refuse.
 ### PIR-008: Three contract models
 `task/contract/TaskContract`, `bbranch/contract/BuildTaskContract` (1.1) and `bbranch/v31/contract/Btc12Contract` (1.2).
 `:bbranch` does not depend on `:task:contract`. V31-OI-01 recorded 1.2 as an extension of `BuildTaskContract`, but the
-code has a separate class. Specification §4 and §6.3 say otherwise; see ADD-001.
-**Closes when:** both BTC forms map to one `TaskContract` subtype with digests unchanged.
+code has a separate class. Specification §4 and §6.3 say otherwise; see ADD-005.
+**Closes when:** `BuildBranchContract` is the only contract model that producers and consumers use (P2.7), and legacy
+digests are unchanged.
 
 ### PIR-009: Journal entry meanings
 `FileOperationJournal` stores any detail as `<id>.done`. `PatchApplicationService` records `candidate` **before**
@@ -96,3 +98,10 @@ The v3.1 addendum records (V31-OI-03, 8 December 2026) that the broker is not de
 ### PIR-013: No backup
 `allowBackup="false"`; accepted for the pilot by specification §3.3 if the owner approves v2.
 **Closes when:** the owner marks it `Accepted` or an export is added.
+
+### PIR-014: Unjournalled write blocks resume
+`ContractProvisioner.writeFile` writes the file and then records the resulting commit. If the process dies in between,
+the branch head is not in the journal, so adoption refuses the branch. `GitDataCommitter` with
+`createBranchIfMissing = true` likewise refuses a retry after `updateRef` succeeded but before the record. Both fail
+safely. Found by reading the code at `504dd5f`; not reproduced.
+**Closes when:** a test interrupts between the write and the record, and reconciliation resumes the task.

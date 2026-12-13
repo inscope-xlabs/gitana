@@ -41,11 +41,11 @@ at the root.
 - **A.** `TaskContract` subtype `gitana.build`; BTC canonical JSON stays the hashed form.
 - **B.** BTC stays a serialisation profile with a two-way adapter to `TaskContract`.
 
-See ADD-001: there are two BTC classes to map, not one.
+See ADD-005: there are two BTC classes to map, not one.
 
 **Answer:** A  
 **Date:** 2026-12-12  
-**Notes:** Owner refined 2026-12-13 (ADD-005): subtype `typeId = gitana.buildbranch`; preferred codec BTC v1.3; single implementation class. D-02 A still holds (one subtype, preserved bytes from freeze forward).  
+**Notes:** Owner refined 2026-12-13 (ADD-005): subtype `typeId = gitana.buildbranch`; preferred codec BTC v1.3; single implementation class. D-02 A still holds (one subtype; frozen bytes of every version kept verbatim).  
 
 ### D-03: GitHub token
 

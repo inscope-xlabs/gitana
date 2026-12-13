@@ -13,11 +13,11 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | Phase | Packages | Done | State |
 |---|---|---|---|
-| 0 Decisions and designs | 6 | 3 | In progress (P0.1, P0.4, P0.6 done) |
-| 1 Containment | 3 | 0 | In progress (P1.1, P1.2, P1.3 in review) |
-| 2 Contract, persistence, migration | 6 | 0 | Ready (P2.1 authorised) |
+| 0 Decisions and designs | 6 | 3 | In progress (P0.2, P0.3, P0.5 not started) |
+| 1 Containment | 3 | 3 | Done |
+| 2 Contract, persistence, migration | 7 | 0 | Ready (P2.1 authorised) |
 | 3 Transition authority | 5 | 0 | Not started |
-| 4 Recovery and concurrency | 4 | 0 | Not started |
+| 4 Recovery and concurrency | 5 | 0 | Not started |
 | 5 Operator interface | 3 | 0 | Not started |
 | 6 Boundaries and legacy removal | 6 | 0 | Not started |
 | 7 Verification | 4 | 0 | Not started |
@@ -28,31 +28,32 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
-| P0.1 | Decisions D-01 to D-07 | Owner | Yes (2026-12-12) | Done | (this PR) | Owner answers recorded 2026-12-12 |
+| P0.1 | Decisions D-01 to D-07 | Owner | Yes (2026-12-12) | Done | #104 | Owner answers recorded 2026-12-12 |
 | P0.2 | Transition tables | D-06 | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
 | P0.3 | Threat model | — | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
-| P0.4 | Contract mapping design | D-02, ADD-005 | Yes (AUTH-1, 2026-12-12) | Done | (this PR) | `design/contract-mapping.md`; ADD-005 approved; typeId `gitana.buildbranch`, BTC v1.3 |
+| P0.4 | Contract mapping design | D-02, ADD-005 | Yes (AUTH-1, 2026-12-12) | Done | #106 | `design/contract-mapping.md`, `design/btc-1.3.schema.json`; owner approval recorded by merging |
 | P0.5 | Migration inventory | ADD-002 | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
-| P0.6 | Decide proposed addenda | Owner | Yes (2026-12-12) | Done | #104 / this PR | ADD-001 folded into ADD-005; ADD-002, ADD-004 approved; ADD-003 N/A; ADD-005 approved 2026-12-13 |
+| P0.6 | Decide proposed addenda | Owner | Yes (2026-12-12) | Done | #104, #106 | ADD-002, ADD-004, ADD-005 approved; ADD-003 N/A; ADD-001 superseded by ADD-005 |
 
 ### Phase 1
 
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
-| P1.1 | Explicit repository per operation | — | Yes (AUTH-2, 2026-12-12) | In review | (local workspace — awaiting PR review) | `./gradlew :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `./gradlew :app:testDebugUnitTest` (pass); `V31GraphTest` (multi-repo interleaved + simulated restart), `V31WorkflowServiceTest`, `GitHub*Test`, `TransferTest`, `DeliveryTest` |
-| P1.2 | Intent before branch creation | — | Yes (AUTH-2, 2026-12-12) | In review | (local workspace — awaiting PR review) | `./gradlew :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `./gradlew :app:testDebugUnitTest` (pass); `OperationJournalTest` (file `.intent` persistence across restart, `.done` isolation, legacy `.done` readability), `BuildBranchCoordinatorTest` (failure before & after `createBranch` leaves durable `.intent` without overwriting `task.txt`), `ContractProvisionerTest`, `GitDataCommitterTest`, `ResponseIsolationTest` |
-| P1.3 | Verify before adopting a branch | P1.2 | Yes (AUTH-2, 2026-12-12) | In review | (local workspace — awaiting PR review) | `./gradlew :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug :app:testDebugUnitTest` (pass); `ContractProvisionerTest` (matching base adopted, foreign branch refused untouched, partial provisioning resumed across restart, unrecorded commit refused), `OperationJournalTest` (`detailsWithPrefix`), `GitDataCommitterTest` (`createBranchIfMissing` refuses foreign head & adopts matching `parentSha`); committer audit recorded in `issues-register.md` (`PIR-004`) |
+| P1.1 | Explicit repository per operation | — | Yes (AUTH-2, 2026-12-12) | Done | none (direct to `main`, `09a0b17`) | `./gradlew :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `./gradlew :app:testDebugUnitTest` (pass); `V31GraphTest` (multi-repo interleaved + simulated restart), `V31WorkflowServiceTest`, `GitHub*Test`, `TransferTest`, `DeliveryTest`; CI: Build Debug APK #169 on `09a0b17` (success) |
+| P1.2 | Intent before branch creation | — | Yes (AUTH-2, 2026-12-12) | Done | none (direct to `main`, `6d2afb6`) | `./gradlew :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `./gradlew :app:testDebugUnitTest` (pass); `OperationJournalTest` (file `.intent` persistence across restart, `.done` isolation, legacy `.done` readability), `BuildBranchCoordinatorTest` (failure before & after `createBranch` leaves durable `.intent` without overwriting `task.txt`), `ContractProvisionerTest`, `GitDataCommitterTest`, `ResponseIsolationTest`; CI: Build Debug APK #170 on `6d2afb6` (success) |
+| P1.3 | Verify before adopting a branch | P1.2 | Yes (AUTH-2, 2026-12-12) | Done | none (direct to `main`, `504dd5f`) | `./gradlew :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug :app:testDebugUnitTest` (pass); `ContractProvisionerTest` (matching base adopted, foreign branch refused untouched, partial provisioning resumed across restart, unrecorded commit refused), `OperationJournalTest` (`detailsWithPrefix`), `GitDataCommitterTest` (`createBranchIfMissing` refuses foreign head & adopts matching `parentSha`); committer audit recorded in `issues-register.md` (`PIR-004`); CI: Build Debug APK #171 on `504dd5f` (success) |
 
 ### Phase 2
 
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
-| P2.1 | TaskContract mapping | P0.4, D-02, ADD-005 | Yes (2026-12-13) | Not started | — | Unblocked: P0.4 Done, D-02 Decided, ADD-005 Approved |
+| P2.1 | TaskContract mapping | P0.4, D-02, ADD-005 | Yes (AUTH-3, 2026-12-13) | Not started | — | — |
 | P2.2 | Room database | D-05 | No | Not started | — | — |
 | P2.3 | Artifact store | P2.2 | No | Not started | — | — |
 | P2.4 | Durable journal and events | P2.2, P1.2 | No | Not started | — | — |
 | P2.5 | Trusted record projection | P2.2 | No | Not started | — | — |
 | P2.6 | Migration | P0.5, P2.1 to P2.5 | No | Not started | — | — |
+| P2.7 | Move producers and consumers to BTC 1.3 | P2.1 | No | Not started | — | — |
 
 ### Phase 3
 
@@ -130,4 +131,5 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-12 | AUTH-2 updated for P1.1 authorisation (`P1.1: YES; P1.2, P1.3 not authorised`). P1.1 implemented (`RepositoryBinding` removed; explicit `RepositoryRef` per operation across ports, adapters, `TransferExecutor`, `DeliveryManager`, `V31WorkflowService`, and `BuildBranchGraph`) and moved to `In review` after `:bbranch:testDebugUnitTest`, `:task:contract:test`, `:app:testDebugUnitTest`, and `:app:assembleDebug` passed. |
 | 2026-12-12 | AUTH-2 updated for P1.2 authorisation (`P1.1, P1.2: YES (P1.3 not authorised)`). P1.2 implemented (`OperationIntent`/`recordIntent` using separate `.intent` files in `OperationJournal`, recorded before every `createBranch` in `BuildBranchCoordinator`, `ContractProvisioner`, `GitDataCommitter`, and `ResponseBranchProvisioner`, without touching single-slot `task.txt`) and moved to `In review` after `:bbranch:testDebugUnitTest`, `:task:contract:test`, `:app:testDebugUnitTest`, and `:app:assembleDebug` passed. |
 | 2026-12-12 | AUTH-2 updated for P1.3 authorisation (`P1.1, P1.2, P1.3: YES`). P1.3 implemented (`ContractProvisioner` records resulting head SHA after each `writeFile`, verifies `head == base` or journal-recorded commit chain before adopting an existing branch, refuses foreign/unrecorded branches cleanly; `GitDataCommitter` `createBranchIfMissing` refuses existing heads != `parentSha`; committer audit recorded under `PIR-004`) and moved to `In review` after `:bbranch:testDebugUnitTest`, `:task:contract:test`, `:app:testDebugUnitTest`, and `:app:assembleDebug` passed. |
-| 2026-12-13 | P0.4 Done: `design/contract-mapping.md`. ADD-005 approved (BTC v1.3, typeId `gitana.buildbranch`, single class). ADD-001 folded in. P2.1 authorised and unblocked. |
+| 2026-12-12 | P1.1, P1.2, P1.3 marked Done after verification: CI runs #169, #170, #171 passed on their commits. No pull request exists (commits went directly to `main`); Merging this change records the owner's acceptance of those commits and CI runs in place of a merged pull request per package. Summary counts for Phases 0 and 4 corrected. |
+| 2026-12-13 | P0.4 Done: contract mapping design and BTC 1.3 schema (#106). ADD-005 approved; ADD-001 superseded. P2.1 authorised (AUTH-3) and re-scoped as additive; it no longer waits for P0.5. P2.7 added, not authorised. |
