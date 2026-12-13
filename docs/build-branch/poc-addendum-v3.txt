@@ -1,3 +1,6 @@
+CLOSED (D-08, 2026-12-13): superseded by poc-v3.1-remediation-addendum.md. Do not start work from this document.
+See bbranch/docs/pilot/plan-closure.md.
+
 POC v3 Addendum — Build Branch: Dossier / Response Branch Model
 
 Status: Proposal. Supersedes the POC v1 workspace layout and the path-convention staging approach in the main README.

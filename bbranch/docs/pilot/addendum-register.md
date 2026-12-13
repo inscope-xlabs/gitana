@@ -18,6 +18,13 @@ specification file is not edited in place while the pilot runs; approved addenda
 | ADD-003 | Acceptance if only one profile ships | §17.2 AC-01 | N/A (D-06 = A) | — |
 | ADD-004 | Keystore-backed GitHub token (D-03 B) | §8.4, §8.5, CRD-1, P4.2 | Approved | P4.2 |
 | ADD-005 | Single class, BTC v1.3, typeId gitana.buildbranch | §4 B9, §6.3, CON-1 | Approved | P2.1, P2.7 |
+| ADD-006 | One implementation pathway | §2, §18 | Approved | — |
+| ADD-007 | Dossier tasks are operable from the app | §10.3 | Approved | P5.2 |
+| ADD-008 | Each delivery path is demonstrated on a device | §17.2 | Approved | P7.3 |
+| ADD-009 | Duplicate a task | §10.3 | Approved | P5.2 |
+| ADD-010 | No branch deletion before a verified archive | §6, BR rules | Approved | P6.1 |
+| ADD-011 | v3 requirement status and contract operations | §17.2, §18 | Approved | P2.7, P7.4 |
+| ADD-012 | Deferred items inherited from earlier plans | §3.2 | Approved | — |
 
 ## Entries
 
@@ -87,4 +94,80 @@ specification file is not edited in place while the pilot runs; approved addenda
   same model, and digest compatibility is kept by storing legacy bytes verbatim.
 - **Design record:** `bbranch/docs/pilot/design/contract-mapping.md` and `btc-1.3.schema.json` (P0.4).
 - **Decision:** Approved  
+- **Date:** 2026-12-13
+
+ADD-006 to ADD-012 carry D-08. Like every entry here they are the owner's to approve: they are recorded as `Approved`
+and take force only when the owner merges the change. To refuse one, have it marked `Rejected` before merging.
+
+### ADD-006: One implementation pathway
+
+- **Reason:** the earlier plans and the pilot would otherwise all describe work on the same code.
+- **Add** to §2: "**DOC-3** This pilot is the only implementation pathway for Build Branch. The plans closed in
+  `plan-closure.md` authorise no work. Where a closed plan is listed there as reference, its rules describe existing
+  behaviour; this specification, its approved addenda and the sources in the table above prevail. For the v3.1
+  addendum, 'governing source' means its rules, not its phased plan."
+- **Decision:** Approved on merge (D-08)  
+- **Date:** 2026-12-13
+
+### ADD-007: Dossier tasks are operable from the app
+
+- **Reason:** `V31ViewModel` has `freeze`, `issueResponse` and `submitResponse`, but no screen calls them, and the
+  operator screen is opened only with the original flow's task ID. A dossier task cannot be started or fed from the
+  app. AC-01 needs both profiles. Read from source; not reproduced.
+- **Add** to §10.3: "**UI-8** For the dossier profile the operator can, from the app, create and freeze a task, issue a
+  response, and submit a result to it, as well as review, sign off, transfer and deliver."
+- **Decision:** Approved on merge (D-08)  
+- **Date:** 2026-12-13
+
+### ADD-008: Each delivery path is demonstrated on a device
+
+- **Reason:** the earlier plans made a recorded manual run their gate. The record is empty, and the owner stated on
+  2026-12-13 (ADD-005) that Build Branch has not been operated end to end on a device.
+- **Add** to §17.2: "**AC-15** On a device, against a disposable private repository, and recorded in
+  `bbranch/docs/manual-test-record.md`: a multi-file task delivered by a text-only agent as an envelope; one delivered
+  as a unified diff; one pushed by a git-capable agent with an out-of-policy change flagged; and one dossier task from
+  freeze to pull request."
+- **Decision:** Approved on merge (D-08)  
+- **Date:** 2026-12-13
+
+### ADD-009: Duplicate a task
+
+- **Reason:** the addendum plan required duplicating a task from history. Templates can be saved, but a task cannot be
+  duplicated.
+- **Add** to §10.3: "**UI-9** The operator can create a new draft from any existing task. It gets a new task ID and
+  carries no attempts, results or authorisations."
+- **Decision:** Approved on merge (D-08)  
+- **Date:** 2026-12-13
+
+### ADD-010: No branch deletion before a verified archive
+
+- **Reason:** the POC plans forbade deleting a task branch before its outputs were archived and verified. LIF-3 and
+  REP-3 require only registry, head and confirmation, so closing the plans would lose the rule.
+- **Add** after BR-4: "**BR-5** A `single_branch` task branch is deleted only after the delivered files are archived on
+  the device and verified, or after the operator explicitly abandons them with that loss stated. A failed or unverified
+  archive blocks deletion."
+- **Decision:** Approved on merge (D-08)  
+- **Date:** 2026-12-13
+
+### ADD-011: v3 requirement status and contract operations
+
+- **Reason:** the README roadmap ended with every v3 requirement implemented or explicitly deferred, and required
+  documented conditions and failure modes for each contract operation. The pilot gate covers neither.
+- **Add** to §17.2: "**AC-16** Each requirement of the v3 functional specification is recorded as implemented,
+  deferred with a reason, or not applicable."
+- **Add** to §18: "**PLN-4** By the end of the BTC 1.3 cut-over, each contract operation has documented pre-conditions,
+  post-conditions and failure modes."
+- **Decision:** Approved on merge (D-08)  
+- **Date:** 2026-12-13
+
+### ADD-012: Deferred items inherited from earlier plans
+
+- **Reason:** these appear in closed plans and no pilot phase builds them. Listing them stops closure from being read
+  as delivery or as silent cancellation.
+- **Add** to §3.2: "Also out of scope until a later decision: agent-written file upload (tier B); multipart envelopes;
+  `structured_text_v1` in the dossier profile; `workspace_edit_v1`; hosted validator registry and template sharing;
+  remote artifact archive; credential brokerage and short-lived credentials; live push broker (D-04); repository
+  rulesets and protected CI enforcement by the app; pause and resume, leases, heartbeats; machine-checked success
+  criteria; and the deferred items of v3.1 §15."
+- **Decision:** Approved on merge (D-08)  
 - **Date:** 2026-12-13

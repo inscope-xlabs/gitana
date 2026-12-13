@@ -1,5 +1,8 @@
 # Build Branch (bbranch)
 
+> New work follows the [unified pilot](docs/pilot/README.md). The plans this module was first built from are
+> [closed](docs/pilot/plan-closure.md); references to them below are history.
+
 Build Branch is a **module of the Gitana application**, not an application of its own. It
 contains no Activity, no Application class, no launcher entry and no dependency on any other
 Gitana module. The host application decides when the Build Branch screen is shown.

@@ -92,7 +92,7 @@ The new store is built and exercised here but is **not** yet authoritative (PLN-
 | P2.4 | Durable journal and event tables behind the existing `OperationJournal` port, extended with intent and outcome | `bb:provision/OperationJournal`, `bb:data/journal/` *(new)* | Each state; restart turns `STARTED` into `OUTCOME_UNKNOWN` | PR-6, PR-7, OP-1, STA-1 |
 | P2.5 | Projection of trusted records into the database; chain damage handling | `bb:v31/records/`, `bb:data/repository/` *(new)* | Re-projection is idempotent; broken and truncated chain | PER-2, PER-3, PER-4, PER-5, PER-6 |
 | P2.6 | Non-destructive migration (spec §14, ADD-002) | `bb:data/migration/` *(new)* | Each source; repeat; interrupted; corrupt; source bytes unchanged | MIG-1, MIG-2, MIG-3, MIG-4, MIG-5 |
-| P2.7 | Move producers and consumers to BTC 1.3 (design §7) | `bb:task/`, `bb:setup/`, `bb:provision/`, `bb:v31/` | Existing flow tests on 1.3; legacy task opens read-only; no `created_by`, no freeze | PR-2, CON-4, CON-5 |
+| P2.7 | Move producers and consumers to BTC 1.3 (design §7); document each contract operation (ADD-011) | `bb:task/`, `bb:setup/`, `bb:provision/`, `bb:v31/` | Existing flow tests on 1.3; legacy task opens read-only; no `created_by`, no freeze | PR-2, CON-4, CON-5, PLN-4 |
 
 **Blocked by:** P2.1: P0.4, D-02. P2.2 to P2.6: P0.4, P0.5, D-02, D-05. P2.7: P2.1. **Exit:** AC-02, AC-10, AC-11.
 
@@ -126,7 +126,7 @@ P3.2 to P3.4 switch readers and writers together in one release through P3.5, so
 | ID | Work | Main files | Tests | Requirements |
 |---|---|---|---|---|
 | P5.1 | Dashboard with filters, search and sort | `bb:ui/dashboard/` *(new)* | Each filter predicate with fixtures | §10.2 |
-| P5.2 | Task workspace keyed by `taskId` | `bb:ui/workspace/` *(new)*, existing screens | A → B → C → A; restart; commands carry ID and version | UI-1, UI-2, UI-3, UI-4, UI-5, UI-7 |
+| P5.2 | Task workspace keyed by `taskId`; dossier create, freeze, issue, submit; duplicate task (ADD-007, ADD-009) | `bb:ui/workspace/` *(new)*, existing screens | A → B → C → A; restart; commands carry ID and version; dossier entry to submission; duplicate | UI-1, UI-2, UI-3, UI-4, UI-5, UI-7, UI-8, UI-9 |
 | P5.3 | Host navigation carries `taskId`; shared input needs an explicit target | `app/.../ui/navigation/BridgeNavHost.kt`, `MainActivity.kt`, `bbranch/docs/integration/` | Navigation and share-intent tests | UI-6 |
 
 **Exit:** AC-01, AC-04.
@@ -135,8 +135,8 @@ P3.2 to P3.4 switch readers and writers together in one release through P3.5, so
 
 | ID | Work | Main files | Tests | Requirements |
 |---|---|---|---|---|
-| P6.1 | Repository port and branch registry for create, adopt, update, delete | `bb:github/`, `bb:application/branch/` *(new)* | Cleanup refused on mismatch | BR-1, BR-2, BR-3, BR-4, REP-2, REP-3, LIF-3 |
-| P6.2 | Patch admission and validation records under one path | `bb:delivery/patch/`, `bb:v31/response/`, `bb:v31/patch/` | Traversal, denied prefix, dossier alteration, secret, binary | PR-9, PAT-1, PAT-2, PAT-3, VAL-1, VAL-2 |
+| P6.1 | Repository port and branch registry for create, adopt, update, delete | `bb:github/`, `bb:application/branch/` *(new)* | Cleanup refused on mismatch; failed archive blocks deletion | BR-1, BR-2, BR-3, BR-4, REP-2, REP-3, LIF-3, BR-5 |
+| P6.2 | Patch admission and validation records under one path; settle invariant handling (PIR-021) | `bb:delivery/patch/`, `bb:v31/response/`, `bb:v31/patch/` | Traversal, denied prefix, dossier alteration, secret, binary | PR-9, PAT-1, PAT-2, PAT-3, VAL-1, VAL-2 |
 | P6.3 | Handoff port; manual adapter; assurance level recorded and shown | `bb:domain/`, `bb:provision/`, `bb:v31/credential/` | Level correct per attempt; W3 labelled | AEI-1, AEI-2, AEI-3, AEI-4, AEI-5, AEI-6 |
 | P6.4 | Cancellation, expiry, late submissions | `bb:application/` | Each rule | CXL-1, CXL-2, CXL-3, CXL-4, CXL-5 |
 | P6.5 | Retention and deletion | `bb:v31/records/RetentionPolicy`, `bb:application/` | Retained records survive deletion | RET-1, RET-2, RET-3, RET-4 |
@@ -150,8 +150,8 @@ P3.2 to P3.4 switch readers and writers together in one release through P3.5, so
 |---|---|---|---|
 | P7.1 | Run the spec §17.1 matrix; fill gaps | All green in CI | PLN-3 |
 | P7.2 | Security review against the threat model | Findings recorded and triaged | SEC-1 |
-| P7.3 | Device run with the owner: upgrade migration, process death, offline, two repositories | Recorded in `bbranch/docs/manual-test-record.md` | — |
-| P7.4 | Acceptance record for AC-01 to AC-14 | Owner accepts | DOC-2 |
+| P7.3 | Device run with the owner: upgrade migration, process death, offline, two repositories, and each delivery path of AC-15 (ADD-008) | Recorded in `bbranch/docs/manual-test-record.md` | — |
+| P7.4 | Acceptance record for AC-01 to AC-16, with the v3 requirement status record (ADD-011) | Owner accepts | DOC-2 |
 
 ## 11. Acceptance coverage
 
@@ -164,6 +164,7 @@ P3.2 to P3.4 switch readers and writers together in one release through P3.5, so
 | AC-05 | P4.1, P4.2 | AC-12 | P1.1, P4.3 |
 | AC-06 | P1.3, P4.1 | AC-13 | P6.3 |
 | AC-07 | P1.1, P4.3 | AC-14 | P7.1 |
+| AC-15 | P7.3 | AC-16 | P7.4 |
 
 ## 12. Agent execution prompt
 

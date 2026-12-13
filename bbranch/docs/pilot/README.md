@@ -7,6 +7,9 @@ v3.1 trusted workflow) into one task model, lifecycle, store and operator interf
 > and P2.1 are authorised, and Phase 1 is implemented. P0.4 is done; P0.2, P0.3 and P0.5 are not started.
 > The [completion register](plan-completion-register.md) holds the current status.
 
+**This is the only implementation pathway for Build Branch.** Earlier plans are closed
+([plan-closure.md](plan-closure.md), D-08). Specifications and registers are kept.
+
 ## Documents
 
 | Document | What it holds | Changes when |
@@ -18,6 +21,7 @@ v3.1 trusted workflow) into one task model, lifecycle, store and operator interf
 | [Contract mapping](design/contract-mapping.md) | BTC 1.3, the `TaskContract` mapping and legacy rules (P0.4) | The contract design changes |
 | [Issues register](issues-register.md) | Defects, deviations, gaps and risks | Something is found or closed |
 | [Addendum register](addendum-register.md) | Corrections and changes to the specification | The specification is found wrong or must change |
+| [Plan closure](plan-closure.md) | Which earlier documents are closed or kept, and where their open items went | An earlier document's standing changes |
 | [AGENTS.md](AGENTS.md) | Rules for agents working on the pilot | Working rules change |
 
 ## Start here
@@ -32,7 +36,7 @@ needs the owner's authorisation.
 
 ## Related documents
 
-- [`docs/build-branch/`](../../../docs/build-branch/): functional specification v3 and the v3.1 addendum
+- [`docs/build-branch/`](../../../docs/build-branch/): functional specification v3, the v3.1 addendum, and closed plans
 - [`docs/Coding Standards.md`](../../../docs/Coding%20Standards.md)
 - [`docs/xgn/`](../../../docs/xgn/): authoritative for agent ingress
 - [`bbranch/README.md`](../../README.md) and [`bbranch/docs/integration/`](../integration/)

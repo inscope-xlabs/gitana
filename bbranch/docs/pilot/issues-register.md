@@ -30,6 +30,13 @@ condition therefore starts with a test that shows the problem.
 | PIR-012 | Three state vocabularies coexist | Medium | Deviation | P0.2, P3.1 | Open |
 | PIR-013 | Uninstall or data clear loses all task state | Low | Risk | — | Open |
 | PIR-014 | A write that is not yet journalled blocks resume | Low | Gap | P4.1 | Open |
+| PIR-015 | A dossier task cannot be started or fed from the app | High | Gap | P5.2 (ADD-007) | Open |
+| PIR-016 | No end-to-end device run is recorded | High | Gap | P7.3 (ADD-008) | Open |
+| PIR-017 | A task cannot be duplicated | Low | Gap | P5.2 (ADD-009) | Open |
+| PIR-018 | The pilot did not require a verified archive before branch deletion | Medium | Risk | P6.1 (ADD-010) | Open |
+| PIR-019 | No record of v3 requirement status or contract operation conditions | Medium | Gap | P2.7, P7.4 (ADD-011) | Open |
+| PIR-020 | Patch delivery extension is still proposed, with approvals open | Low | Gap | Owner | Open |
+| PIR-021 | A dossier contract with a checkable invariant cannot be delivered | Medium | Gap | P6.2 | Open |
 
 ## Entries
 
@@ -105,3 +112,40 @@ the branch head is not in the journal, so adoption refuses the branch. `GitDataC
 `createBranchIfMissing = true` likewise refuses a retry after `updateRef` succeeded but before the record. Both fail
 safely. Found by reading the code at `504dd5f`; not reproduced.
 **Closes when:** a test interrupts between the write and the record, and reconciliation resumes the task.
+
+PIR-015 to PIR-021 were recorded on 2026-12-13 while closing the earlier plans, from the documents and the source at
+`bfef18f`.
+
+### PIR-015: Dossier entry points have no screen
+`V31ViewModel.freeze`, `issueResponse` and `submitResponse` have no caller. `BridgeNavHost` opens the operator screen
+only with a task ID passed up from the original flow's screen.
+**Closes when:** a dossier task is created, frozen, issued and submitted to from the app.
+
+### PIR-016: No device run
+`bbranch/docs/manual-test-record.md` is an empty template. Unit tests do not show the flows work on a device. P7.3 is
+last in the plan; an earlier run on the current build would find faults sooner, if the owner wants it.
+**Closes when:** AC-15 is recorded.
+
+### PIR-017: No duplicate
+Templates can be saved from the wizard; no action creates a draft from an existing task.
+**Closes when:** UI-9 has a test.
+
+### PIR-018: Archive before deletion
+The guided setup enables deletion after archive verification today. The pilot's rewrite of cleanup (P6.1) had no
+requirement to keep that.
+**Closes when:** BR-5 is tested, including a failed archive.
+
+### PIR-019: v3 conformance record
+No document states which v3 requirements are implemented, and contract operations have no documented failure modes.
+**Closes when:** AC-16 and PLN-4 are met.
+
+### PIR-020: Patch extension approvals
+`build-branch-v3-specification-extension-git-patch-delivery.md` is `Proposed` and lists ten items in §18 for the
+schema owner. Some may be settled by ADD-005 and the P0.4 design; that has not been checked item by item. The code
+implements `unified_diff_v1`.
+**Closes when:** the owner approves or amends the extension.
+
+### PIR-021: Invariants block delivery
+`StructuralAcceptanceRunner` verifies no invariant, and `DeliveryGate` refuses a declared invariant that is not
+verified. The freeze gate accepts such a contract, so the block appears only at delivery. This fails safely.
+**Closes when:** such a contract is refused at freeze, or a runner verifies invariants.
