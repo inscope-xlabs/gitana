@@ -10,10 +10,8 @@ plugins {
 // bbranch/docs/integration/ for the exact edits the integrating agent has to apply outside
 // this module.
 //
-// The module deliberately depends on no other Gitana module. The Build Branch POC carries its
-// own narrowly scoped GitHub client and its own credential handling so that it cannot couple
-// itself to the bridge relay, session, approval or credential flows
-// (docs/build-branch/build-branch-minimum-end-to-end-poc-plan.md, section 2).
+// The module depends on exactly one other Gitana module, :task:contract (pilot MOD-3 / ADD-005).
+// It still does not couple to bridge relay, session, approval or credential flows.
 
 android {
   namespace = "com.inscopexlabs.gitana.bbranch"
@@ -44,6 +42,7 @@ android {
 }
 
 dependencies {
+  implementation(project(":task:contract"))
   implementation(libs.androidx.activity.compose)
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.compose.material3)
