@@ -45,7 +45,7 @@ See ADD-001: there are two BTC classes to map, not one.
 
 **Answer:** A  
 **Date:** 2026-12-12  
-**Notes:**  
+**Notes:** Owner refined 2026-12-13 (ADD-005): subtype `typeId = gitana.buildbranch`; preferred codec BTC v1.3; single implementation class. D-02 A still holds (one subtype, preserved bytes from freeze forward).  
 
 ### D-03: GitHub token
 
@@ -102,7 +102,7 @@ Separate from the decisions above. Blank means **not authorised**.
 |---|---|---|---|
 | AUTH-1 | Implement Phase 0 documents | YES | 2026-12-12 |
 | AUTH-2 | Implement Phase 1 | P1.1, P1.2, P1.3: YES | 2026-12-12 |
-| AUTH-3 | Implement later phases (name them) | | |
+| AUTH-3 | Implement later phases (name them) | P2.1: YES | 2026-12-13 |
 | AUTH-4 | Add approved dependencies | YES | 2026-12-12 |
 | AUTH-5 | Merge without separate approval | NO | 2026-12-12 |
 | AUTH-6 | Live GitHub or device operations by an agent | YES | 2026-12-12 |
