@@ -3,8 +3,9 @@
 Planning and tracking documents for unifying the three Build Branch flows (original proof of concept, guided setup,
 v3.1 trusted workflow) into one task model, lifecycle, store and operator interface.
 
-> **State on 12 December 2026:** the specification is *proposed*. No decision is recorded, no work package is
-> authorised and no implementation has started. Merging these documents approves nothing.
+> **State on 12 December 2026:** the specification is *proposed*. Decisions D-01 to D-07 are recorded, Phase 0 and
+> Phase 1 are authorised, and Phase 1 is implemented. P0.2 to P0.5 are not started. No later phase is authorised.
+> The [completion register](plan-completion-register.md) holds the current status.
 
 ## Documents
 
@@ -21,12 +22,12 @@ v3.1 trusted workflow) into one task model, lifecycle, store and operator interf
 ## Start here
 
 1. Read the specification, §1 to §7 first.
-2. Answer the open decisions in the [decision register](decision-register.md).
-3. Review the proposed addenda in the [addendum register](addendum-register.md).
-4. Authorise the first work packages.
+2. Read the recorded decisions in the [decision register](decision-register.md).
+3. Read the approved addenda in the [addendum register](addendum-register.md).
+4. Check authorisation and status in the [completion register](plan-completion-register.md).
 
-**Smallest useful first step:** Phase 1 (P1.1 to P1.3) fixes three existing hazards. It needs no new dependency and
-none of decisions D-02 to D-07, so it can be authorised ahead of the rest.
+**Next step:** the Phase 0 design documents (P0.2 to P0.5). Phase 2 depends on P0.4 and P0.5 and needs the owner's
+authorisation.
 
 ## Related documents
 
