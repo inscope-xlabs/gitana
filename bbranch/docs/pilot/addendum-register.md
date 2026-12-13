@@ -6,17 +6,18 @@ specification file is not edited in place while the pilot runs; approved addenda
 ## How to use it
 
 - IDs are `ADD-nnn`, never reused. Anyone may propose; only the owner approves.
-- **Status:** `Proposed` (not in force), `Approved` (in force), `Rejected`, `Folded in` (merged into a new version).
+- **Status:** `Proposed` (not in force), `Approved` (in force), `Rejected`, `Folded in` (merged into a new version), `Superseded` (replaced by a later addendum).
 - State the section affected, the exact replacement text, the reason and the evidence.
 
 ## Summary
 
 | ID | Title | Affects | Status | Blocks |
 |---|---|---|---|---|
-| ADD-001 | There are three contract models | §4 B9, §6.3 | Approved | P0.4, P2.1 |
+| ADD-001 | There are three contract models | §4 B9, §6.3 | Superseded (by ADD-005) | — |
 | ADD-002 | The journal also records candidates | §4 B4, §14.1 | Approved | P0.5, P2.6 |
 | ADD-003 | Acceptance if only one profile ships | §17.2 AC-01 | N/A (D-06 = A) | — |
 | ADD-004 | Keystore-backed GitHub token (D-03 B) | §8.4, §8.5, CRD-1, P4.2 | Approved | P4.2 |
+| ADD-005 | Single class, BTC v1.3, typeId gitana.buildbranch | §4 B9, §6.3, CON-1 | Approved | P2.1, P2.7 |
 
 ## Entries
 
@@ -28,7 +29,7 @@ specification file is not edited in place while the pilot runs; approved addenda
   models; `:bbranch` depends on no other Gitana module."
 - **Add** to §6.3: "CON-1 and CON-2 apply to both BTC classes. Each keeps its own canonical byte form; both map to the
   one `TaskContract` subtype."
-- **Decision:** Approved  
+- **Decision:** Approved 2026-12-12; **Superseded** by ADD-005 on 2026-12-13  
 - **Date:** 2026-12-12
 
 ### ADD-002: Journal candidates
@@ -68,3 +69,22 @@ specification file is not edited in place while the pilot runs; approved addenda
   - Depends on: P0.3 (threat model) and AUTH for the new package.
 - **Decision:** Approved  
 - **Date:** 2026-12-12
+
+### ADD-005: One contract class, BTC 1.3, typeId `gitana.buildbranch`
+
+- **Reason:** `Btc12Contract` was introduced beside `BuildTaskContract` rather than evolved from it. The owner stated
+  on 2026-12-13 that Build Branch has not been operated end to end on a device, and that two permanent codecs are
+  unnecessary cost. App-format 1.1 contracts do exist on two task branches; see the design, §6.
+- **Replace** B9 with: "`TaskContract`, `BuildTaskContract` (BTC 1.1) and `Btc12Contract` (BTC 1.2) are separate
+  models; `:bbranch` depends on no other Gitana module."
+- **Replace** CON-1 with: "Build Branch MUST define one `TaskContract` subtype, `typeId = \"gitana.buildbranch\"`,
+  with a registered factory. `TaskCore` is a projection of the BTC document, and the extension fields hold the whole
+  document."
+- **Add** to §6.3: "New contracts use BTC 1.3, one format for both delivery profiles. BTC 1.1 and 1.2 remain live until
+  P2.7 and are read-only afterwards. Their bytes and digests are never converted."
+- **Unchanged:** CON-2 to CON-8 and AC-10.
+- **Supersedes:** ADD-001, and for this pilot the V31-OI-01 choice of BTC 1.2 as the target format. BTC 1.3 extends the
+  same model, and digest compatibility is kept by storing legacy bytes verbatim.
+- **Design record:** `bbranch/docs/pilot/design/contract-mapping.md` and `btc-1.3.schema.json` (P0.4).
+- **Decision:** Approved  
+- **Date:** 2026-12-13

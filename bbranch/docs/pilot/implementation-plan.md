@@ -35,7 +35,7 @@ P1 depends only on authorisation and can run while P0 is in progress.
 | P0.1 | Decisions D-01 to D-07 recorded | Owner | Each `Decided` with date | DOC-2 |
 | P0.2 | `design/transition-tables.md` *(new)*: phase, attempt, delivery, repository and operation tables with actor and preconditions; mapping from `BuildBranchLifecycle`, `TaskStates` and v3.1 states | D-06 | Owner approval | DOC-1, STA-5 |
 | P0.3 | `design/threat-model.md` *(new)*: device storage, shared-input intents, patch admission, grants, cleanup | — | Owner approval | SEC-1 |
-| P0.4 | `design/contract-mapping.md` *(new)*: `TaskContract`, `BuildTaskContract`, `Btc12Contract`; field map, digest rules, legacy validation failures | D-02, ADD-001 | Owner approval | CON-6 |
+| P0.4 | `design/contract-mapping.md` *(new)*: `TaskContract`, `BuildTaskContract`, `Btc12Contract`; field map, digest rules, legacy validation failures | D-02, ADD-005 | Owner approval | CON-6 |
 | P0.5 | `design/migration-inventory.md` *(new)*: every on-device path, format, writer and journal entry type, confirmed against code | ADD-002 | Every store in `bb:` accounted for | MIG-4 |
 | P0.6 | Proposed addenda decided | Owner | No `Proposed` entry blocks Phase 2 | DOC-1 |
 
@@ -86,14 +86,15 @@ The new store is built and exercised here but is **not** yet authoritative (PLN-
 
 | ID | Work | Main files | Tests | Requirements |
 |---|---|---|---|---|
-| P2.1 | `:bbranch` depends on `:task:contract`; `gitana.build` subtype and factory; mapping for BTC 1.1 and 1.2 | `bbranch/build.gradle.kts`, `bb:contract/`, `bb:v31/contract/` | Byte and digest round-trip on fixtures; validation failures of legacy contracts | PR-2, CON-1, CON-2, CON-3, CON-4, CON-5, CON-7, CON-8, MOD-1, MOD-2, MOD-3 |
+| P2.1 | `:bbranch` depends on `:task:contract`; `gitana.buildbranch` subtype and factory; BTC 1.3 schema and codec; 1.1 and 1.2 wrapped unchanged (ADD-005) | `bbranch/build.gradle.kts`, `bb:contract/`, `bbranch/src/main/resources/` | 1.3 round-trip, both profiles; registry restore; projection; legacy digests unchanged; invalid contracts refused | PR-2, CON-1, CON-2, CON-3, CON-4, CON-5, CON-7, CON-8, MOD-1, MOD-2, MOD-3 |
 | P2.2 | Room database, entities, DAOs, exported schema | `gradle/libs.versions.toml`, `bbranch/build.gradle.kts`, `bb:data/database/` *(new)* | Keys, indexes, task-scoped queries, migration test harness | PR-1, PR-4, PR-5, REC-1, REC-2, REC-3, PER-1, MOD-4 |
 | P2.3 | Artifact store with task and attempt paths, verify then rename | `bb:storage/ArtifactStore`, `bb:delivery/VerifiedArchive` | Interrupted write; no cross-attempt overwrite | ART-1, ART-2, ART-3 |
 | P2.4 | Durable journal and event tables behind the existing `OperationJournal` port, extended with intent and outcome | `bb:provision/OperationJournal`, `bb:data/journal/` *(new)* | Each state; restart turns `STARTED` into `OUTCOME_UNKNOWN` | PR-6, PR-7, OP-1, STA-1 |
 | P2.5 | Projection of trusted records into the database; chain damage handling | `bb:v31/records/`, `bb:data/repository/` *(new)* | Re-projection is idempotent; broken and truncated chain | PER-2, PER-3, PER-4, PER-5, PER-6 |
 | P2.6 | Non-destructive migration (spec §14, ADD-002) | `bb:data/migration/` *(new)* | Each source; repeat; interrupted; corrupt; source bytes unchanged | MIG-1, MIG-2, MIG-3, MIG-4, MIG-5 |
+| P2.7 | Move producers and consumers to BTC 1.3 (design §7) | `bb:task/`, `bb:setup/`, `bb:provision/`, `bb:v31/` | Existing flow tests on 1.3; legacy task opens read-only; no `created_by`, no freeze | PR-2, CON-4, CON-5 |
 
-**Blocked by:** P0.4, P0.5, D-02, D-05. **Exit:** AC-02, AC-10, AC-11.
+**Blocked by:** P2.1: P0.4, D-02. P2.2 to P2.6: P0.4, P0.5, D-02, D-05. P2.7: P2.1. **Exit:** AC-02, AC-10, AC-11.
 
 ## 6. Phase 3: one transition authority (cut-over)
 
@@ -158,7 +159,7 @@ P3.2 to P3.4 switch readers and writers together in one release through P3.5, so
 |---|---|---|---|
 | AC-01 | P3.2 to P3.4, P5.1 | AC-08 | P6.3 |
 | AC-02 | P2.1, P2.2, P2.6 | AC-09 | P6.2 |
-| AC-03 | P3.3, P3.5 | AC-10 | P2.1 |
+| AC-03 | P3.3, P3.5 | AC-10 | P2.1, P2.7 |
 | AC-04 | P5.2 | AC-11 | P2.6, P3.5 |
 | AC-05 | P4.1, P4.2 | AC-12 | P1.1, P4.3 |
 | AC-06 | P1.3, P4.1 | AC-13 | P6.3 |

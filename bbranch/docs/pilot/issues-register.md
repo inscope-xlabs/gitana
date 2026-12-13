@@ -23,7 +23,7 @@ condition therefore starts with a test that shows the problem.
 | PIR-005 | One repository binding is shared by all v3.1 operations | High | Defect | P1.1 | Closed |
 | PIR-006 | The binding is not restored after a restart | Medium | Defect | P1.1 | Closed |
 | PIR-007 | One mutex for all v3.1 actions; transfer lock is in memory and unsynchronised | Medium | Gap | P4.3 | Open |
-| PIR-008 | Three contract models exist | High | Deviation | P0.4, P2.1 | Open |
+| PIR-008 | Three contract models exist | High | Deviation | P0.4, P2.1, P2.7 | Open |
 | PIR-009 | Journal entries have mixed meanings under one `.done` name | High | Risk | P0.5, P2.6 | Open |
 | PIR-010 | Authenticated recovery cannot run unattended | Medium | Gap | P4.2, D-03 | Open |
 | PIR-011 | Branch-scoped write enforcement is not proven live | Medium | Gap | P6.3, D-04 | Open |
@@ -73,8 +73,9 @@ bound, so the adapters refuse.
 ### PIR-008: Three contract models
 `task/contract/TaskContract`, `bbranch/contract/BuildTaskContract` (1.1) and `bbranch/v31/contract/Btc12Contract` (1.2).
 `:bbranch` does not depend on `:task:contract`. V31-OI-01 recorded 1.2 as an extension of `BuildTaskContract`, but the
-code has a separate class. Specification §4 and §6.3 say otherwise; see ADD-001.
-**Closes when:** both BTC forms map to one `TaskContract` subtype with digests unchanged.
+code has a separate class. Specification §4 and §6.3 say otherwise; see ADD-005.
+**Closes when:** `BuildBranchContract` is the only contract model that producers and consumers use (P2.7), and legacy
+digests are unchanged.
 
 ### PIR-009: Journal entry meanings
 `FileOperationJournal` stores any detail as `<id>.done`. `PatchApplicationService` records `candidate` **before**
