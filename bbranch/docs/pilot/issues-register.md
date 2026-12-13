@@ -40,6 +40,7 @@ condition therefore starts with a test that shows the problem.
 `BuildBranchCoordinator.createTask` calls `createBranch` and three `writeFile`s, and saves the task only after
 verification. Process death in between leaves a branch the app does not know.
 **Closes when:** P1.2 tests pass.
+**Verification note (2026-12-12):** Verified locally in P1.2 by `OperationJournalTest`, `BuildBranchCoordinatorTest` (failures on and after `createBranch` retain a durable `.intent` record in `FileOperationJournal` without overwriting `task.txt`), `ContractProvisionerTest`, `GitDataCommitterTest`, and `ResponseIsolationTest`. Remains `Open` until the PR is created and merged.
 
 ### PIR-003: Guided setup loses progress
 Drafts and published contracts persist. The provisioned task, task state, delivery outcome, attestation and commit SHA

@@ -101,7 +101,7 @@ Separate from the decisions above. Blank means **not authorised**.
 | ID | Authorisation | Answer | Date |
 |---|---|---|---|
 | AUTH-1 | Implement Phase 0 documents | YES | 2026-12-12 |
-| AUTH-2 | Implement Phase 1 | P1.1: YES (P1.2, P1.3 not authorised) | 2026-12-12 |
+| AUTH-2 | Implement Phase 1 | P1.1, P1.2: YES (P1.3 not authorised) | 2026-12-12 |
 | AUTH-3 | Implement later phases (name them) | | |
 | AUTH-4 | Add approved dependencies | YES | 2026-12-12 |
 | AUTH-5 | Merge without separate approval | NO | 2026-12-12 |

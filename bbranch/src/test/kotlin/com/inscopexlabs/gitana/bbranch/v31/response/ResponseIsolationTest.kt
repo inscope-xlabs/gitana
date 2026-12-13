@@ -1,8 +1,12 @@
 package com.inscopexlabs.gitana.bbranch.v31.response
 
+import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.GitHubBranch
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubPort
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationIntent
+import com.inscopexlabs.gitana.bbranch.provision.OperationType
 import com.inscopexlabs.gitana.bbranch.v31.V31
 import com.inscopexlabs.gitana.bbranch.v31.V31Fixture
 import com.inscopexlabs.gitana.bbranch.v31.credential.BrokerPolicy
@@ -12,6 +16,7 @@ import com.inscopexlabs.gitana.bbranch.v31.freeze.FreezeGate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -245,5 +250,45 @@ class ResponseIsolationTest {
         assertFalse(ResponseLifecycle.mayMove(ResponseState.ARCHIVED, ResponseState.ISSUED))
         val refused = ResponseLifecycle.move(responseId, ResponseState.ISSUED, ResponseState.TRANSFERRED, "operator", "2026-12-08T13:00:00Z")
         assertTrue(refused.isFailure)
+    }
+
+    @Test
+    fun `an intent is recorded before creating the response branch and cleared on success`() = runBlocking {
+        val backing = InMemoryGitHubPort()
+        backing.createBranch(repository, V31Fixture.BRANCH, V31Fixture.BASE_SHA)
+        val journal = InMemoryOperationJournal()
+        val expectedOperationId = "issue-response-${V31Fixture.TASK_ID}-$responseId-branch"
+        var intentSeenBeforeCreateBranch: OperationIntent? = null
+        var failCreateBranch = true
+        val port = object : BBranchGitHubPort by backing {
+            override suspend fun createBranch(
+                repository: RepositoryRef,
+                branch: String,
+                baseSha: String,
+            ): GitHubBranch {
+                intentSeenBeforeCreateBranch = journal.intent(expectedOperationId)
+                if (failCreateBranch) {
+                    throw IllegalStateException("createBranch failed")
+                }
+                return backing.createBranch(repository, branch, baseSha)
+            }
+        }
+        val provisioner = ResponseBranchProvisioner(port, journal)
+
+        val failure = runCatching { provisioner.issue(repository, issuance(), "2026-12-08T14:00:00Z") }.exceptionOrNull()
+        assertNotNull(failure)
+        assertNotNull(intentSeenBeforeCreateBranch)
+        assertEquals(OperationType.CREATE_BRANCH, intentSeenBeforeCreateBranch!!.operationType)
+        assertEquals(repository.fullName, intentSeenBeforeCreateBranch!!.repository)
+        assertEquals(V31.responseBranch(V31Fixture.TASK_ID, responseId), intentSeenBeforeCreateBranch!!.branch)
+        assertEquals(V31Fixture.BASE_SHA, intentSeenBeforeCreateBranch!!.baseSha)
+        assertFalse(journal.isDone(expectedOperationId))
+        assertEquals(listOf(intentSeenBeforeCreateBranch), journal.pendingIntents())
+
+        failCreateBranch = false
+        val result = provisioner.issue(repository, issuance(), "2026-12-08T14:00:00Z")
+        assertEquals(emptyList<String>(), result.problems)
+        assertTrue(journal.isDone(expectedOperationId))
+        assertTrue(journal.pendingIntents().isEmpty())
     }
 }

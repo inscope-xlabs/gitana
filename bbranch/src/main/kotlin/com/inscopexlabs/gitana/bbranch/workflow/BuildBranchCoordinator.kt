@@ -13,6 +13,10 @@ import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.model.RepositoryState
 import com.inscopexlabs.gitana.bbranch.model.RejectedOutput
 import com.inscopexlabs.gitana.bbranch.model.StoredArtifact
+import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationIntent
+import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationType
 import com.inscopexlabs.gitana.bbranch.storage.ArtifactStore
 import com.inscopexlabs.gitana.bbranch.storage.InMemoryTaskRecordStore
 import com.inscopexlabs.gitana.bbranch.storage.TaskRecordStore
@@ -78,6 +82,7 @@ class BuildBranchCoordinator(
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val records: TaskRecordStore = InMemoryTaskRecordStore(),
     private val recovery: BuildBranchRecovery = BuildBranchRecovery(gitHub, dispatcher),
+    private val journal: OperationJournal = InMemoryOperationJournal(),
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val newCorrelationId: () -> String = { UUID.randomUUID().toString().take(8) },
 ) {
@@ -108,6 +113,18 @@ class BuildBranchCoordinator(
                 val repositoryInfo = gitHub.readRepository(repository)
                 val taskId = identity.newTaskId()
                 val branch = identity.branchName(taskId)
+                val operationId = "create-task-$taskId"
+                journal.recordIntent(
+                    OperationIntent(
+                        operationId = operationId,
+                        taskId = taskId,
+                        operationType = OperationType.CREATE_BRANCH,
+                        repository = repository.fullName,
+                        branch = branch,
+                        baseSha = repositoryInfo.headSha,
+                        recordedAtMillis = clock(),
+                    ),
+                )
                 gitHub.createBranch(repository, branch, repositoryInfo.headSha)
 
                 val task = BuildBranchTask(
@@ -151,6 +168,10 @@ class BuildBranchCoordinator(
                     contractDigest = promptBuilder.digestOf(contract),
                 )
                 records.saveTask(created)
+                journal.record(
+                    operationId,
+                    "COMMITTED: created branch $branch from ${repositoryInfo.headSha} for $taskId",
+                )
                 created
             }
         }.recoverCatching { throwable -> throw toFailure(throwable, operation, correlationId) }

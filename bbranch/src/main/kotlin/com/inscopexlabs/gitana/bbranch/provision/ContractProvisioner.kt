@@ -104,6 +104,17 @@ class ContractProvisioner(
             journal.record(operation, "the branch existed already")
             return
         }
+        journal.recordIntent(
+            OperationIntent(
+                operationId = operation,
+                taskId = taskId,
+                operationType = OperationType.CREATE_BRANCH,
+                repository = reference.fullName,
+                branch = branch,
+                baseSha = base,
+                recordedAtMillis = System.currentTimeMillis(),
+            ),
+        )
         gitHub.createBranch(reference, branch, base)
         journal.record(operation, "the branch was created from " + base)
     }

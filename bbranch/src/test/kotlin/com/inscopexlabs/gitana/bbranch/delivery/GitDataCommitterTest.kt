@@ -1,11 +1,16 @@
 package com.inscopexlabs.gitana.bbranch.delivery
 
+import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.GitHubBranch
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationIntent
+import com.inscopexlabs.gitana.bbranch.provision.OperationType
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -105,5 +110,73 @@ class GitDataCommitterTest {
         assertTrue(message.contains("contract-digest: contract-digest"))
         assertTrue(message.contains("uploaded-by: operator"))
         assertTrue(message.contains("capability-reason: The agent can only reply with text."))
+    }
+
+    @Test
+    fun `an intent is recorded before creating a missing branch`() = runTest {
+        var intentSeenBeforeCreateBranch: OperationIntent? = null
+        val port = object : BBranchGitHubPort by provider {
+            override suspend fun createBranch(
+                repository: RepositoryRef,
+                branch: String,
+                baseSha: String,
+            ): GitHubBranch {
+                intentSeenBeforeCreateBranch = journal.intent("delivery-op-1")
+                throw IllegalStateException("createBranch failed")
+            }
+        }
+        val committer = GitDataCommitter(gitHub = port, journal = journal)
+
+        val failure = runCatching {
+            committer.commit(
+                repository = repository,
+                branch = "delivery/task-99",
+                files = mapOf("src/Hello.kt" to "fun main() {}\n".toByteArray()),
+                message = "delivery",
+                parentSha = "parent-sha",
+                operationId = "delivery-op-1",
+                createBranchIfMissing = true,
+            )
+        }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertNotNull(intentSeenBeforeCreateBranch)
+        assertEquals(OperationType.CREATE_BRANCH, intentSeenBeforeCreateBranch!!.operationType)
+        assertEquals("task-99", intentSeenBeforeCreateBranch!!.taskId)
+        assertEquals("acme/widgets", intentSeenBeforeCreateBranch!!.repository)
+        assertEquals("delivery/task-99", intentSeenBeforeCreateBranch!!.branch)
+        assertEquals("parent-sha", intentSeenBeforeCreateBranch!!.baseSha)
+        assertFalse(journal.isDone("delivery-op-1"))
+        assertEquals(listOf(intentSeenBeforeCreateBranch), journal.pendingIntents())
+    }
+
+    @Test
+    fun `a successful commit with createBranchIfMissing clears the pending intent`() = runTest {
+        var intentSeenBeforeCreateBranch: OperationIntent? = null
+        val port = object : BBranchGitHubPort by provider {
+            override suspend fun createBranch(
+                repository: RepositoryRef,
+                branch: String,
+                baseSha: String,
+            ): GitHubBranch {
+                intentSeenBeforeCreateBranch = journal.intent("delivery-op-2")
+                return provider.createBranch(repository, branch, baseSha)
+            }
+        }
+        val committer = GitDataCommitter(gitHub = port, journal = journal)
+
+        committer.commit(
+            repository = repository,
+            branch = "delivery/task-100",
+            files = mapOf("src/Hello.kt" to "fun main() {}\n".toByteArray()),
+            message = "delivery",
+            parentSha = "parent-sha",
+            operationId = "delivery-op-2",
+            createBranchIfMissing = true,
+        )
+
+        assertNotNull(intentSeenBeforeCreateBranch)
+        assertTrue(journal.isDone("delivery-op-2"))
+        assertTrue(journal.pendingIntents().isEmpty())
     }
 }

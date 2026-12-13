@@ -6,10 +6,15 @@ import com.inscopexlabs.gitana.bbranch.contract.Deliverable
 import com.inscopexlabs.gitana.bbranch.contract.InputBlock
 import com.inscopexlabs.gitana.bbranch.contract.Transport
 import com.inscopexlabs.gitana.bbranch.contract.TransportBlock
+import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.GitHubBranch
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -176,5 +181,38 @@ class ContractProvisionerTest {
         val task = provisioner().provision(contract)
 
         assertEquals(contract.digest(), task.contractDigest)
+        assertTrue(journal.pendingIntents().isEmpty())
+    }
+
+    @Test
+    fun `an intent is recorded before creating the contract branch`() = runTest {
+        val contract = ContractFixtures.valid()
+        var intentSeenBeforeCreateBranch: OperationIntent? = null
+        val port = object : BBranchGitHubPort by provider {
+            override suspend fun createBranch(
+                repository: RepositoryRef,
+                branch: String,
+                baseSha: String,
+            ): GitHubBranch {
+                intentSeenBeforeCreateBranch = journal.intent("provision-task-abc123-branch")
+                throw IllegalStateException("createBranch failed")
+            }
+        }
+        val failingProvisioner = ContractProvisioner(
+            gitHub = port,
+            journal = journal,
+            identity = DefaultTaskIdentityGenerator(),
+        )
+
+        val failure = runCatching { failingProvisioner.provision(contract) }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertNotNull(intentSeenBeforeCreateBranch)
+        assertEquals(OperationType.CREATE_BRANCH, intentSeenBeforeCreateBranch!!.operationType)
+        assertEquals("acme/widgets", intentSeenBeforeCreateBranch!!.repository)
+        assertEquals("bbranch/task-abc123", intentSeenBeforeCreateBranch!!.branch)
+        assertEquals("1111111111111111111111111111111111111111", intentSeenBeforeCreateBranch!!.baseSha)
+        assertFalse(journal.isDone("provision-task-abc123-branch"))
+        assertEquals(listOf(intentSeenBeforeCreateBranch), journal.pendingIntents())
     }
 }

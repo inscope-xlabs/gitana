@@ -1,23 +1,37 @@
 package com.inscopexlabs.gitana.bbranch.workflow
 
+import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.GitHubBranch
 import com.inscopexlabs.gitana.bbranch.github.GitHubFileEntry
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchErrorCode
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchLifecycle
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchTask
 import com.inscopexlabs.gitana.bbranch.model.DeliveryState
 import com.inscopexlabs.gitana.bbranch.model.DiscoveredOutput
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.model.RepositoryState
+import com.inscopexlabs.gitana.bbranch.provision.FileOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationIntent
+import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationType
+import com.inscopexlabs.gitana.bbranch.storage.FileTaskRecordStore
 import com.inscopexlabs.gitana.bbranch.storage.InMemoryArtifactStore
+import com.inscopexlabs.gitana.bbranch.storage.InMemoryTaskRecordStore
+import com.inscopexlabs.gitana.bbranch.storage.TaskRecordStore
 import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
 import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.IOException
 
 /**
@@ -27,15 +41,24 @@ import java.io.IOException
 @OptIn(ExperimentalCoroutinesApi::class)
 class BuildBranchCoordinatorTest {
 
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
     private val provider = FakeGitHubPort()
     private val artifacts = InMemoryArtifactStore()
 
-    private fun coordinator() = BuildBranchCoordinator(
-        gitHub = provider,
+    private fun coordinator(
+        gitHub: BBranchGitHubPort = provider,
+        records: TaskRecordStore = InMemoryTaskRecordStore(),
+        journal: OperationJournal = FileOperationJournal(temporaryFolder.root, UnconfinedTestDispatcher()),
+    ) = BuildBranchCoordinator(
+        gitHub = gitHub,
         artifacts = artifacts,
         identity = DefaultTaskIdentityGenerator(),
         promptBuilder = AgentPromptBuilder(),
         dispatcher = UnconfinedTestDispatcher(),
+        records = records,
+        journal = journal,
         clock = { 1_000L },
         newCorrelationId = { "cid" },
     )
@@ -283,5 +306,143 @@ class BuildBranchCoordinatorTest {
         assertNotNull(bytes)
         assertEquals("hello", String(bytes!!))
         assertNull(coordinator().readCollected(task.taskId, "other.md"))
+    }
+
+    @Test
+    fun `failure on createBranch leaves a durable intent and preserves previous task record`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val records = FileTaskRecordStore(temporaryFolder.root, dispatcher)
+        val previous = existingTask()
+        records.saveTask(previous)
+        val journal = FileOperationJournal(temporaryFolder.root, dispatcher)
+        var intentSeenBeforeCreateBranch: OperationIntent? = null
+        val port = DelegatingGitHubPort(
+            delegate = provider,
+            onCreateBranch = { _, _, _ ->
+                intentSeenBeforeCreateBranch = journal.pendingIntents().singleOrNull()
+                throw IOException("branch creation failed")
+            },
+        )
+
+        val result = coordinator(gitHub = port, records = records, journal = journal)
+            .createTask("acme", "widgets", "New task", "Write output", "result.md")
+
+        assertTrue(result.isFailure)
+        assertTrue(provider.branches.isEmpty())
+        assertNotNull(intentSeenBeforeCreateBranch)
+        assertEquals(OperationType.CREATE_BRANCH, intentSeenBeforeCreateBranch!!.operationType)
+        assertEquals("acme/widgets", intentSeenBeforeCreateBranch!!.repository)
+
+        val reopenedJournal = FileOperationJournal(temporaryFolder.root, dispatcher)
+        val pending = reopenedJournal.pendingIntents()
+        assertEquals(1, pending.size)
+        assertFalse(reopenedJournal.isDone(pending.first().operationId))
+        assertTrue(reopenedJournal.doneOperations().isEmpty())
+        assertEquals(previous.taskId, FileTaskRecordStore(temporaryFolder.root, dispatcher).loadTask()?.taskId)
+    }
+
+    @Test
+    fun `failure after createBranch leaves a discoverable intent without overwriting task record`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val records = FileTaskRecordStore(temporaryFolder.root, dispatcher)
+        val previous = existingTask()
+        records.saveTask(previous)
+        val journal = FileOperationJournal(temporaryFolder.root, dispatcher)
+        var intentSeenBeforeCreateBranch: OperationIntent? = null
+        val port = DelegatingGitHubPort(
+            delegate = provider,
+            onCreateBranch = { _, _, _ ->
+                intentSeenBeforeCreateBranch = journal.pendingIntents().singleOrNull()
+            },
+            onWriteFile = { _, _, _ ->
+                throw IOException("write failed after branch creation")
+            },
+        )
+
+        val result = coordinator(gitHub = port, records = records, journal = journal)
+            .createTask("acme", "widgets", "New task", "Write output", "result.md")
+
+        assertTrue(result.isFailure)
+        assertEquals(1, provider.branches.size)
+        assertNotNull(intentSeenBeforeCreateBranch)
+
+        val reopenedJournal = FileOperationJournal(temporaryFolder.root, dispatcher)
+        val pending = reopenedJournal.pendingIntents()
+        assertEquals(1, pending.size)
+        val intent = pending.first()
+        assertEquals("acme/widgets", intent.repository)
+        assertTrue(intent.branch.startsWith("bbranch/"))
+        assertEquals(provider.repositoryInfo.headSha, intent.baseSha)
+        assertFalse(reopenedJournal.isDone(intent.operationId))
+        assertTrue(reopenedJournal.doneOperations().isEmpty())
+        assertEquals(previous.taskId, FileTaskRecordStore(temporaryFolder.root, dispatcher).loadTask()?.taskId)
+    }
+
+    @Test
+    fun `successful createTask records intent before branch creation and completes journal afterwards`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val records = FileTaskRecordStore(temporaryFolder.root, dispatcher)
+        val journal = FileOperationJournal(temporaryFolder.root, dispatcher)
+        var intentSeenBeforeCreateBranch: OperationIntent? = null
+        val port = DelegatingGitHubPort(
+            delegate = provider,
+            onCreateBranch = { _, _, _ ->
+                intentSeenBeforeCreateBranch = journal.pendingIntents().singleOrNull()
+            },
+        )
+
+        val task = coordinator(gitHub = port, records = records, journal = journal)
+            .createTask("acme", "widgets", "New task", "Write output", "result.md")
+            .getOrThrow()
+
+        assertNotNull(intentSeenBeforeCreateBranch)
+        assertEquals(task.taskId, intentSeenBeforeCreateBranch!!.taskId)
+        assertEquals(task.branch, intentSeenBeforeCreateBranch!!.branch)
+        assertTrue(journal.pendingIntents().isEmpty())
+        assertTrue(journal.isDone("create-task-${task.taskId}"))
+        assertEquals(listOf("create-task-${task.taskId}.done"), journal.doneOperations())
+        assertEquals(task.taskId, records.loadTask()?.taskId)
+    }
+
+    private fun existingTask(): BuildBranchTask = BuildBranchTask(
+        taskId = "task-previous",
+        executionId = "exec-previous",
+        repository = RepositoryRef("acme", "existing"),
+        branch = "bbranch/task-previous",
+        title = "Existing task",
+        objective = "Keep me intact",
+        outputFileName = "existing.md",
+        baseCommitSha = "0000000000000000000000000000000000000000",
+        lifecycle = BuildBranchLifecycle.READY_FOR_AGENT,
+        repositoryState = RepositoryState.BRANCH_CREATED,
+        deliveryState = DeliveryState.PENDING,
+        contractDigest = "digest",
+        createdAtMillis = 500L,
+    )
+
+    private class DelegatingGitHubPort(
+        private val delegate: FakeGitHubPort,
+        private val onCreateBranch: suspend (RepositoryRef, String, String) -> Unit = { _, _, _ -> },
+        private val onWriteFile: suspend (RepositoryRef, String, String) -> Unit = { _, _, _ -> },
+    ) : BBranchGitHubPort by delegate {
+
+        override suspend fun createBranch(
+            repository: RepositoryRef,
+            branch: String,
+            baseSha: String,
+        ): GitHubBranch {
+            onCreateBranch(repository, branch, baseSha)
+            return delegate.createBranch(repository, branch, baseSha)
+        }
+
+        override suspend fun writeFile(
+            repository: RepositoryRef,
+            branch: String,
+            path: String,
+            content: String,
+        ): GitHubFileEntry {
+            onWriteFile(repository, branch, path)
+            return delegate.writeFile(repository, branch, path, content)
+        }
     }
 }

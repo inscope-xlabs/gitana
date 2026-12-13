@@ -86,7 +86,10 @@ class V31Graph(
     val dossierProvisioner: DossierProvisioner = DossierProvisioner(gitHub = gitHub, journal = journal)
 
     /** Phase 2: cuts the response branch and issues its grant. */
-    val responseBranchProvisioner: ResponseBranchProvisioner = ResponseBranchProvisioner(gitHub = gitHub)
+    val responseBranchProvisioner: ResponseBranchProvisioner = ResponseBranchProvisioner(
+        gitHub = gitHub,
+        journal = journal,
+    )
 
     /** Phase 2/3: writes the response that an agent handed over onto its response branch. */
     val responseIntake: ResponseIntake = ResponseIntake(gitHub = gitHub, journal = journal)

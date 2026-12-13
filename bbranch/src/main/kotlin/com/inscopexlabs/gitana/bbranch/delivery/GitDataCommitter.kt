@@ -3,7 +3,9 @@ package com.inscopexlabs.gitana.bbranch.delivery
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.TreeEntry
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.provision.OperationIntent
 import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationType
 
 /**
  * The result of the commit of a delivery.
@@ -82,6 +84,17 @@ class GitDataCommitter(
         val tree = gitHub.createTree(repository, baseTree, entries)
         val commit = gitHub.createCommit(repository, message, tree, listOf(parentSha))
         if (createBranchIfMissing && !gitHub.branchExists(repository, branch)) {
+            journal.recordIntent(
+                OperationIntent(
+                    operationId = operationId,
+                    taskId = taskIdFromBranch(branch, operationId),
+                    operationType = OperationType.CREATE_BRANCH,
+                    repository = repository.fullName,
+                    branch = branch,
+                    baseSha = parentSha,
+                    recordedAtMillis = System.currentTimeMillis(),
+                ),
+            )
             gitHub.createBranch(repository, branch, parentSha)
         }
         gitHub.updateRef(repository, branch, commit)
@@ -94,6 +107,9 @@ class GitDataCommitter(
         journal.record(operationId, DETAIL_PREFIX + commit)
         return CommitResult(sha = commit, noop = false, paths = files.keys.toList())
     }
+
+    private fun taskIdFromBranch(branch: String, fallback: String): String =
+        branch.substringAfterLast('/').ifBlank { branch.ifBlank { fallback } }
 
     companion object {
 

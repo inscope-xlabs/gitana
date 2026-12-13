@@ -210,6 +210,7 @@ class BuildBranchGraph(
         dispatcher = dispatcher,
         records = records,
         recovery = recovery,
+        journal = journal,
     )
 
     /**

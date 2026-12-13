@@ -2,6 +2,10 @@ package com.inscopexlabs.gitana.bbranch.v31.response
 
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationIntent
+import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationType
 import com.inscopexlabs.gitana.bbranch.v31.V31
 import com.inscopexlabs.gitana.bbranch.v31.credential.ResponseGrant
 
@@ -34,6 +38,7 @@ data class ResponseIssueResult(
  */
 class ResponseBranchProvisioner(
     private val gitHub: BBranchGitHubPort,
+    private val journal: OperationJournal = InMemoryOperationJournal(),
 ) {
 
     /**
@@ -68,7 +73,23 @@ class ResponseBranchProvisioner(
             problems += "The branch of the response already exists."
             return ResponseIssueResult("", "", null, problems)
         }
+        val operationId = "issue-response-${issuance.taskId}-${issuance.responseId}-branch"
+        journal.recordIntent(
+            OperationIntent(
+                operationId = operationId,
+                taskId = issuance.taskId,
+                operationType = OperationType.CREATE_BRANCH,
+                repository = repository.fullName,
+                branch = issuance.permittedBranch,
+                baseSha = issuance.issueBaseSha,
+                recordedAtMillis = System.currentTimeMillis(),
+            ),
+        )
         val branch = gitHub.createBranch(repository, issuance.permittedBranch, issuance.issueBaseSha)
+        journal.record(
+            operationId,
+            "the response branch ${issuance.permittedBranch} was created from ${issuance.issueBaseSha}",
+        )
         val grant = ResponseGrant(
             credentialId = issuance.credentialId,
             agentId = issuance.agentId,
