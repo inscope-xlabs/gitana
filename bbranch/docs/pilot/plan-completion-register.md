@@ -48,9 +48,9 @@ The only place where status is recorded. Work packages are defined in the [imple
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
 | P2.1 | TaskContract mapping | P0.4, D-02, ADD-005 | Yes (AUTH-3, 2026-12-13) | In review | (this PR) | Additive: `:task:contract` dep, `BuildBranchContract`, BTC 1.3 schema resource, wrap 1.1/1.2; unit tests added (Gradle not run in agent environment) |
-| P2.2 | Room database | D-05 | No | Not started | — | — |
-| P2.3 | Artifact store | P2.2 | No | Not started | — | — |
-| P2.4 | Durable journal and events | P2.2, P1.2 | No | Not started | — | — |
+| P2.2 | Room database | D-05 | Yes (AUTH-1, 2026-12-13) | Not started | — | — |
+| P2.3 | Artifact store | P2.2 | Yes (AUTH-1, 2026-12-13) | Not started | — | — |
+| P2.4 | Durable journal and events | P2.2, P1.2 | Yes (AUTH-1, 2026-12-13) | Not started | — | — |
 | P2.5 | Trusted record projection | P2.2 | No | Not started | — | — |
 | P2.6 | Migration | P0.5, P2.1 to P2.5 | No | Not started | — | — |
 | P2.7 | Move producers and consumers to BTC 1.3 | P2.1 | No | Not started | — | — |
