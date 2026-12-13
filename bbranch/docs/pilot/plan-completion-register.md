@@ -13,7 +13,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | Phase | Packages | Done | State |
 |---|---|---|---|
-| 0 Decisions and designs | 6 | 3 | In progress (P0.2, P0.3, P0.5 not started) |
+| 0 Decisions and designs | 6 | 3 | In progress (P0.2, P0.3 not started; P0.5 in review) |
 | 1 Containment | 3 | 3 | Done |
 | 2 Contract, persistence, migration | 7 | 0 | Ready (P2.1 authorised) |
 | 3 Transition authority | 5 | 0 | Not started |
@@ -32,7 +32,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 | P0.2 | Transition tables | D-06 | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
 | P0.3 | Threat model | — | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
 | P0.4 | Contract mapping design | D-02, ADD-005 | Yes (AUTH-1, 2026-12-12) | Done | #106 | `design/contract-mapping.md`, `design/btc-1.3.schema.json`; owner approval recorded by merging |
-| P0.5 | Migration inventory | ADD-002 | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
+| P0.5 | Migration inventory | ADD-002 | Yes (AUTH-1, 2026-12-12) | In review | (local workspace — awaiting PR review) | `bbranch/docs/pilot/design/migration-inventory.md` verified against `bb:` sources (all 12 file paths/stores, non-disk/`SavedStateHandle` boundaries, 17 `trusted-records.jsonl` kinds, `.intent`/`.done` formats, and all `ADD-002` journal classifications) |
 | P0.6 | Decide proposed addenda | Owner | Yes (2026-12-12) | Done | #104, #106 | ADD-002, ADD-004, ADD-005 approved; ADD-003 N/A; ADD-001 superseded by ADD-005 |
 
 ### Phase 1
@@ -134,3 +134,4 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-12 | P1.1, P1.2, P1.3 marked Done after verification: CI runs #169, #170, #171 passed on their commits. No pull request exists (commits went directly to `main`); Merging this change records the owner's acceptance of those commits and CI runs in place of a merged pull request per package. Summary counts for Phases 0 and 4 corrected. |
 | 2026-12-13 | P0.4 Done: contract mapping design and BTC 1.3 schema (#106). ADD-005 approved; ADD-001 superseded. P2.1 authorised (AUTH-3) and re-scoped as additive; it no longer waits for P0.5. P2.7 added, not authorised. |
 | 2026-12-13 | P2.1 implemented (additive BuildBranchContract + tests); status In review. |
+| 2026-12-13 | P0.5 completed under AUTH-1 (`ADD-002` approved). Created `bbranch/docs/pilot/design/migration-inventory.md` confirming every on-device path, format, writer/reader, non-disk boundary, and `ADD-002` journal classification against `bb:` sources (including P2.1 additions); `P0.5` recorded `In review` (re-synced after PR #106 / P2.1 register merge) and `PIR-009` updated. |

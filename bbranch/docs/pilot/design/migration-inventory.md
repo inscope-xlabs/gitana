@@ -76,7 +76,7 @@ Confirmed via exhaustive scan of `bbranch/src/main` and `app/src/main`:
   - `BuildBranchViewModel`: `bbranch.repository`, `bbranch.title`, `bbranch.objective`, `bbranch.outputFileName`.
   - `TaskSetupViewModel`: `bbranch_setup_draft`, `bbranch_setup_step`.
   - `V31OperatorScreen`: `operatorToken` via `remember { mutableStateOf("") }` (not persisted).
-- **Bundled read-only resources:** `bbranch/build.gradle.kts` packages `docs/build-branch/v3.1/schemas` as classpath resources (`V31Schemas.kt`); read-only and never mutated on device.
+- **Bundled read-only resources:** `bbranch/build.gradle.kts` packages `docs/build-branch/v3.1/schemas` (`V31Schemas.kt`) and `bbranch/src/main/resources/btc-1.3.schema.json` (`BuildBranchContract.kt` via `P2.1`) as classpath resources; read-only and never mutated on device. (`BuildBranchContract` is additive in `P2.1` with `:bbranch` depending on `:task:contract`; it performs no disk I/O.)
 - **Backup boundary (`app/src/main/AndroidManifest.xml`):** `android:allowBackup="false"`, plus `backup_rules.xml` and `data_extraction_rules.xml` exclude all domains.
 
 ---
