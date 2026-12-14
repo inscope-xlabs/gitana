@@ -49,7 +49,6 @@ abstract class BuildBranchDatabase : RoomDatabase() {
 
         fun build(context: Context): BuildBranchDatabase =
             Room.databaseBuilder(context.applicationContext, BuildBranchDatabase::class.java, NAME)
-                .fallbackToDestructiveMigration(false)
                 .build()
 
         /** In-memory database for unit tests and the migration harness. */

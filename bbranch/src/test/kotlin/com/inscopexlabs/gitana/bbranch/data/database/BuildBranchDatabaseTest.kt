@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -18,7 +19,7 @@ import org.robolectric.annotation.Config
  * P2.2: keys, indexes (via task-scoped queries), foreign-key cascade, migration harness.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [34])
 class BuildBranchDatabaseTest {
 
     private lateinit var db: BuildBranchDatabase
@@ -163,13 +164,27 @@ class BuildBranchDatabaseTest {
         // Future migrations must be registered explicitly; this test documents the entry point.
         val context = ApplicationProvider.getApplicationContext<Context>()
         val disk = Room.databaseBuilder(context, BuildBranchDatabase::class.java, "p22-harness.db")
-            .fallbackToDestructiveMigration(false)
             .build()
         try {
             assertEquals(1, disk.openHelper.readableDatabase.version)
         } finally {
             disk.close()
             context.deleteDatabase("p22-harness.db")
+        }
+    }
+
+    @Test
+    fun missingMigrationFailsClosed() {
+        // A stored version with no migration path must fail to open, never wipe the data.
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.openOrCreateDatabase(BuildBranchDatabase.NAME, Context.MODE_PRIVATE, null)
+            .use { it.version = 2 }
+        val disk = BuildBranchDatabase.build(context)
+        try {
+            assertThrows(IllegalStateException::class.java) { disk.openHelper.readableDatabase }
+        } finally {
+            disk.close()
+            context.deleteDatabase(BuildBranchDatabase.NAME)
         }
     }
 
