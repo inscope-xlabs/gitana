@@ -104,11 +104,10 @@ class VerifiedArchiveTest {
 
     @Test
     fun `an archive without a manifest is not verified`() = runTest {
-        val verification = VerifiedArchive(folder.root).verify("task-unknown")
+        val verification = VerifiedArchive(folder.root).verify("task-unknown", "attempt-1")
 
         assertFalse(verification.verified)
     }
-}
 
     @Test
     fun `attempts do not share archive directories`() = runTest {

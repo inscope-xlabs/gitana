@@ -348,12 +348,12 @@ class BuildBranchCoordinator(
         runCatchingCancellable { records.listArtifacts(taskId) }.getOrDefault(emptyList())
 
     /**
-     * Reads back an artifact that was collected for [taskId].
+     * Reads back an artifact that the attempt [attemptId] collected for [taskId].
      *
      * @return the bytes of the artifact, or null when it is not stored.
      */
-    suspend fun readCollected(taskId: String, fileName: String): ByteArray? =
-        runCatchingCancellable { artifacts.read(taskId, fileName) }.getOrNull()
+    suspend fun readCollected(taskId: String, attemptId: String, fileName: String): ByteArray? =
+        runCatchingCancellable { artifacts.read(taskId, attemptId, fileName) }.getOrNull()
 
     private fun placeholderPath(task: BuildBranchTask): String = task.outputDirectory + "/.gitkeep"
 
