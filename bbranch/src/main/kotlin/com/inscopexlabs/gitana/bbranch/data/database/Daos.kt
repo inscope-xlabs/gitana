@@ -139,6 +139,12 @@ interface TaskOperationDao {
 
     @Query("SELECT * FROM task_operations WHERE operation_id = :operationId LIMIT 1")
     suspend fun getByOperationId(operationId: String): TaskOperationEntity?
+
+    @Query("SELECT * FROM task_operations WHERE state = :state")
+    suspend fun listByState(state: String): List<TaskOperationEntity>
+
+    @Query("SELECT * FROM task_operations WHERE operation_id LIKE :prefix || '%'")
+    suspend fun listByOperationIdPrefix(prefix: String): List<TaskOperationEntity>
 }
 
 @Dao
