@@ -13,9 +13,9 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | Phase | Packages | Done | State |
 |---|---|---|---|
-| 0 Decisions and designs | 6 | 3 | In progress (P0.2, P0.3 not started; P0.5 in review) |
+| 0 Decisions and designs | 6 | 4 | In progress (P0.2, P0.3 not started) |
 | 1 Containment | 3 | 3 | Done |
-| 2 Contract, persistence, migration | 7 | 0 | Ready (P2.1 to P2.4 authorised) |
+| 2 Contract, persistence, migration | 7 | 4 | P2.5 ready; P2.6 authorised, follows P2.5 |
 | 3 Transition authority | 5 | 0 | Not started |
 | 4 Recovery and concurrency | 5 | 0 | Not started |
 | 5 Operator interface | 3 | 0 | Not started |
@@ -32,7 +32,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 | P0.2 | Transition tables | D-06 | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
 | P0.3 | Threat model | — | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
 | P0.4 | Contract mapping design | D-02, ADD-005 | Yes (AUTH-1, 2026-12-12) | Done | #106 | `design/contract-mapping.md`, `design/btc-1.3.schema.json`; owner approval recorded by merging |
-| P0.5 | Migration inventory | ADD-002 | Yes (AUTH-1, 2026-12-12) | In review | (local workspace — awaiting PR review) | `bbranch/docs/pilot/design/migration-inventory.md` verified against `bb:` sources (all 12 file paths/stores, non-disk/`SavedStateHandle` boundaries, 17 `trusted-records.jsonl` kinds, `.intent`/`.done` formats, and all `ADD-002` journal classifications) |
+| P0.5 | Migration inventory | ADD-002 | Yes (AUTH-1, 2026-12-12) | Done | none (direct to `main`, `11e1270`, `a1a1330`); refreshed in #114 | `design/migration-inventory.md`, checked against `bb:` at `0737a0b`; merging #114 records the owner's acceptance |
 | P0.6 | Decide proposed addenda | Owner | Yes (2026-12-12) | Done | #104, #106 | ADD-002, ADD-004, ADD-005 approved; ADD-003 N/A; ADD-001 superseded by ADD-005 |
 
 ### Phase 1
@@ -47,12 +47,12 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
-| P2.1 | TaskContract mapping | P0.4, D-02, ADD-005 | Yes (AUTH-3, 2026-12-13) | In review | (this PR) | Additive: `:task:contract` dep, `BuildBranchContract`, BTC 1.3 schema resource, wrap 1.1/1.2; unit tests added (Gradle not run in agent environment) |
-| P2.2 | Room database | D-05 | Yes (AUTH-3, 2026-12-13) | In review | (this PR) | Room entities/DAOs/`BuildBranchDatabase` v1; schema export dir; unit tests for keys, task-scoped queries, cascade, migration harness |
-| P2.3 | Artifact store | P2.2 | Yes (AUTH-3, 2026-12-13) | In review | (this PR) | Attempt-scoped paths; verify-then-rename; VerifiedArchive attempt dirs; tests ART-1/ART-2 |
-| P2.4 | Durable journal and events | P2.2, P1.2 | Yes (AUTH-3, 2026-12-13) | In review | (this PR) | OperationOutcomeState; RoomOperationJournal; markUncertainOnRestart STARTED→OUTCOME_UNKNOWN; events |
-| P2.5 | Trusted record projection | P2.2 | No | Not started | — | — |
-| P2.6 | Migration | P0.5, P2.1 to P2.5 | No | Not started | — | — |
+| P2.1 | TaskContract mapping | P0.4, D-02, ADD-005 | Yes (AUTH-3, 2026-12-13) | Done | #107, fix #108 | `BuildBranchContractTest` (1.3 round-trip in both profiles, registry restore, projection, legacy digests, invalid refused); CI: Build Debug APK #176 (#175 on #107 failed to compile; fixed by #108) |
+| P2.2 | Room database | D-05 | Yes (AUTH-3, 2026-12-13) | Done | #110; schema in #114 | `BuildBranchDatabaseTest` (keys, task-scoped queries, cascade, open version 1, missing migration fails closed); exported `bbranch/schemas/`; CI: Build Debug APK #184 |
+| P2.3 | Artifact store | P2.2 | Yes (AUTH-3, 2026-12-13) | Done | #111 | `ArtifactStoreTest` (interrupted write, attempts do not overwrite), `VerifiedArchiveTest`; CI: Build Debug APK #186 |
+| P2.4 | Durable journal and events | P2.2, P1.2 | Yes (AUTH-3, 2026-12-13) | Done | #112, #113 | `RoomOperationJournalTest`, `OperationJournalTest` (each state, restart to `OUTCOME_UNKNOWN`, retry); CI: Build Debug APK #188, #189 |
+| P2.5 | Trusted record projection | P2.2 | Yes (AUTH-3, 2026-12-14) | Not started | — | — |
+| P2.6 | Migration | P0.5, P2.1 to P2.5 | Yes (AUTH-3, 2026-12-14) | Not started | — | Starts when P2.5 is Done |
 | P2.7 | Move producers and consumers to BTC 1.3 | P2.1 | No | Not started | — | — |
 
 ### Phase 3
@@ -143,3 +143,4 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-14 | P2.2 implemented (Room database v1); status In review. |
 | 2026-12-14 | P2.3 implemented (artifact store ART-1/ART-2); status In review. |
 | 2026-12-14 | P2.4 implemented (durable journal); status In review. |
+| 2026-12-14 | Owner authorised P2.5 and P2.6 ("Clear all blocking issues / tasks / decisions for the immediate execution of phase 2.5 & 2.6", AUTH-3). P0.5 and P2.1 to P2.4 marked Done on their CI evidence; P0.5 inventory updated for P2.3 and P2.4; P2.2 schema export committed. Merging #114 confirms both. |
