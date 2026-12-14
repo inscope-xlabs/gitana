@@ -144,10 +144,6 @@ jobs:
           EOF
           gradle --no-daemon --continue --stacktrace -I "$RUNNER_TEMP/test-logging.init.gradle" testDebugUnitTest test
 
-      - name: TEMPORARY print Room schema
-        run: |
-          find bbranch/schemas -name '*.json' | while read -r f; do echo "SCHEMA $f $(base64 -w0 "$f")"; done
-
       - name: Lint
         # The lint baseline is unknown for this scaffold, so it is reported without failing the job.
         continue-on-error: true

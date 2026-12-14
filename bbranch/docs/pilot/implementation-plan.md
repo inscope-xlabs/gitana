@@ -4,7 +4,7 @@
 |---|---|
 | Specification | [v2](unified-build-branch-pilot-architecture-specification-v2.md) (Proposed) |
 | Code baseline | `4233c69`, read statically; nothing built or run |
-| Status | Phases 0 and 1 authorised; see the [completion register](plan-completion-register.md) |
+| Status | Phases 0 and 1 and P2.1 to P2.6 authorised; see the [completion register](plan-completion-register.md) |
 | Prepared | 12 December 2026 |
 
 Status is tracked only in the [completion register](plan-completion-register.md).

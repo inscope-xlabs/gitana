@@ -37,6 +37,7 @@ condition therefore starts with a test that shows the problem.
 | PIR-019 | No record of v3 requirement status or contract operation conditions | Medium | Gap | P2.7, P7.4 (ADD-011) | Open |
 | PIR-020 | Patch delivery extension is still proposed, with approvals open | Low | Gap | Owner | Open |
 | PIR-021 | A dossier contract with a checkable invariant cannot be delivered | Medium | Gap | P6.2 | Open |
+| PIR-022 | Files collected or archived before P2.3 cannot be opened or verified | Medium | Defect | Owner | Open |
 
 ## Entries
 
@@ -151,3 +152,10 @@ implements `unified_diff_v1`.
 `StructuralAcceptanceRunner` verifies no invariant, and `DeliveryGate` refuses a declared invariant that is not
 verified. The freeze gate accepts such a contract, so the block appears only at delivery. This fails safely.
 **Closes when:** such a contract is refused at freeze, or a runner verifies invariants.
+
+### PIR-022: Pre-P2.3 files
+P2.3 reads only `<taskId>/<attemptId>/`. Files collected or archived by an earlier build are still on the device but
+`readCollected` returns nothing and `verify` reports no manifest. Found by reading the code at `771eb74`; not
+reproduced on a device. `P2.6` imports them into the database but does not change what the current screens read.
+**Closes when:** an upgrade test opens a file and verifies an archive written in the old layout, or the owner accepts
+the loss.

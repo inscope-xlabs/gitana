@@ -3,8 +3,8 @@
 **Work package:** P0.5 (`implementation-plan.md` §3)  
 **Governing sources:** Specification v2 §14 (`unified-build-branch-pilot-architecture-specification-v2.md`), Addendum `ADD-002` (`addendum-register.md`), Issues `PIR-001`..`PIR-013` (`issues-register.md`)  
 **Requirements addressed:** `MIG-1`..`MIG-6` (specifically `MIG-4`), `PER-2`..`PER-6`, `PR-6`, `PR-7`  
-**Verified against codebase:** `bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/` (including P1.1–P1.3 updates)  
-**Date:** 2026-12-13
+**Verified against codebase:** `bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/` at `0737a0b` (including P2.3 and P2.4)  
+**Date:** 2026-12-14
 
 ---
 
@@ -20,9 +20,11 @@ All file-backed `:bbranch` stores are wired in `di/BuildBranchGraph.kt` and `di/
 │   └── task.txt                                  (FileTaskRecordStore - PoC single task)
 ├── artifacts/
 │   └── <taskId>/
-│       └── <fileName>.record                     (FileTaskRecordStore - artifact metadata)
+│       ├── <attemptId>__<fileName>.record        (FileTaskRecordStore - artifact metadata, P2.3+)
+│       └── <fileName>.record                     (the same, written before P2.3)
 ├── <taskId>/
-│   └── <fileName>                                (FileArtifactStore - raw collected bytes)
+│   ├── <attemptId>/<fileName>                    (FileArtifactStore - raw collected bytes, P2.3+)
+│   └── <fileName>                                (the same, written before P2.3)
 ├── drafts/
 │   └── <draftId>.json                            (FileTaskSetupDraftStore)
 ├── contracts/
@@ -36,14 +38,16 @@ All file-backed `:bbranch` stores are wired in `di/BuildBranchGraph.kt` and `di/
 │   └── <operationId>.intent                      (FileOperationJournal - P1.2 pre-call intents)
 ├── archive/
 │   └── <taskId>/
-│       ├── manifest.json                         (VerifiedArchive - manifest)
-│       └── files/<repo-relative-path>            (VerifiedArchive - archived file bytes)
+│       ├── <attemptId>/manifest.json             (VerifiedArchive - manifest, P2.3+)
+│       ├── <attemptId>/files/<path>              (VerifiedArchive - archived file bytes, P2.3+)
+│       ├── manifest.json                         (written before P2.3)
+│       └── files/<path>                          (written before P2.3)
 └── v31/
     ├── trusted-records.jsonl                     (FileTrustedRecordStore - hash-chained ledger)
     └── operators.json                            (FileOperatorDirectory - operator roles)
 ```
 
-> **Path-layout hazard confirmed in code:** `BuildBranchGraph` passes `File(appContext.filesDir, "bbranch")` as `rootDirectory` to **both** `FileTaskRecordStore` and `FileArtifactStore`. `FileTaskRecordStore` puts `.record` metadata under `bbranch/artifacts/<taskId>/`, whereas `FileArtifactStore` writes payload bytes directly under `bbranch/<taskId>/<fileName>` (matching §14.1's wording `artifacts/<taskId>/*.record` and `<taskId>/` files). When scanning `filesDir/bbranch/` for `<taskId>/` payload folders, migration (`P2.6`) MUST ignore the fixed sibling directories (`task`, `artifacts`, `drafts`, `contracts`, `templates`, `repositories`, `operations`, `archive`, `v31`).
+> **Path-layout hazard confirmed in code:** `BuildBranchGraph` passes `File(appContext.filesDir, "bbranch")` as `rootDirectory` to **both** `FileTaskRecordStore` and `FileArtifactStore`. `FileTaskRecordStore` puts `.record` metadata under `bbranch/artifacts/<taskId>/`, whereas `FileArtifactStore` writes payload bytes directly under `bbranch/<taskId>/` (matching §14.1's wording `artifacts/<taskId>/*.record` and `<taskId>/` files). When scanning `filesDir/bbranch/` for `<taskId>/` payload folders, migration (`P2.6`) MUST ignore the fixed sibling directories (`task`, `artifacts`, `drafts`, `contracts`, `templates`, `repositories`, `operations`, `archive`, `v31`).
 
 ---
 
@@ -52,15 +56,15 @@ All file-backed `:bbranch` stores are wired in `di/BuildBranchGraph.kt` and `di/
 | # | Store / Class (`bb:`) | On-Device Path (`<filesDir>/bbranch/...`) | Format | Writers | Readers | Migration Treatment (§14.1, ADD-002) |
 |---|---|---|---|---|---|---|
 | 1 | `FileTaskRecordStore` (`storage/TaskRecordStore.kt`) | `task/task.txt` | Key-value UTF-8 text (`\`, `\n`, `\r` escaped) | `BuildBranchCoordinator` (`createTask`, `collectOutput`, `deleteTaskBranch`) via `saveTask` / `clearTask` | `BuildBranchCoordinator` (`resumeTask`) via `loadTask` | Import as one `single_branch` task; map `lifecycle` via §14.2 (`MIG-1`, `MIG-4`, `MIG-5`). Single-slot only (`PIR-001`). |
-| 2 | `FileTaskRecordStore` (`storage/TaskRecordStore.kt`) | `artifacts/<taskId>/<fileName>.record` | Key-value UTF-8 text (`\`, `\n`, `\r` escaped) | `BuildBranchCoordinator.collectOutput` via `saveArtifact` | `BuildBranchCoordinator.collectedArtifacts` via `listArtifacts` | Import artifact metadata; pair with `<taskId>/<fileName>` bytes and verify `sizeBytes` and `sha256`; flag mismatches (`MIG-4`). |
-| 3 | `FileArtifactStore` (`storage/ArtifactStore.kt`) | `<taskId>/<fileName>` | Raw binary / UTF-8 file bytes | `BuildBranchCoordinator.collectOutput` via `save` | `BuildBranchCoordinator.readCollected` via `read`, `list` | Verify size and SHA-256 against `.record` (and index unreferenced files in `<taskId>/` for operator attention); preserve source bytes (`MIG-5`). |
+| 2 | `FileTaskRecordStore` (`storage/TaskRecordStore.kt`) | `artifacts/<taskId>/[<attemptId>__]<fileName>.record` | Key-value UTF-8 text (`\`, `\n`, `\r` escaped) | `BuildBranchCoordinator.collectOutput` via `saveArtifact` | `BuildBranchCoordinator.collectedArtifacts` via `listArtifacts` | Import artifact metadata; pair with the bytes at `localPath` and verify `sizeBytes` and `sha256`; flag mismatches (`MIG-4`). |
+| 3 | `FileArtifactStore` (`storage/ArtifactStore.kt`) | `<taskId>/<attemptId>/<fileName>` (before P2.3: `<taskId>/<fileName>`) | Raw binary / UTF-8 file bytes | `BuildBranchCoordinator.collectOutput` via `save` | `BuildBranchCoordinator.readCollected` via `read`, `list` | Verify size and SHA-256 against `.record` (and index unreferenced files under `<taskId>/` for operator attention); preserve source bytes (`MIG-5`). |
 | 4 | `FileTaskSetupDraftStore` (`setup/TaskSetupDraftStore.kt`) | `drafts/<id>.json` | JSON (`TaskSetupDraftCodec`) | `TaskSetupViewModel` (`save`, `delete`) | `TaskSetupViewModel` (`list`, `load`), `BuildBranchViewModel` (`list`) | If `published_digest` blank: import as `DRAFT`. If `published_digest` non-blank: derive phase/state per §14.2 from published contract, journal, and provider (`MIG-2`). |
 | 5 | `FilePublishedContractStore` (`setup/PublishedContractStore.kt`) | `contracts/<taskId>.json` | JSON wrapper containing `contract_json` (canonical BTC 1.1) and `digest` | `TaskSetupViewModel` (`save`) | `TaskSetupViewModel` (`load`, `list`) | Import `contract_json` bytes and `digest` verbatim (`CON-1`, `CON-2`, `MIG-1`); never re-serialise or recompute to alter stored digests. |
 | 6 | `FileTemplateStore` (`setup/TaskTemplates.kt`) | `templates/<id>.json` | JSON | `TaskSetupViewModel` (`save`, `delete`) | `TaskSetupViewModel` (`list`) | Leave in place (§14.1); custom templates are configuration/reference data, not task state. |
 | 7 | `FileRepositoryHistoryStore` (`setup/RepositoryHistoryStore.kt`) | `repositories/history.json` | JSON (`{"repositories": [...]}` max 20 entries) | `TaskSetupViewModel.recordRepository` (`record`, `delete`) | `TaskSetupViewModel` (`list`) | Leave in place (§14.1). |
 | 8 | `FileOperationJournal` (`provision/OperationJournal.kt`) | `operations/<operationId>.done` | UTF-8 plain text detail string | `BuildBranchCoordinator`, `ContractProvisioner`, `PatchApplicationService`, `GitDataCommitter`, `ResponseBranchProvisioner` | `ContractProvisioner`, `PatchApplicationService`, `GitDataCommitter`, `GitHubTransferCommitter`, `GitHubDeliveryBranchCommitter` | **Per ADD-002:** classify by detail string (see §4). Never assume all `.done` files mean success (`PIR-009`). |
-| 9 | `FileOperationJournal` (`provision/OperationJournal.kt`) | `operations/<operationId>.intent` | Key-value UTF-8 text prefixed with `INTENT:<operationType>` | `BuildBranchCoordinator`, `ContractProvisioner`, `GitDataCommitter` (`createBranchIfMissing=true`), `ResponseBranchProvisioner` | `FileOperationJournal` (`intent`, `pendingIntents`); deleted when `record()` writes `.done` | **Per ADD-002:** import any remaining `.intent` (without superseding `.done`) as `OUTCOME_UNKNOWN` and reconcile (`RCV-1..RCV-5`). |
-| 10 | `VerifiedArchive` (`delivery/VerifiedArchive.kt`) | `archive/<taskId>/manifest.json` and `archive/<taskId>/files/<path>` | JSON manifest (`ArtifactManifest`) + raw file bytes | `TaskSetupViewModel` via `VerifiedArchive.archive` | `TaskSetupViewModel` via `VerifiedArchive.verify` | Index `manifest.json` entries and verify each referenced file on disk exists with matching `size_bytes` and `sha256` (§14.1). |
+| 9 | `FileOperationJournal` (`provision/OperationJournal.kt`) | `operations/<operationId>.intent` | Key-value UTF-8 text prefixed with `INTENT:<operationType>` | `BuildBranchCoordinator`, `ContractProvisioner`, `GitDataCommitter`, `PatchApplicationService`, `ResponseBranchProvisioner` | `FileOperationJournal` (`intent`, `pendingIntents`); deleted when `record()` writes `.done` | **Per ADD-002:** import any remaining `.intent` (without superseding `.done`) as `OUTCOME_UNKNOWN` and reconcile (`RCV-1..RCV-5`). |
+| 10 | `VerifiedArchive` (`delivery/VerifiedArchive.kt`) | `archive/<taskId>/<attemptId>/` (before P2.3: `archive/<taskId>/`), holding `manifest.json` and `files/<path>` | JSON manifest (`ArtifactManifest`) + raw file bytes | `TaskSetupViewModel` via `VerifiedArchive.archive` | `TaskSetupViewModel` via `VerifiedArchive.verify` | Index `manifest.json` entries and verify each referenced file on disk exists with matching `size_bytes` and `sha256` (§14.1). |
 | 11 | `FileTrustedRecordStore` (`v31/records/TrustedRecordStore.kt`) | `v31/trusted-records.jsonl` | UTF-8 JSON Lines (`.jsonl`), SHA-256 hash-chained (`GENESIS = "0"*64`) | `V31Graph` services (`V31WorkflowService`, `V31Ledger`, `SignOffAuthority`, `RebuildAuthority`, `TransferExecutor`, `DeliveryManager`, `ResponseSubmissionRegistry`, `CredentialRevocationRegistry`) | `V31Ledger`, `AuditChainReconstructor`, `SignOffStore`, `ResponseSubmissionRegistry`, `CredentialRevocationRegistry`, `TrustedRecordChain` | **Not rewritten.** Verify hash chain (`TrustedRecordChain.verify`) and project into Room (`P2.5`, `PER-2`..`PER-6`). Flag broken/truncated chains or unreadable lines (`MIG-4`). |
 | 12 | `FileOperatorDirectory` (`v31/transfer/FileOperatorDirectory.kt`) | `v31/operators.json` | JSON (`{"version":"1","operators":[...]}`) | `V31WorkflowService.grantOperator` (via `OperatorAdministration.grant`) and host setup via `BuildBranchGraph.operatorDirectory` | `V31WorkflowService`, `SignOffAuthority`, `RebuildAuthority` | Leave in place (§14.1). Fail closed if file is corrupt/unparseable. |
 
@@ -68,7 +72,8 @@ All file-backed `:bbranch` stores are wired in `di/BuildBranchGraph.kt` and `di/
 
 Confirmed via exhaustive scan of `bbranch/src/main` and `app/src/main`:
 
-- **No Room database, DataStore, `SharedPreferences`, or `cacheDir`/`noBackupFilesDir` files exist in `:bbranch` today.** (`:app`'s `BridgeGraph` owns its own `noBackupFilesDir/vault`, `BridgeDatabase` Room DB, `PolicyDataStore`, and `SharedPreferences`, which are completely separate from `:bbranch`.)
+- **The P2.2 Room database is the migration target, not a source.** No graph opens it yet; `BuildBranchGraph` still wires `FileOperationJournal`.
+- **No other database, DataStore, `SharedPreferences`, or `cacheDir`/`noBackupFilesDir` files exist in `:bbranch` today.** (`:app`'s `BridgeGraph` owns its own `noBackupFilesDir/vault`, `BridgeDatabase` Room DB, `PolicyDataStore`, and `SharedPreferences`, which are completely separate from `:bbranch`.)
 - **`InMemoryGitHubTokenSource`** (`github/BBranchGitHubClient.kt`, wired in `BuildBranchGraph`): token is held strictly in memory until `P4.0` (`ADD-004`).
 - **`InMemoryTransferLock`** (`v31/transfer/TransferLock.kt`, wired in `V31Graph`): per-task transfer lock map in memory only until `P4.3`.
 - **`TaskSetupUiState`** (`setup/TaskSetupModels.kt`, `setup/TaskSetupViewModel.kt`): runtime state (`provisioned`, `taskState`, `deliveryOutcome`, `attestation`, `commitSha`, `patch*`) is in memory only (`PIR-003`).
@@ -95,8 +100,9 @@ UTF-8 newline-delimited `key=value` text. Keys use `\` -> `\\`, `\n` -> `\n`, `\
 
 ### 3.2 `artifacts/<taskId>/<fileName>.record` (`FileTaskRecordStore`)
 UTF-8 newline-delimited `key=value` text (same escaping as `task.txt`):
-- `taskId`, `fileName`, `localPath` (absolute path, typically `<filesDir>/bbranch/<taskId>/<fileName>`), `sizeBytes` (`Long`), `sha256` (lowercase hex), `collectedAtMillis` (`Long`).
-- **Corrupt/parse notes (`MIG-4`):** Verify `localPath` (or fallback `<filesDir>/bbranch/<taskId>/<fileName>` if app container path shifted, though keeping `localPath` check explicit), `sizeBytes`, and `sha256` against `<taskId>/<fileName>`.
+- `taskId`, `attemptId` (absent before P2.3), `fileName`, `localPath` (absolute path), `sizeBytes` (`Long`), `sha256` (lowercase hex), `collectedAtMillis` (`Long`).
+- **Corrupt/parse notes (`MIG-4`):** Verify `sizeBytes` and `sha256` against the file at `localPath`. If the app container path moved, look for the same relative path under `<filesDir>/bbranch/`.
+- **Before P2.3:** a record without `attemptId` belongs to the attempt `executionId` of its task in `task/task.txt`. If no task matches, import it flagged for the operator; never guess (`MIG-4`). The current app cannot open these files (`PIR-022`).
 
 ### 3.3 `drafts/<id>.json` (`FileTaskSetupDraftStore`)
 JSON object produced by `TaskSetupDraftCodec`:
@@ -108,11 +114,11 @@ JSON object:
 - Keys: `task_id`, `repository`, `branch`, `title`, `contract_json` (canonical BTC 1.1 JSON string), `digest` (SHA-256 hex of `contract_json`), `published_at_millis` (`Long`).
 - **Invariant (`CON-1`, `CON-2`, `MIG-1`):** Verify `sha256Hex(contract_json.toByteArray(UTF_8)) == digest` during migration and flag mismatches without modifying `contract_json` or `digest`.
 
-### 3.5 `archive/<taskId>/manifest.json` & `files/...` (`VerifiedArchive`)
+### 3.5 `archive/<taskId>/[<attemptId>/]manifest.json` & `files/...` (`VerifiedArchive`)
 JSON object (`ArtifactManifest`):
 - `version`: `"1"`
-- `artifacts`: array of objects with `artifact_id`, `path`, `media_type`, `size_bytes`, `sha256`, `execution_id`, `validation`, `archive_location` (absolute path `<filesDir>/bbranch/archive/<taskId>/files/<path>`), `archive_status` (`"stored"`).
-- **Hazard:** `VerifiedArchive.archive(taskId, ...)` writes directly into `archive/<taskId>/` (no attempt subdirectory) and overwrites `manifest.json` non-atomically (`P2.3` addresses `ART-1`..`ART-3`).
+- `artifacts`: array of objects with `artifact_id`, `path`, `media_type`, `size_bytes`, `sha256`, `execution_id`, `validation`, `archive_location` (absolute path of the archived file), `archive_status` (`"stored"`).
+- **Two layouts:** P2.3 added the attempt folder. Older archives sit directly in `archive/<taskId>/`; each entry carries `execution_id`, which is the attempt. Skip `*.tmp` files left by an interrupted write, here and in the artifact folders.
 
 ### 3.6 `v31/trusted-records.jsonl` (`FileTrustedRecordStore`)
 UTF-8 JSON Lines (`.jsonl`). Each non-blank line is a JSON object:
@@ -151,7 +157,7 @@ All journal files live under `<filesDir>/bbranch/operations/` (`FileOperationJou
 
 ### 4.1 Pending Intent Files (`operations/<operationId>.intent`)
 
-Introduced in `P1.2` (`OperationJournal.recordIntent`). Deleted automatically when `record(operationId, detail)` writes `<operationId>.done`.
+Introduced in `P1.2` (`OperationJournal.recordIntent`). Deleted when an outcome is written to `<operationId>.done`. A retry of a failed or unknown operation removes that `.done` file.
 
 Format (UTF-8 lines, escaped `\`, `\n`, `\r`):
 ```text
@@ -171,6 +177,10 @@ recordedAtMillis=<long>
 | `ContractProvisioner.createBranch` | `provision-<taskId>-branch` | `CREATE_BRANCH` (`create_branch`) | `OUTCOME_UNKNOWN` (reconcile against provider) |
 | `GitDataCommitter.commit` (`createBranchIfMissing = true`) | Caller `operationId` (e.g. `delivery-<taskId>-<targetHeadSha>-<responseIds>`) | `CREATE_BRANCH` (`create_branch`) | `OUTCOME_UNKNOWN` (reconcile against provider) |
 | `ResponseBranchProvisioner.issue` | `issue-response-<taskId>-<responseId>-branch` | `CREATE_BRANCH` (`create_branch`) | `OUTCOME_UNKNOWN` (reconcile against provider) |
+| `ContractProvisioner.createBranch` (adoption) | `provision-<taskId>-branch` | `CREATE_BRANCH` | `OUTCOME_UNKNOWN` (reconcile) |
+| `ContractProvisioner.writeFile` | `provision-<taskId>-write-<path>` | `WRITE_FILE` (`write_file`) | `OUTCOME_UNKNOWN` (reconcile) |
+| `GitDataCommitter.commit` (existing branch) | Caller `operationId` | `COMMIT` (`commit`) | `OUTCOME_UNKNOWN` (reconcile) |
+| `PatchApplicationService.apply` | `patch-commit-<taskId>-<executionId>-<payloadSha256>` | `COMMIT` (`commit`) | `OUTCOME_UNKNOWN` (reconcile) |
 | Unparseable / unknown header `.intent` file | any `*.intent` | unknown | Flagged for operator attention; never assumed successful (`MIG-4`) |
 
 ### 4.2 `.done` Files (`operations/<operationId>.done`) — Every Writer & Detail Format
@@ -188,13 +198,20 @@ Per `ADD-002` (replaces §14.1 `operations/*.done` row), **nothing is assumed su
 | 7 | `ContractProvisioner.writeFile` (legacy / null head fallback) | `provision-<taskId>-write-<path_with_/_as__>` | `the file was written` (`WRITE_DETAIL_FALLBACK`) | Legacy file write without commit SHA. | **`SUCCEEDED`** (known legacy provisioner success entry). |
 | 8 | `GitDataCommitter.commit` (via `TaskSetupViewModel.commitDelivery`, `DossierProvisioner`, `ResponseIntake`, `GitHubTransferCommitter`, `GitHubDeliveryBranchCommitter`) | `commit-<taskId>-<deliveryDigest>` / `dossier-<contractSha>` / `response-<responseId>-<contractSha>` / `transfer-<taskId>-<responseId>-<headSha>` / `delivery-<taskId>-<targetHeadSha>-<responseIds>` | `the delivery was committed as <commitSha>` (`GitDataCommitter.DETAIL_PREFIX`) | Ref updated non-force and every file verified by read-back. | **`SUCCEEDED`** (known committer success entry; carries commit SHA). |
 | 9 | `ResponseBranchProvisioner.issue` | `issue-response-<taskId>-<responseId>-branch` | `the response branch <permittedBranch> was created from <issueBaseSha>` | Response branch created from verified `issueBaseSha`. | **`SUCCEEDED`** (known v3.1 provisioner success entry). |
-| 10 | Any unrecognised / empty / corrupt `.done` file | any `*.done` | Anything not matching rows 1–9 above | Unknown or corrupted entry. | **Flagged** (`MIG-4` / `ADD-002`); never imported as `SUCCEEDED`. |
+| 10 | `recordFailure` (P2.4; no production caller yet) | any | `FAILED: <detail>` | The operation failed. | **`FAILED`** |
+| 11 | `markUncertainOnRestart` (P2.4; no production caller yet) | any | `OUTCOME_UNKNOWN: ...`, then `disposition=` and `taskId=` lines | Restart found no outcome. | **`OUTCOME_UNKNOWN`** (reconcile) |
+| 12 | Any unrecognised / empty / corrupt `.done` file | any `*.done` | Anything not matching rows 1–11 above | Unknown or corrupted entry. | **Flagged** (`MIG-4` / `ADD-002`); never imported as `SUCCEEDED`. |
 
 > **Implementation note for `P2.4` / `P2.6`:** Notice the minor formatting difference between row 2 (`PatchApplicationService`: `"COMMITTED:" + sha`, no space) and row 3 (`BuildBranchCoordinator`: `"COMMITTED: created branch ..."`, with space). Migration classification MUST check `detail.startsWith("COMMITTED:")` and trim when extracting payloads, and MUST check `detail.startsWith("CANDIDATE:")` before any general rule so no candidate-only file is misclassified.
 
 ---
 
 ## 5. Cross-Store Linkages & Migration Invariants (`P2.6`)
+
+**Target constraints from P2.2 and P2.4:**
+- Every child table references `tasks`, so the task row is written before its attempts, artifacts, operations or events. This also applies to projection (`P2.5`).
+- `operation_id` is unique in `task_operations`, so a repeated import updates the row (`MIG-3`).
+- The database is at version 1 with its schema exported to `bbranch/schemas/`. A schema change needs a new version and a migration; there is no destructive fallback.
 
 1. **Identity linking across stores:**
    - PoC flow: `task/task.txt` (`taskId`) ↔ `artifacts/<taskId>/*.record` ↔ `<taskId>/<fileName>`.

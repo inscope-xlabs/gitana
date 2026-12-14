@@ -3,9 +3,8 @@
 Planning and tracking documents for unifying the three Build Branch flows (original proof of concept, guided setup,
 v3.1 trusted workflow) into one task model, lifecycle, store and operator interface.
 
-> **State on 13 December 2026:** the specification is *proposed*. Decisions D-01 to D-07 are recorded, Phase 0, Phase 1
-> and P2.1 to P2.4 are authorised, and Phase 1 is implemented. P0.4 is done; P0.5 and P2.1 are in review;
-> P0.2 and P0.3 are not started. The [completion register](plan-completion-register.md) holds the current status.
+> **State on 14 December 2026:** the specification is *proposed*. Decisions D-01 to D-07 are recorded, Phase 0, Phase 1
+> and P2.1 to P2.6 are authorised. Phase 1, P0.4, P0.5 and P2.1 to P2.4 are done; P0.2 and P0.3 are not started. The [completion register](plan-completion-register.md) holds the current status.
 
 **This is the only implementation pathway for Build Branch.** Earlier plans are closed
 ([plan-closure.md](plan-closure.md), D-08). Specifications and registers are kept.
@@ -32,7 +31,7 @@ v3.1 trusted workflow) into one task model, lifecycle, store and operator interf
 3. Read the approved addenda in the [addendum register](addendum-register.md).
 4. Check authorisation and status in the [completion register](plan-completion-register.md).
 
-**Next step:** review P0.5 and P2.1, and complete the remaining Phase 0 documents (P0.2, P0.3). Phase 2 packages P2.2–P2.6 wait on P0.5 owner acceptance.
+**Next step:** execute P2.5, then P2.6. P0.2 and P0.3 remain open and do not block them.
 
 ## Related documents
 
