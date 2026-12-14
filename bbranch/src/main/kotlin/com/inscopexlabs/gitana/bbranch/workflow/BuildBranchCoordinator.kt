@@ -261,7 +261,7 @@ class BuildBranchCoordinator(
                     )
                 }
                 val fileName = output.path.substring(output.path.lastIndexOf('/') + 1)
-                val artifact = artifacts.save(task.taskId, fileName, bytes)
+                val artifact = artifacts.save(task.taskId, task.executionId, fileName, bytes)
                 val updated = task.copy(
                     lifecycle = BuildBranchLifecycle.COLLECTED,
                     deliveryState = DeliveryState.DELIVERED,
