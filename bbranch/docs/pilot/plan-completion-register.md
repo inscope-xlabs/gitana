@@ -50,7 +50,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 | P2.1 | TaskContract mapping | P0.4, D-02, ADD-005 | Yes (AUTH-3, 2026-12-13) | In review | (this PR) | Additive: `:task:contract` dep, `BuildBranchContract`, BTC 1.3 schema resource, wrap 1.1/1.2; unit tests added (Gradle not run in agent environment) |
 | P2.2 | Room database | D-05 | Yes (AUTH-3, 2026-12-13) | In review | (this PR) | Room entities/DAOs/`BuildBranchDatabase` v1; schema export dir; unit tests for keys, task-scoped queries, cascade, migration harness |
 | P2.3 | Artifact store | P2.2 | Yes (AUTH-3, 2026-12-13) | In review | (this PR) | Attempt-scoped paths; verify-then-rename; VerifiedArchive attempt dirs; tests ART-1/ART-2 |
-| P2.4 | Durable journal and events | P2.2, P1.2 | Yes (AUTH-3, 2026-12-13) | Not started | — | — |
+| P2.4 | Durable journal and events | P2.2, P1.2 | Yes (AUTH-3, 2026-12-13) | In review | (this PR) | OperationOutcomeState; RoomOperationJournal; markUncertainOnRestart STARTED→OUTCOME_UNKNOWN; events |
 | P2.5 | Trusted record projection | P2.2 | No | Not started | — | — |
 | P2.6 | Migration | P0.5, P2.1 to P2.5 | No | Not started | — | — |
 | P2.7 | Move producers and consumers to BTC 1.3 | P2.1 | No | Not started | — | — |
@@ -142,3 +142,4 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-13 | Owner authorised P2.2 to P2.4 ("authorise P2.2 to P2.4", AUTH-3); their rows cited AUTH-1, which covers Phase 0 documents only. P2.5 to P2.7 remain not authorised. No status changed; P2.2 to P2.4 still wait for P0.5 (implementation plan §5). |
 | 2026-12-14 | P2.2 implemented (Room database v1); status In review. |
 | 2026-12-14 | P2.3 implemented (artifact store ART-1/ART-2); status In review. |
+| 2026-12-14 | P2.4 implemented (durable journal); status In review. |
