@@ -20,6 +20,41 @@ enum class OperationType(val wireName: String) {
 }
 
 /**
+ * Lifecycle of one journalled operation (PR-7, STA-1).
+ *
+ * [STARTED] is recorded before the side effect (PR-6). An unconfirmed outcome after restart
+ * is [OUTCOME_UNKNOWN], never success.
+ */
+enum class OperationOutcomeState(val wireName: String) {
+    STARTED("STARTED"),
+    SUCCEEDED("SUCCEEDED"),
+    FAILED("FAILED"),
+    OUTCOME_UNKNOWN("OUTCOME_UNKNOWN"),
+    ;
+
+    companion object {
+        fun fromWire(value: String?): OperationOutcomeState? =
+            entries.firstOrNull { it.wireName == value || it.name == value }
+    }
+}
+
+/**
+ * How an uncertain or completed outcome was resolved (STA-1). Stored beside state, not as state.
+ */
+enum class OperationDisposition(val wireName: String) {
+    OBSERVED("observed"),
+    ADOPTED("adopted"),
+    OPERATOR_RESOLVED("operator_resolved"),
+    RESTART("restart"),
+    ;
+
+    companion object {
+        fun fromWire(value: String?): OperationDisposition? =
+            entries.firstOrNull { it.wireName == value || it.name == value }
+    }
+}
+
+/**
  * A durable intent recorded before an external side effect executes.
  *
  * Intent entries live separately from completed (`.done`) entries so an unfinished or
@@ -33,6 +68,20 @@ data class OperationIntent(
     val branch: String,
     val baseSha: String,
     val recordedAtMillis: Long = 0L,
+)
+
+/**
+ * Full journal row for one operation (P2.4).
+ */
+data class OperationRecord(
+    val operationId: String,
+    val taskId: String,
+    val operationType: String,
+    val state: OperationOutcomeState,
+    val disposition: OperationDisposition? = null,
+    val detail: String? = null,
+    val intentAtMillis: Long? = null,
+    val outcomeAtMillis: Long? = null,
 )
 
 /**
@@ -53,6 +102,9 @@ interface OperationJournal {
     /** Records that the operation with the given id succeeded. */
     suspend fun record(operationId: String, detail: String)
 
+    /** Records that the operation failed (explicit failure, not uncertainty). */
+    suspend fun recordFailure(operationId: String, detail: String)
+
     /** The ids (or filenames on disk) of the operations that succeeded. */
     suspend fun doneOperations(): List<String>
 
@@ -67,37 +119,130 @@ interface OperationJournal {
 
     /** Returns recorded completion details keyed by operation id for entries whose id starts with [prefix]. */
     suspend fun detailsWithPrefix(prefix: String): Map<String, String>
+
+    /** Current outcome state, or null when the operation is unknown. */
+    suspend fun state(operationId: String): OperationOutcomeState?
+
+    /** All journal rows for [taskId] (REC-1 task scope). */
+    suspend fun recordsForTask(taskId: String): List<OperationRecord>
+
+    /**
+     * On process start: every [OperationOutcomeState.STARTED] without a terminal outcome becomes
+     * [OperationOutcomeState.OUTCOME_UNKNOWN] with disposition [OperationDisposition.RESTART] (PR-7).
+     *
+     * @return number of operations marked uncertain
+     */
+    suspend fun markUncertainOnRestart(): Int
 }
 
 /** The journal that keeps the operations in memory. */
 class InMemoryOperationJournal : OperationJournal {
 
     private val operations = linkedMapOf<String, String>()
+    private val failures = linkedMapOf<String, String>()
+    private val unknown = linkedMapOf<String, String>()
     private val intents = linkedMapOf<String, OperationIntent>()
+    private val dispositions = linkedMapOf<String, OperationDisposition>()
 
     override suspend fun isDone(operationId: String): Boolean = operations.containsKey(operationId)
 
-    override suspend fun detail(operationId: String): String? = operations[operationId]
+    override suspend fun detail(operationId: String): String? =
+        operations[operationId] ?: failures[operationId] ?: unknown[operationId]
 
     override suspend fun record(operationId: String, detail: String) {
         operations[operationId] = detail
+        failures.remove(operationId)
+        unknown.remove(operationId)
         intents.remove(operationId)
+        dispositions[operationId] = OperationDisposition.OBSERVED
+    }
+
+    override suspend fun recordFailure(operationId: String, detail: String) {
+        failures[operationId] = detail
+        operations.remove(operationId)
+        unknown.remove(operationId)
+        intents.remove(operationId)
+        dispositions[operationId] = OperationDisposition.OBSERVED
     }
 
     override suspend fun doneOperations(): List<String> = operations.keys.toList()
 
     override suspend fun recordIntent(intent: OperationIntent) {
         intents[intent.operationId] = intent
+        failures.remove(intent.operationId)
+        unknown.remove(intent.operationId)
     }
 
     override suspend fun intent(operationId: String): OperationIntent? =
-        if (operations.containsKey(operationId)) null else intents[operationId]
+        if (operations.containsKey(operationId) || failures.containsKey(operationId) || unknown.containsKey(operationId)) {
+            null
+        } else {
+            intents[operationId]
+        }
 
     override suspend fun pendingIntents(): List<OperationIntent> =
-        intents.values.filterNot { operations.containsKey(it.operationId) }.toList()
+        intents.values.filterNot {
+            operations.containsKey(it.operationId) ||
+                failures.containsKey(it.operationId) ||
+                unknown.containsKey(it.operationId)
+        }.toList()
 
     override suspend fun detailsWithPrefix(prefix: String): Map<String, String> =
-        operations.filterKeys { it.startsWith(prefix) }.toMap()
+        (operations + failures + unknown).filterKeys { it.startsWith(prefix) }
+
+    override suspend fun state(operationId: String): OperationOutcomeState? = when {
+        operations.containsKey(operationId) -> OperationOutcomeState.SUCCEEDED
+        failures.containsKey(operationId) -> OperationOutcomeState.FAILED
+        unknown.containsKey(operationId) -> OperationOutcomeState.OUTCOME_UNKNOWN
+        intents.containsKey(operationId) -> OperationOutcomeState.STARTED
+        else -> null
+    }
+
+    override suspend fun recordsForTask(taskId: String): List<OperationRecord> {
+        val result = mutableListOf<OperationRecord>()
+        intents.values.filter { it.taskId == taskId }.forEach { intent ->
+            val st = state(intent.operationId) ?: return@forEach
+            result += OperationRecord(
+                operationId = intent.operationId,
+                taskId = taskId,
+                operationType = intent.operationType.wireName,
+                state = st,
+                disposition = dispositions[intent.operationId],
+                detail = detail(intent.operationId),
+                intentAtMillis = intent.recordedAtMillis,
+                outcomeAtMillis = null,
+            )
+        }
+        operations.filterKeys { key ->
+            intents[key]?.taskId == taskId || key.contains(taskId)
+        }.forEach { (id, det) ->
+            if (result.none { it.operationId == id }) {
+                result += OperationRecord(
+                    operationId = id,
+                    taskId = taskId,
+                    operationType = intents[id]?.operationType?.wireName ?: "unknown",
+                    state = OperationOutcomeState.SUCCEEDED,
+                    disposition = dispositions[id],
+                    detail = det,
+                    intentAtMillis = intents[id]?.recordedAtMillis,
+                    outcomeAtMillis = null,
+                )
+            }
+        }
+        return result
+    }
+
+    override suspend fun markUncertainOnRestart(): Int {
+        var count = 0
+        val pending = pendingIntents()
+        pending.forEach { intent ->
+            unknown[intent.operationId] = "OUTCOME_UNKNOWN: restart with no terminal outcome"
+            dispositions[intent.operationId] = OperationDisposition.RESTART
+            intents.remove(intent.operationId)
+            count++
+        }
+        return count
+    }
 }
 
 /**
@@ -112,7 +257,7 @@ class FileOperationJournal(
 ) : OperationJournal {
 
     override suspend fun isDone(operationId: String): Boolean = withContext(dispatcher) {
-        file(operationId).exists()
+        file(operationId).exists() && readOutcomeState(operationId) == OperationOutcomeState.SUCCEEDED
     }
 
     override suspend fun detail(operationId: String): String? = withContext(dispatcher) {
@@ -121,9 +266,20 @@ class FileOperationJournal(
     }
 
     override suspend fun record(operationId: String, detail: String) = withContext(dispatcher) {
-        val file = file(operationId)
-        ensureOperationsDirectory(file)
-        file.writeText(detail)
+        val target = file(operationId)
+        ensureOperationsDirectory(target)
+        target.writeText(detail)
+        val pendingIntentFile = intentFile(operationId)
+        if (pendingIntentFile.exists()) {
+            pendingIntentFile.delete()
+        }
+        Unit
+    }
+
+    override suspend fun recordFailure(operationId: String, detail: String) = withContext(dispatcher) {
+        val target = file(operationId)
+        ensureOperationsDirectory(target)
+        target.writeText("FAILED: $detail")
         val pendingIntentFile = intentFile(operationId)
         if (pendingIntentFile.exists()) {
             pendingIntentFile.delete()
@@ -135,7 +291,10 @@ class FileOperationJournal(
         val directory = File(rootDirectory, "operations")
         directory.listFiles()
             ?.filter { it.isFile && it.name.endsWith(DONE_SUFFIX) }
-            ?.map { it.name }
+            ?.mapNotNull { file ->
+                val opId = file.name.removeSuffix(DONE_SUFFIX)
+                if (readOutcomeState(opId) == OperationOutcomeState.SUCCEEDED) file.name else null
+            }
             ?.sorted()
             ?: emptyList()
     }
@@ -179,19 +338,93 @@ class FileOperationJournal(
     override suspend fun detailsWithPrefix(prefix: String): Map<String, String> = withContext(dispatcher) {
         val directory = File(rootDirectory, "operations")
         directory.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(DONE_SUFFIX) }
-            ?.mapNotNull { file ->
-                val operationId = file.name.removeSuffix(DONE_SUFFIX)
-                if (operationId.startsWith(prefix)) operationId to file.readText() else null
+            ?.filter { it.isFile && it.name.endsWith(DONE_SUFFIX) && it.name.startsWith(prefix) }
+            ?.associate { file ->
+                val opId = file.name.removeSuffix(DONE_SUFFIX)
+                opId to file.readText()
             }
-            ?.sortedBy { it.first }
-            ?.toMap()
             ?: emptyMap()
     }
 
-    private fun ensureOperationsDirectory(target: File) {
-        val parent = target.parentFile
-            ?: throw IOException("The folder of the operation journal could not be resolved.")
+    override suspend fun state(operationId: String): OperationOutcomeState? = withContext(dispatcher) {
+        if (file(operationId).exists()) {
+            return@withContext readOutcomeState(operationId)
+        }
+        if (intentFile(operationId).exists()) OperationOutcomeState.STARTED else null
+    }
+
+    override suspend fun recordsForTask(taskId: String): List<OperationRecord> = withContext(dispatcher) {
+        val directory = File(rootDirectory, "operations")
+        if (!directory.exists()) return@withContext emptyList()
+        val records = mutableListOf<OperationRecord>()
+        directory.listFiles()?.forEach { file ->
+            when {
+                file.name.endsWith(INTENT_SUFFIX) -> {
+                    val intent = parseIntent(file) ?: return@forEach
+                    if (intent.taskId != taskId) return@forEach
+                    if (file(intent.operationId).exists()) return@forEach
+                    records += OperationRecord(
+                        operationId = intent.operationId,
+                        taskId = taskId,
+                        operationType = intent.operationType.wireName,
+                        state = OperationOutcomeState.STARTED,
+                        intentAtMillis = intent.recordedAtMillis,
+                    )
+                }
+                file.name.endsWith(DONE_SUFFIX) -> {
+                    val opId = file.name.removeSuffix(DONE_SUFFIX)
+                    val text = file.readText()
+                    val intent = intentFile(opId).takeIf { it.exists() }?.let { parseIntent(it) }
+                    val taskFromDetail = intent?.taskId
+                    if (taskFromDetail != null && taskFromDetail != taskId && !opId.contains(taskId)) {
+                        return@forEach
+                    }
+                    if (taskFromDetail == null && !opId.contains(taskId) && !text.contains(taskId)) {
+                        return@forEach
+                    }
+                    records += OperationRecord(
+                        operationId = opId,
+                        taskId = taskFromDetail ?: taskId,
+                        operationType = intent?.operationType?.wireName ?: "unknown",
+                        state = readOutcomeState(opId) ?: OperationOutcomeState.SUCCEEDED,
+                        detail = text,
+                        intentAtMillis = intent?.recordedAtMillis,
+                    )
+                }
+            }
+        }
+        records
+    }
+
+    override suspend fun markUncertainOnRestart(): Int = withContext(dispatcher) {
+        var count = 0
+        pendingIntents().forEach { intent ->
+            val target = file(intent.operationId)
+            ensureOperationsDirectory(target)
+            target.writeText(
+                "OUTCOME_UNKNOWN: restart with no terminal outcome\n" +
+                    "disposition=${OperationDisposition.RESTART.wireName}\n" +
+                    "taskId=${escape(intent.taskId)}",
+            )
+            intentFile(intent.operationId).delete()
+            count++
+        }
+        count
+    }
+
+    private fun readOutcomeState(operationId: String): OperationOutcomeState? {
+        val target = file(operationId)
+        if (!target.exists()) return null
+        val text = target.readText()
+        return when {
+            text.startsWith("OUTCOME_UNKNOWN") -> OperationOutcomeState.OUTCOME_UNKNOWN
+            text.startsWith("FAILED:") -> OperationOutcomeState.FAILED
+            else -> OperationOutcomeState.SUCCEEDED
+        }
+    }
+
+    private fun ensureOperationsDirectory(file: File) {
+        val parent = file.parentFile ?: return
         if (!parent.exists() && !parent.mkdirs()) {
             throw IOException("The folder of the operation journal could not be created.")
         }
