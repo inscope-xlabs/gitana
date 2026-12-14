@@ -199,6 +199,38 @@ class OperationJournalTest {
     }
 
     @Test
+    fun `a retry after a failed or unknown outcome is started again`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val journals = listOf(
+            FileOperationJournal(temporaryFolder.root, dispatcher),
+            InMemoryOperationJournal(),
+        )
+        val intent = OperationIntent(
+            operationId = "op-retry",
+            taskId = "task-1",
+            operationType = OperationType.WRITE_FILE,
+            repository = "acme/widgets",
+            branch = "bbranch/task-1",
+            baseSha = "",
+            recordedAtMillis = 1L,
+        )
+        journals.forEach { journal ->
+            journal.recordIntent(intent)
+            journal.recordFailure(intent.operationId, "network")
+
+            journal.recordIntent(intent)
+            assertEquals(OperationOutcomeState.STARTED, journal.state(intent.operationId))
+            assertEquals(listOf(intent), journal.pendingIntents())
+
+            assertEquals(1, journal.markUncertainOnRestart())
+            assertEquals(OperationOutcomeState.OUTCOME_UNKNOWN, journal.state(intent.operationId))
+
+            journal.recordIntent(intent)
+            assertEquals(OperationOutcomeState.STARTED, journal.state(intent.operationId))
+        }
+    }
+
+    @Test
     fun `in memory restart marks started as outcome unknown`() = runTest {
         val journal = InMemoryOperationJournal()
         journal.recordIntent(

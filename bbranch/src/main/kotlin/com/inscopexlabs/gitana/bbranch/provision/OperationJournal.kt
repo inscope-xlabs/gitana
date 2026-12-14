@@ -11,6 +11,8 @@ import java.io.IOException
  */
 enum class OperationType(val wireName: String) {
     CREATE_BRANCH("create_branch"),
+    WRITE_FILE("write_file"),
+    COMMIT("commit"),
     ;
 
     companion object {
@@ -313,6 +315,14 @@ class FileOperationJournal(
             append("recordedAtMillis=").append(intent.recordedAtMillis.toString())
         }
         target.writeText(serialized)
+        // A retry supersedes an earlier failed or unknown outcome, so that it reads as STARTED
+        // again and a restart can mark it uncertain (PR-7). A success is kept.
+        val previous = readOutcomeState(intent.operationId)
+        if (previous == OperationOutcomeState.FAILED || previous == OperationOutcomeState.OUTCOME_UNKNOWN) {
+            if (!file(intent.operationId).delete()) {
+                throw IOException("The previous outcome of the operation could not be cleared.")
+            }
+        }
     }
 
     override suspend fun intent(operationId: String): OperationIntent? = withContext(dispatcher) {
