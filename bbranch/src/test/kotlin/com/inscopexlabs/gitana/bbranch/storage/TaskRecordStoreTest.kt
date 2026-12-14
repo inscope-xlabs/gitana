@@ -81,8 +81,9 @@ class TaskRecordStoreTest {
         val store = FileTaskRecordStore(temporaryFolder.root)
         val artifact = StoredArtifact(
             taskId = "task-abc123",
+            attemptId = "exec-1",
             fileName = "result.md",
-            localPath = "/data/bbranch/task-abc123/result.md",
+            localPath = "/data/bbranch/task-abc123/exec-1/result.md",
             sizeBytes = 5L,
             sha256 = "a".repeat(64),
             collectedAtMillis = 1_700_000_000_000L,
