@@ -203,7 +203,7 @@ class BuildBranchViewModel(
     fun openCollectedOutput(fileName: String) {
         val task = view?.task ?: return
         viewModelScope.launch {
-            val bytes = coordinator.readCollected(task.taskId, fileName)
+            val bytes = coordinator.readCollected(task.taskId, task.executionId, fileName)
             if (bytes == null) {
                 reportFailure(
                     BuildBranchFailure.localStorageError(

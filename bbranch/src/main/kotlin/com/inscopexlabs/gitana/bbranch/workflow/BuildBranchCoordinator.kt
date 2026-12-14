@@ -261,7 +261,7 @@ class BuildBranchCoordinator(
                     )
                 }
                 val fileName = output.path.substring(output.path.lastIndexOf('/') + 1)
-                val artifact = artifacts.save(task.taskId, fileName, bytes)
+                val artifact = artifacts.save(task.taskId, task.executionId, fileName, bytes)
                 val updated = task.copy(
                     lifecycle = BuildBranchLifecycle.COLLECTED,
                     deliveryState = DeliveryState.DELIVERED,
@@ -348,12 +348,12 @@ class BuildBranchCoordinator(
         runCatchingCancellable { records.listArtifacts(taskId) }.getOrDefault(emptyList())
 
     /**
-     * Reads back an artifact that was collected for [taskId].
+     * Reads back an artifact that the attempt [attemptId] collected for [taskId].
      *
      * @return the bytes of the artifact, or null when it is not stored.
      */
-    suspend fun readCollected(taskId: String, fileName: String): ByteArray? =
-        runCatchingCancellable { artifacts.read(taskId, fileName) }.getOrNull()
+    suspend fun readCollected(taskId: String, attemptId: String, fileName: String): ByteArray? =
+        runCatchingCancellable { artifacts.read(taskId, attemptId, fileName) }.getOrNull()
 
     private fun placeholderPath(task: BuildBranchTask): String = task.outputDirectory + "/.gitkeep"
 

@@ -206,6 +206,7 @@ data class RejectedOutput(
  */
 data class StoredArtifact(
     val taskId: String,
+    val attemptId: String,
     val fileName: String,
     val localPath: String,
     val sizeBytes: Long,

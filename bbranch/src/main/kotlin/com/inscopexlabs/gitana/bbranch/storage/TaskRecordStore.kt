@@ -57,13 +57,13 @@ class InMemoryTaskRecordStore : TaskRecordStore {
     }
 
     override suspend fun saveArtifact(artifact: StoredArtifact) {
-        artifacts[key(artifact.taskId, artifact.fileName)] = artifact
+        artifacts[key(artifact.taskId, artifact.attemptId, artifact.fileName)] = artifact
     }
 
     override suspend fun listArtifacts(taskId: String): List<StoredArtifact> =
         artifacts.values.filter { it.taskId == taskId }
 
-    private fun key(taskId: String, fileName: String): String = taskId + "/" + fileName
+    private fun key(taskId: String, attemptId: String, fileName: String): String = "$taskId/$attemptId/$fileName"
 }
 
 /**
@@ -152,9 +152,11 @@ class FileTaskRecordStore(
         if (!directory.exists() && !directory.mkdirs()) {
             throw java.io.IOException("The folder of the artifact record could not be created.")
         }
-        File(directory, artifact.fileName + ".record").writeText(
+        val recordName = artifact.attemptId + "__" + artifact.fileName + ".record"
+        File(directory, recordName).writeText(
             listOf(
                 "taskId" to artifact.taskId,
+                "attemptId" to artifact.attemptId,
                 "fileName" to artifact.fileName,
                 "localPath" to artifact.localPath,
                 "sizeBytes" to artifact.sizeBytes.toString(),
@@ -186,6 +188,7 @@ class FileTaskRecordStore(
         }
         return StoredArtifact(
             taskId = values["taskId"].orEmpty(),
+            attemptId = values["attemptId"].orEmpty().ifBlank { "legacy" },
             fileName = values["fileName"].orEmpty(),
             localPath = values["localPath"].orEmpty(),
             sizeBytes = values["sizeBytes"].orEmpty().toLongOrNull() ?: 0L,

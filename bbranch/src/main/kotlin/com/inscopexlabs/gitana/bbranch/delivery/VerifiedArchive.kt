@@ -33,9 +33,9 @@ data class ArchiveVerification(
 /**
  * The archive of the collected artifacts.
  *
- * The archive lives in the private storage of the app. The branch may only be deleted
- * after the archive was verified against the manifest, because the archive is the only
- * copy that stays (addendum, stage 5).
+ * Layout (ART-1): `archive/<taskId>/<attemptId>/files/...` and `manifest.json`.
+ * Writes use a temporary name, verify size and digest, then rename (ART-2).
+ * The branch may only be deleted after the archive was verified against the manifest.
  */
 class VerifiedArchive(
     private val rootDirectory: File,
@@ -44,24 +44,30 @@ class VerifiedArchive(
 
     /**
      * Writes the files of a delivery into the archive and writes the manifest.
+     *
+     * @param attemptId durable attempt identity; must not be blank (ART-1).
      */
     suspend fun archive(
         taskId: String,
+        attemptId: String,
         executionId: String,
         files: Map<String, ByteArray>,
         mediaTypes: Map<String, String>,
         validation: Map<String, String>,
     ): ArchiveResult = withContext(dispatcher) {
-        val directory = archiveDirectory(taskId)
+        requireSafeSegment(taskId)
+        requireSafeSegment(attemptId)
+        val directory = archiveDirectory(taskId, attemptId)
         if (!directory.exists() && !directory.mkdirs()) {
             throw IOException("The folder of the archive could not be created.")
         }
+        val filesRoot = File(directory, "files")
         val entries = files.map { (path, bytes) ->
-            val target = File(File(directory, "files"), path)
+            val target = File(filesRoot, path)
             if (!target.parentFile.exists() && !target.parentFile.mkdirs()) {
                 throw IOException("The folder of the archived file could not be created.")
             }
-            target.writeBytes(bytes)
+            writeVerified(target, bytes)
             ArtifactManifestEntry(
                 artifactId = "artifact-" + sha256Hex(bytes).take(12),
                 path = path,
@@ -74,18 +80,32 @@ class VerifiedArchive(
                 archiveStatus = "stored",
             )
         }
-        File(directory, "manifest.json").writeText(ArtifactManifest.render(entries))
+        val manifestFile = File(directory, "manifest.json")
+        val manifestTemp = File(directory, "manifest.json.tmp")
+        val rendered = ArtifactManifest.render(entries)
+        manifestTemp.writeText(rendered)
+        if (manifestTemp.readText() != rendered) {
+            manifestTemp.delete()
+            throw IOException("The manifest could not be verified after write.")
+        }
+        if (manifestFile.exists() && !manifestFile.delete()) {
+            manifestTemp.delete()
+            throw IOException("The previous manifest could not be replaced.")
+        }
+        if (!manifestTemp.renameTo(manifestFile)) {
+            manifestFile.writeText(rendered)
+            manifestTemp.delete()
+        }
         ArchiveResult(manifest = entries, location = directory.absolutePath)
     }
 
     /**
-     * Verifies the archive against its manifest.
-     *
-     * Every file is read back and compared with the digest and the size that the manifest
-     * records.
+     * Verifies the archive of one attempt against its manifest.
      */
-    suspend fun verify(taskId: String): ArchiveVerification = withContext(dispatcher) {
-        val directory = archiveDirectory(taskId)
+    suspend fun verify(taskId: String, attemptId: String): ArchiveVerification = withContext(dispatcher) {
+        requireSafeSegment(taskId)
+        requireSafeSegment(attemptId)
+        val directory = archiveDirectory(taskId, attemptId)
         val manifestFile = File(directory, "manifest.json")
         if (!manifestFile.exists()) {
             return@withContext ArchiveVerification(
@@ -120,7 +140,38 @@ class VerifiedArchive(
     }
 
     /**
-     * The directory of the archive of a task.
+     * Directory of one attempt's archive: `archive/<taskId>/<attemptId>/`.
      */
-    fun archiveDirectory(taskId: String): File = File(File(rootDirectory, "archive"), taskId)
+    fun archiveDirectory(taskId: String, attemptId: String): File =
+        File(File(File(rootDirectory, "archive"), taskId), attemptId)
+
+    private fun writeVerified(target: File, bytes: ByteArray) {
+        val temp = File(target.parentFile, target.name + ".tmp")
+        if (temp.exists()) temp.delete()
+        temp.writeBytes(bytes)
+        val written = temp.readBytes()
+        if (written.size != bytes.size || sha256Hex(written) != sha256Hex(bytes)) {
+            temp.delete()
+            throw IOException("The archived file did not verify after write.")
+        }
+        if (target.exists() && !target.delete()) {
+            temp.delete()
+            throw IOException("The previous archived file could not be replaced.")
+        }
+        if (!temp.renameTo(target)) {
+            target.writeBytes(written)
+            temp.delete()
+            val verify = target.readBytes()
+            if (verify.size != bytes.size || sha256Hex(verify) != sha256Hex(bytes)) {
+                target.delete()
+                throw IOException("The archived file could not be finalized.")
+            }
+        }
+    }
+
+    private fun requireSafeSegment(name: String) {
+        if (name.isBlank() || name.contains("/") || name.contains("\\") || name == "." || name == "..") {
+            throw IllegalArgumentException("The archive path segment is not safe.")
+        }
+    }
 }

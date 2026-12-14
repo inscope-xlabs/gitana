@@ -212,7 +212,7 @@ class BuildBranchCoordinatorTest {
 
         val failure = (result.exceptionOrNull() as BuildBranchException).failure
         assertEquals(BuildBranchErrorCode.INTEGRITY_MISMATCH, failure.code)
-        assertTrue(artifacts.list(task.taskId).isEmpty())
+        assertTrue(artifacts.listAllAttempts(task.taskId).isEmpty())
     }
 
     @Test
@@ -281,8 +281,8 @@ class BuildBranchCoordinatorTest {
         coordinator().deleteTaskBranch(collected.task).getOrThrow()
 
         assertTrue(provider.branches.isEmpty())
-        assertEquals(1, artifacts.list(task.taskId).size)
-        assertEquals("hello", String(coordinator().readCollected(task.taskId, "result.md")!!))
+        assertEquals(1, artifacts.listAllAttempts(task.taskId).size)
+        assertEquals("hello", String(coordinator().readCollected(task.taskId, task.executionId, "result.md")!!))
     }
 
     @Test
@@ -301,11 +301,11 @@ class BuildBranchCoordinatorTest {
         provider.downloadAnswer = "hello".toByteArray()
         coordinator().collectOutput(task, DiscoveredOutput(task.outputPath, 5L, "sha")).getOrThrow()
 
-        val bytes = coordinator().readCollected(task.taskId, "result.md")
+        val bytes = coordinator().readCollected(task.taskId, task.executionId, "result.md")
 
         assertNotNull(bytes)
         assertEquals("hello", String(bytes!!))
-        assertNull(coordinator().readCollected(task.taskId, "other.md"))
+        assertNull(coordinator().readCollected(task.taskId, task.executionId, "other.md"))
     }
 
     @Test
