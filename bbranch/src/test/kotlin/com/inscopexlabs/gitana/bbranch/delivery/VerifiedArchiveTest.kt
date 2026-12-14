@@ -23,6 +23,7 @@ class VerifiedArchiveTest {
 
         val result = archive.archive(
             taskId = "task-1",
+            attemptId = "attempt-1",
             executionId = "exec-1",
             files = mapOf("src/main/kotlin/Hello.kt" to "fun main() {}\n".toByteArray()),
             mediaTypes = mapOf("src/main/kotlin/Hello.kt" to "text/x-kotlin"),
@@ -43,6 +44,7 @@ class VerifiedArchiveTest {
         val archive = VerifiedArchive(folder.root)
         val result = archive.archive(
             taskId = "task-1",
+            attemptId = "attempt-1",
             executionId = "exec-1",
             files = mapOf("src/main/kotlin/Hello.kt" to "fun main() {}\n".toByteArray()),
             mediaTypes = emptyMap(),
@@ -68,13 +70,14 @@ class VerifiedArchiveTest {
         val archive = VerifiedArchive(folder.root)
         archive.archive(
             taskId = "task-1",
+            attemptId = "attempt-1",
             executionId = "exec-1",
             files = mapOf("src/main/kotlin/Hello.kt" to "fun main() {}\n".toByteArray()),
             mediaTypes = emptyMap(),
             validation = emptyMap(),
         )
 
-        val verification = archive.verify("task-1")
+        val verification = archive.verify("task-1", "attempt-1")
 
         assertTrue(verification.verified)
         assertTrue(verification.problems.isEmpty())
@@ -85,6 +88,7 @@ class VerifiedArchiveTest {
         val archive = VerifiedArchive(folder.root)
         val result = archive.archive(
             taskId = "task-1",
+            attemptId = "attempt-1",
             executionId = "exec-1",
             files = mapOf("src/main/kotlin/Hello.kt" to "fun main() {}\n".toByteArray()),
             mediaTypes = emptyMap(),
@@ -92,7 +96,7 @@ class VerifiedArchiveTest {
         )
         java.io.File(result.manifest[0].archiveLocation).delete()
 
-        val verification = archive.verify("task-1")
+        val verification = archive.verify("task-1", "attempt-1")
 
         assertFalse(verification.verified)
         assertTrue(verification.problems.isNotEmpty())
@@ -103,5 +107,34 @@ class VerifiedArchiveTest {
         val verification = VerifiedArchive(folder.root).verify("task-unknown")
 
         assertFalse(verification.verified)
+    }
+}
+
+    @Test
+    fun `attempts do not share archive directories`() = runTest {
+        val archive = VerifiedArchive(folder.root)
+        archive.archive(
+            taskId = "task-1",
+            attemptId = "attempt-1",
+            executionId = "exec-1",
+            files = mapOf("a.txt" to "one".toByteArray()),
+            mediaTypes = emptyMap(),
+            validation = emptyMap(),
+        )
+        archive.archive(
+            taskId = "task-1",
+            attemptId = "attempt-2",
+            executionId = "exec-2",
+            files = mapOf("a.txt" to "two".toByteArray()),
+            mediaTypes = emptyMap(),
+            validation = emptyMap(),
+        )
+        assertTrue(archive.verify("task-1", "attempt-1").verified)
+        assertTrue(archive.verify("task-1", "attempt-2").verified)
+        val loc1 = archive.archiveDirectory("task-1", "attempt-1").absolutePath
+        val loc2 = archive.archiveDirectory("task-1", "attempt-2").absolutePath
+        assertTrue(loc1 != loc2)
+        assertTrue(loc1.contains("attempt-1"))
+        assertTrue(loc2.contains("attempt-2"))
     }
 }
