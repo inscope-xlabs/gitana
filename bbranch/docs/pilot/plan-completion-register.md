@@ -15,7 +15,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 |---|---|---|---|
 | 0 Decisions and designs | 6 | 3 | In progress (P0.2, P0.3 not started; P0.5 in review) |
 | 1 Containment | 3 | 3 | Done |
-| 2 Contract, persistence, migration | 7 | 0 | Ready (P2.1 authorised) |
+| 2 Contract, persistence, migration | 7 | 0 | Ready (P2.1 to P2.4 authorised) |
 | 3 Transition authority | 5 | 0 | Not started |
 | 4 Recovery and concurrency | 5 | 0 | Not started |
 | 5 Operator interface | 3 | 0 | Not started |
@@ -48,9 +48,9 @@ The only place where status is recorded. Work packages are defined in the [imple
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
 | P2.1 | TaskContract mapping | P0.4, D-02, ADD-005 | Yes (AUTH-3, 2026-12-13) | In review | (this PR) | Additive: `:task:contract` dep, `BuildBranchContract`, BTC 1.3 schema resource, wrap 1.1/1.2; unit tests added (Gradle not run in agent environment) |
-| P2.2 | Room database | D-05 | Yes (AUTH-1, 2026-12-13) | Not started | — | — |
-| P2.3 | Artifact store | P2.2 | Yes (AUTH-1, 2026-12-13) | Not started | — | — |
-| P2.4 | Durable journal and events | P2.2, P1.2 | Yes (AUTH-1, 2026-12-13) | Not started | — | — |
+| P2.2 | Room database | D-05 | Yes (AUTH-3, 2026-12-13) | Not started | — | — |
+| P2.3 | Artifact store | P2.2 | Yes (AUTH-3, 2026-12-13) | Not started | — | — |
+| P2.4 | Durable journal and events | P2.2, P1.2 | Yes (AUTH-3, 2026-12-13) | Not started | — | — |
 | P2.5 | Trusted record projection | P2.2 | No | Not started | — | — |
 | P2.6 | Migration | P0.5, P2.1 to P2.5 | No | Not started | — | — |
 | P2.7 | Move producers and consumers to BTC 1.3 | P2.1 | No | Not started | — | — |
@@ -139,3 +139,4 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-13 | P0.5 completed under AUTH-1 (`ADD-002` approved). Created `bbranch/docs/pilot/design/migration-inventory.md` confirming every on-device path, format, writer/reader, non-disk boundary, and `ADD-002` journal classification against `bb:` sources (including P2.1 additions); `P0.5` recorded `In review` (re-synced after PR #106 / P2.1 register merge) and `PIR-009` updated. |
 | 2026-12-13 | Earlier Build Branch plans closed (D-08) and open items raised as ADD-006 to ADD-012 (`Proposed`), mapped to P2.7, P5.2, P6.1, P6.2, P7.3 and P7.4. No authorisation or status changed. |
 | 2026-12-13 | Owner approved ADD-006 to ADD-012. No work package was authorised and no status changed. |
+| 2026-12-13 | Owner authorised P2.2 to P2.4 ("authorise P2.2 to P2.4", AUTH-3); their rows cited AUTH-1, which covers Phase 0 documents only. P2.5 to P2.7 remain not authorised. No status changed; P2.2 to P2.4 still wait for P0.5 (implementation plan §5). |

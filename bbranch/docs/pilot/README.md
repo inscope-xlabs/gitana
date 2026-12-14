@@ -4,7 +4,7 @@ Planning and tracking documents for unifying the three Build Branch flows (origi
 v3.1 trusted workflow) into one task model, lifecycle, store and operator interface.
 
 > **State on 13 December 2026:** the specification is *proposed*. Decisions D-01 to D-07 are recorded, Phase 0, Phase 1
-> and P2.1 (plus P2.2–P2.4 per register) are authorised, and Phase 1 is implemented. P0.4 is done; P0.5 and P2.1 are in review;
+> and P2.1 to P2.4 are authorised, and Phase 1 is implemented. P0.4 is done; P0.5 and P2.1 are in review;
 > P0.2 and P0.3 are not started. The [completion register](plan-completion-register.md) holds the current status.
 
 **This is the only implementation pathway for Build Branch.** Earlier plans are closed
