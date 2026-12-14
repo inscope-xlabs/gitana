@@ -17,6 +17,7 @@ import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
 import com.inscopexlabs.gitana.bbranch.provision.DeliverableStatus
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.IntentFirstJournal
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
 import com.inscopexlabs.gitana.bbranch.setup.AgentCapability
@@ -147,7 +148,7 @@ class PatchApplicationServiceTest {
     @Test
     fun `applies add modify and delete in one atomic verified commit`() = runTest {
         val port = FakeGitHubPort()
-        val journal = InMemoryOperationJournal()
+        val journal = IntentFirstJournal()
         val c = contract()
         val admitted = admitMultiFile(port, c)
         val appService = PatchApplicationService(port, journal, clock = { 2000L })

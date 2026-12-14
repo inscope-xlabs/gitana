@@ -6,7 +6,9 @@ import com.inscopexlabs.gitana.bbranch.delivery.Attestation
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.TreeEntry
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.provision.OperationIntent
 import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationType
 import java.util.UUID
 
 /**
@@ -316,6 +318,17 @@ class PatchApplicationService(
             )
         }
 
+        journal.recordIntent(
+            OperationIntent(
+                operationId = operationId,
+                taskId = contract.task.taskId,
+                operationType = OperationType.COMMIT,
+                repository = contract.repository.repository,
+                branch = branch,
+                baseSha = expectedBase,
+                recordedAtMillis = System.currentTimeMillis(),
+            ),
+        )
         journal.record(operationId, PREFIX_CANDIDATE + commitSha)
 
         try {

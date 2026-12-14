@@ -102,6 +102,7 @@ class ContractProvisioner(
         if (existingHead != null) {
             verifyExistingBranch(reference, branch, base, existingHead, taskId)
             if (!journal.isDone(operation)) {
+                recordIntent(operation, taskId, OperationType.CREATE_BRANCH, reference, branch, base)
                 journal.record(
                     operation,
                     "the branch was adopted at " + existingHead + " from " + base,
@@ -115,17 +116,7 @@ class ContractProvisioner(
                     " was recorded in the journal, but it no longer exists on the provider.",
             )
         }
-        journal.recordIntent(
-            OperationIntent(
-                operationId = operation,
-                taskId = taskId,
-                operationType = OperationType.CREATE_BRANCH,
-                repository = reference.fullName,
-                branch = branch,
-                baseSha = base,
-                recordedAtMillis = System.currentTimeMillis(),
-            ),
-        )
+        recordIntent(operation, taskId, OperationType.CREATE_BRANCH, reference, branch, base)
         gitHub.createBranch(reference, branch, base)
         journal.record(operation, "the branch was created from " + base)
     }
@@ -190,6 +181,7 @@ class ContractProvisioner(
         if (journal.isDone(operation)) {
             return
         }
+        recordIntent(operation, taskId, OperationType.WRITE_FILE, reference, branch, baseSha = "")
         gitHub.writeFile(reference, branch, path, content)
         val resultingHead = gitHub.readBranchHead(reference, branch)
         val detail = if (!resultingHead.isNullOrBlank()) {
@@ -198,6 +190,28 @@ class ContractProvisioner(
             WRITE_DETAIL_FALLBACK
         }
         journal.record(operation, detail)
+    }
+
+    /** Records the intent of one external step before its effect (PR-6). */
+    private suspend fun recordIntent(
+        operationId: String,
+        taskId: String,
+        type: OperationType,
+        reference: RepositoryRef,
+        branch: String,
+        baseSha: String,
+    ) {
+        journal.recordIntent(
+            OperationIntent(
+                operationId = operationId,
+                taskId = taskId,
+                operationType = type,
+                repository = reference.fullName,
+                branch = branch,
+                baseSha = baseSha,
+                recordedAtMillis = System.currentTimeMillis(),
+            ),
+        )
     }
 
     private suspend fun recordedWriteCommits(taskId: String): Set<String> =

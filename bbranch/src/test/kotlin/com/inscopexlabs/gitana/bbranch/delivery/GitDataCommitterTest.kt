@@ -5,6 +5,7 @@ import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubBranch
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.IntentFirstJournal
 import com.inscopexlabs.gitana.bbranch.provision.OperationIntent
 import com.inscopexlabs.gitana.bbranch.provision.OperationType
 import kotlinx.coroutines.test.runTest
@@ -24,6 +25,16 @@ class GitDataCommitterTest {
     private val repository = RepositoryRef("acme", "widgets")
 
     private fun committer() = GitDataCommitter(gitHub = provider, journal = journal)
+
+    @Test
+    fun `a commit onto an existing branch announces its intent first`() = runTest {
+        val strict = IntentFirstJournal()
+
+        GitDataCommitter(gitHub = provider, journal = strict)
+            .commit(repository, "bbranch/task-1", mapOf("a.md" to "a".toByteArray()), "delivery", "parent", "commit-1")
+
+        assertTrue(strict.isDone("commit-1"))
+    }
 
     @Test
     fun `the files are written in one commit`() = runTest {

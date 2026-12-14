@@ -116,6 +116,20 @@ class GitDataCommitter(
                 )
             }
         }
+        // PR-6: the branch update is announced even when the branch already existed.
+        if (journal.intent(operationId) == null) {
+            journal.recordIntent(
+                OperationIntent(
+                    operationId = operationId,
+                    taskId = taskIdFromBranch(branch, operationId),
+                    operationType = OperationType.COMMIT,
+                    repository = repository.fullName,
+                    branch = branch,
+                    baseSha = parentSha,
+                    recordedAtMillis = System.currentTimeMillis(),
+                ),
+            )
+        }
         gitHub.updateRef(repository, branch, commit)
         files.forEach { (path, content) ->
             val stored = gitHub.downloadFile(repository, branch, path)

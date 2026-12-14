@@ -44,6 +44,27 @@ class ContractProvisionerTest {
     )
 
     @Test
+    fun `every journalled step announces its intent first`() = runTest {
+        val strict = IntentFirstJournal()
+
+        ContractProvisioner(provider, strict, DefaultTaskIdentityGenerator())
+            .provision(ContractFixtures.valid())
+
+        assertTrue(strict.doneOperations().isNotEmpty())
+    }
+
+    @Test
+    fun `adopting an existing branch announces its intent first`() = runTest {
+        val strict = IntentFirstJournal()
+        provider.branches["bbranch/task-abc123"] = "1111111111111111111111111111111111111111"
+
+        ContractProvisioner(provider, strict, DefaultTaskIdentityGenerator())
+            .provision(ContractFixtures.valid())
+
+        assertTrue(strict.isDone("provision-task-abc123-branch"))
+    }
+
+    @Test
     fun `the branch is created and the task files are written onto it`() = runTest {
         val contract = ContractFixtures.valid()
 
