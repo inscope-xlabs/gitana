@@ -1,0 +1,192 @@
+package com.inscopexlabs.gitana.bbranch.data.database
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * P2.2: keys, indexes (via task-scoped queries), foreign-key cascade, migration harness.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class BuildBranchDatabaseTest {
+
+    private lateinit var db: BuildBranchDatabase
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = BuildBranchDatabase.buildInMemory(context)
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun insertAndReadTaskById() = runBlocking {
+        val task = sampleTask("task-a")
+        db.taskDao().insert(task)
+        assertEquals(task, db.taskDao().getById("task-a"))
+    }
+
+    @Test
+    fun listActiveExcludesArchived() = runBlocking {
+        db.taskDao().insert(sampleTask("task-a", archived = false))
+        db.taskDao().insert(sampleTask("task-b", archived = true))
+        val active = db.taskDao().listActive()
+        assertEquals(1, active.size)
+        assertEquals("task-a", active.single().taskId)
+    }
+
+    @Test
+    fun listByPhaseIsTaskScopedFilter() = runBlocking {
+        db.taskDao().insert(sampleTask("task-a", phase = "ACTIVE"))
+        db.taskDao().insert(sampleTask("task-b", phase = "COMPLETE"))
+        assertEquals(listOf("task-a"), db.taskDao().listByPhase("ACTIVE").map { it.taskId })
+    }
+
+    @Test
+    fun childRowsCarryTaskIdAndQueriesAreScoped() = runBlocking {
+        db.taskDao().insert(sampleTask("task-a"))
+        db.taskDao().insert(sampleTask("task-b"))
+        db.executionAttemptDao().insert(
+            ExecutionAttemptEntity(
+                taskId = "task-a",
+                attemptId = "att-1",
+                attemptNumber = 1,
+                state = "OPEN",
+                contractRevision = 1,
+                contractDigest = "d".repeat(64),
+                issueBaseSha = null,
+                assuranceLevel = null,
+                createdAtMillis = 1L,
+                updatedAtMillis = 1L,
+            ),
+        )
+        db.executionAttemptDao().insert(
+            ExecutionAttemptEntity(
+                taskId = "task-b",
+                attemptId = "att-2",
+                attemptNumber = 1,
+                state = "OPEN",
+                contractRevision = 1,
+                contractDigest = "e".repeat(64),
+                issueBaseSha = null,
+                assuranceLevel = null,
+                createdAtMillis = 1L,
+                updatedAtMillis = 1L,
+            ),
+        )
+        assertEquals(1, db.executionAttemptDao().listByTask("task-a").size)
+        assertEquals("att-1", db.executionAttemptDao().listByTask("task-a").single().attemptId)
+    }
+
+    @Test
+    fun contractRevisionUniqueDigestAndTaskScope() = runBlocking {
+        db.taskDao().insert(sampleTask("task-a"))
+        val bytes = "{}".toByteArray()
+        db.contractRevisionDao().insert(
+            ContractRevisionEntity(
+                taskId = "task-a",
+                revision = 1,
+                digest = "a".repeat(64),
+                canonicalBytes = bytes,
+                frozen = true,
+                wireVersion = "1.3",
+                createdAtMillis = 1L,
+            ),
+        )
+        assertEquals(1, db.contractRevisionDao().listByTask("task-a").size)
+        assertEquals("a".repeat(64), db.contractRevisionDao().getByDigest("a".repeat(64))!!.digest)
+    }
+
+    @Test
+    fun deletingTaskCascadesChildren() = runBlocking {
+        db.taskDao().insert(sampleTask("task-a"))
+        db.taskEventDao().insert(
+            TaskEventEntity(
+                taskId = "task-a",
+                kind = "created",
+                payloadJson = "{}",
+                recordedAtMillis = 1L,
+            ),
+        )
+        db.taskOperationDao().insert(
+            TaskOperationEntity(
+                taskId = "task-a",
+                operationId = "op-1",
+                operationType = "create_branch",
+                state = "SUCCEEDED",
+                intentAtMillis = 1L,
+                outcomeAtMillis = 2L,
+                detail = null,
+            ),
+        )
+        db.taskDao().deleteById("task-a")
+        assertNull(db.taskDao().getById("task-a"))
+        assertTrue(db.taskEventDao().listByTask("task-a").isEmpty())
+        assertTrue(db.taskOperationDao().listByTask("task-a").isEmpty())
+    }
+
+    @Test
+    fun requiresRelationshipQueryable() = runBlocking {
+        db.taskDao().insert(sampleTask("task-parent"))
+        db.taskDao().insert(sampleTask("task-child"))
+        db.taskRelationshipDao().insert(
+            TaskRelationshipEntity(
+                taskId = "task-child",
+                relationshipType = "requires",
+                relatedTaskId = "task-parent",
+            ),
+        )
+        val deps = db.taskRelationshipDao().listByTaskAndType("task-child", "requires")
+        assertEquals(1, deps.size)
+        assertEquals("task-parent", deps.single().relatedTaskId)
+        assertEquals(1, db.taskRelationshipDao().listDependentsOf("task-parent").size)
+    }
+
+    @Test
+    fun migrationHarness_openVersion1FromEmpty() {
+        // Harness: building the database applies schema version 1 with no destructive fallback.
+        // Future migrations must be registered explicitly; this test documents the entry point.
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val disk = Room.databaseBuilder(context, BuildBranchDatabase::class.java, "p22-harness.db")
+            .fallbackToDestructiveMigration(false)
+            .build()
+        try {
+            assertEquals(1, disk.openHelper.readableDatabase.version)
+        } finally {
+            disk.close()
+            context.deleteDatabase("p22-harness.db")
+        }
+    }
+
+    private fun sampleTask(
+        taskId: String,
+        phase: String = "ACTIVE",
+        archived: Boolean = false,
+    ): TaskEntity = TaskEntity(
+        taskId = taskId,
+        profile = "single_branch",
+        title = "Title $taskId",
+        repositoryId = null,
+        repositorySlug = "owner/repo",
+        baseSha = "0123456789abcdef0123456789abcdef01234567",
+        phase = phase,
+        archived = archived,
+        createdAtMillis = 1_000L,
+        updatedAtMillis = 2_000L,
+    )
+}
