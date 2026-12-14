@@ -161,4 +161,59 @@ class OperationJournalTest {
             memoryJournal.detailsWithPrefix("provision-task-1-write-"),
         )
     }
+
+    @Test
+    fun `restart marks pending intents as outcome unknown`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val journal = FileOperationJournal(temporaryFolder.root, dispatcher)
+        val intent = OperationIntent(
+            operationId = "create-task-task-restart",
+            taskId = "task-restart",
+            operationType = OperationType.CREATE_BRANCH,
+            repository = "acme/widgets",
+            branch = "bbranch/task-restart",
+            baseSha = "3333333333333333333333333333333333333333",
+            recordedAtMillis = 999L,
+        )
+        journal.recordIntent(intent)
+        val completed = OperationIntent(
+            operationId = "create-task-task-done",
+            taskId = "task-done",
+            operationType = OperationType.CREATE_BRANCH,
+            repository = "acme/widgets",
+            branch = "bbranch/task-done",
+            baseSha = "4444444444444444444444444444444444444444",
+            recordedAtMillis = 1000L,
+        )
+        journal.recordIntent(completed)
+        journal.record(completed.operationId, "COMMITTED: ok")
+
+        val marked = journal.markUncertainOnRestart()
+        assertEquals(1, marked)
+
+        val reopened = FileOperationJournal(temporaryFolder.root, dispatcher)
+        assertEquals(OperationOutcomeState.OUTCOME_UNKNOWN, reopened.state(intent.operationId))
+        assertEquals(OperationOutcomeState.SUCCEEDED, reopened.state(completed.operationId))
+        assertTrue(reopened.pendingIntents().isEmpty())
+        assertFalse(reopened.isDone(intent.operationId))
+    }
+
+    @Test
+    fun `in memory restart marks started as outcome unknown`() = runTest {
+        val journal = InMemoryOperationJournal()
+        journal.recordIntent(
+            OperationIntent(
+                operationId = "op-restart",
+                taskId = "task-1",
+                operationType = OperationType.CREATE_BRANCH,
+                repository = "acme/widgets",
+                branch = "bbranch/task-1",
+                baseSha = "aaaa",
+                recordedAtMillis = 1L,
+            ),
+        )
+        assertEquals(1, journal.markUncertainOnRestart())
+        assertEquals(OperationOutcomeState.OUTCOME_UNKNOWN, journal.state("op-restart"))
+        assertTrue(journal.pendingIntents().isEmpty())
+    }
 }
