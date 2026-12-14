@@ -91,6 +91,7 @@ updating the ref and `committed` after verification. Importing every `.done` fil
 patches as delivered. See ADD-002.
 **Closes when:** migration classifies each entry type, with a test for a candidate-only entry.
 **Inventory note (2026-12-13):** Completed in `P0.5` (`design/migration-inventory.md` §4): all `.done` detail formats (including `CANDIDATE:<sha>`, `COMMITTED:<sha>`, `COMMITTED: created branch ...`, `ContractProvisioner`, `GitDataCommitter`, and `ResponseBranchProvisioner`) and P1.2 `.intent` files are catalogued and mapped to `ADD-002` classifications. Remains `Open` until `P2.6` implements and tests migration.
+**Verification note (2026-12-14):** Verified locally in `P2.6` by `OperationJournalClassifierTest` and `LegacyStorageMigratorTest` (including `CANDIDATE:`-only `.done` entries classifying as `OUTCOME_UNKNOWN`, never `SUCCEEDED`). Remains `Open` until the `P2.6` change is merged with green CI.
 
 ### PIR-010: Token and recovery
 The token is held in memory only, so work needing GitHub waits for the operator.
