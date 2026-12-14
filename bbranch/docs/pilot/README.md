@@ -31,7 +31,7 @@ v3.1 trusted workflow) into one task model, lifecycle, store and operator interf
 3. Read the approved addenda in the [addendum register](addendum-register.md).
 4. Check authorisation and status in the [completion register](plan-completion-register.md).
 
-**Next step:** execute P2.5, then P2.6. P0.2 and P0.3 remain open and do not block them.
+**Next step:** P2.5 is in review locally (awaiting PR/CI); P2.6 executes once P2.5 reaches Done. P0.2 and P0.3 remain open and do not block them.
 
 ## Related documents
 

@@ -83,10 +83,62 @@ data class TrustedRecord(
 }
 
 /**
- * The store of the trusted records.
+ * Explicit report of a truncated trailing line in the trusted record store after an incomplete
+ * write or crash (`PER-4`).
  *
- * The store is append only. Every record carries the hash of the record before it, so that
- * a removed or changed record is detectable by [verifyChain].
+ * The damaged line is retained on disk and surfaced to callers and operators; it is never
+ * silently discarded.
+ */
+data class TruncatedTrailingLine(
+    val lineNumber: Int,
+    val rawText: String,
+    val reason: String,
+    val suspectedTaskId: String? = null,
+)
+
+/**
+ * Explicit report of an unreadable or non-object line prior to the end of the file.
+ */
+data class CorruptRecordLine(
+    val lineNumber: Int,
+    val reason: String,
+    val suspectedTaskId: String? = null,
+)
+
+/**
+ * Structural and cryptographic inspection outcome for a [TrustedRecordStore].
+ *
+ * Note (`PER-5`): the hash chain detects accidental damage and naive edits (modified payloads,
+ * deleted or reordered entries, or truncated crash tails). It is not proof against an actor
+ * who controls device storage.
+ */
+data class TrustedRecordChainInspection(
+    val records: List<TrustedRecord>,
+    val problems: List<String>,
+    val truncatedFinalLine: TruncatedTrailingLine? = null,
+    val corruptLines: List<CorruptRecordLine> = emptyList(),
+    val brokenFromIndex: Int? = null,
+    val brokenRecordIds: Set<String> = emptySet(),
+) {
+    /** True when every line parsed and every hash link from [TrustedRecord.GENESIS] verified. */
+    val isIntact: Boolean
+        get() = problems.isEmpty() && truncatedFinalLine == null && corruptLines.isEmpty()
+
+    companion object {
+        val EMPTY: TrustedRecordChainInspection = TrustedRecordChainInspection(
+            records = emptyList(),
+            problems = emptyList(),
+        )
+    }
+}
+
+/**
+ * The store of the trusted records (`PER-3`, `PER-5`, `PER-6`).
+ *
+ * The store is append only and accessed through this port so it can stay local on device or move
+ * behind a push broker without changing gates or projections (`PER-6`). Every record carries the
+ * hash of the record before it, so that accidental damage or naive edits are detectable by
+ * [verifyChain] and [inspectChain] (`PER-5`; not proof against device-storage compromise).
  */
 interface TrustedRecordStore {
 
@@ -106,13 +158,18 @@ interface TrustedRecordStore {
      * @return the problems of the chain; an empty list means that the chain is intact.
      */
     fun verifyChain(): List<String>
+
+    /**
+     * Parses and inspects the full store without throwing on truncated trailing lines or
+     * broken chain links (`PER-4`).
+     */
+    fun inspectChain(): TrustedRecordChainInspection = TrustedRecordChain.inspect(all())
 }
 
 /**
  * A trusted record store that keeps its records in memory.
  *
- * The device uses this store while it builds and freezes a task. The records of a task that
- * leaves the device belong to the store of the broker, which Phase 2 adds.
+ * Useful in tests and in-memory verification; file-backed storage uses [FileTrustedRecordStore].
  */
 class InMemoryTrustedRecordStore : TrustedRecordStore {
 
@@ -130,18 +187,29 @@ class InMemoryTrustedRecordStore : TrustedRecordStore {
     override fun all(): List<TrustedRecord> = records.toList()
 
     override fun verifyChain(): List<String> = TrustedRecordChain.verify(records)
+
+    override fun inspectChain(): TrustedRecordChainInspection = TrustedRecordChain.inspect(records)
 }
 
 /**
  * A trusted record store that keeps its records in a file, one record per line.
  *
  * The file is append only: a record is never rewritten, so the file itself is the audit
- * trail of the task.
+ * trail of the task. Standard 1, Stage 3 (`PER-4`): refuses appending onto a damaged or
+ * truncated store and surfaces truncated trailing crash lines cleanly in [inspectChain] and
+ * [verifyChain] without discarding file contents.
  */
 class FileTrustedRecordStore(private val file: File) : TrustedRecordStore {
 
     override fun append(kind: String, payload: JsonValue, recordedAt: String): TrustedRecord {
-        val previous = all().lastOrNull()?.hash ?: TrustedRecord.GENESIS
+        val inspection = inspectChain()
+        if (!inspection.isIntact) {
+            throw IllegalStateException(
+                "Cannot append to a damaged trusted record store: " +
+                    (inspection.problems.firstOrNull() ?: "chain integrity check failed."),
+            )
+        }
+        val previous = inspection.records.lastOrNull()?.hash ?: TrustedRecord.GENESIS
         val id = "rec-" + sha256Hex("$kind$recordedAt$previous".toByteArray(Charsets.UTF_8)).substring(0, 16)
         val hash = TrustedRecord.hashOf(id, kind, payload, recordedAt, previous)
         val record = TrustedRecord(id, kind, payload, recordedAt, previous, hash)
@@ -151,24 +219,98 @@ class FileTrustedRecordStore(private val file: File) : TrustedRecordStore {
     }
 
     override fun all(): List<TrustedRecord> {
-        if (!file.exists()) {
-            return emptyList()
+        val inspection = inspectChain()
+        if (inspection.truncatedFinalLine != null) {
+            throw IllegalStateException(
+                "The final line (line ${inspection.truncatedFinalLine.lineNumber}) of the trusted record store is truncated: " +
+                    inspection.truncatedFinalLine.reason,
+            )
         }
-        return file.readLines(Charsets.UTF_8)
-            .filter { line -> line.isNotBlank() }
-            .map { line ->
-                val parsed = Json.parse(line)
-                val object_ = parsed as? JsonValue.Obj
-                    ?: throw IllegalStateException("A stored record is not a document.")
-                TrustedRecord.fromJson(object_)
-            }
+        if (inspection.corruptLines.isNotEmpty()) {
+            val first = inspection.corruptLines.first()
+            throw IllegalStateException("Line ${first.lineNumber} of the trusted record store is corrupt: ${first.reason}")
+        }
+        return inspection.records
     }
 
-    override fun verifyChain(): List<String> = TrustedRecordChain.verify(all())
+    override fun verifyChain(): List<String> = inspectChain().problems
+
+    override fun inspectChain(): TrustedRecordChainInspection {
+        if (!file.exists()) {
+            return TrustedRecordChainInspection.EMPTY
+        }
+        val rawLines = file.readLines(Charsets.UTF_8)
+        val nonBlankLines = rawLines.withIndex().filter { it.value.isNotBlank() }
+        if (nonBlankLines.isEmpty()) {
+            return TrustedRecordChainInspection.EMPTY
+        }
+
+        val lastNonBlankIdx = nonBlankLines.last().index
+        val parsedRecords = mutableListOf<TrustedRecord>()
+        val parseProblems = mutableListOf<String>()
+        val corruptLines = mutableListOf<CorruptRecordLine>()
+        var truncatedFinalLine: TruncatedTrailingLine? = null
+        var firstCorruptRecordOrdinal: Int? = null
+
+        for ((lineIndex, rawLine) in nonBlankLines) {
+            val lineNumber = lineIndex + 1
+            val parsed = runCatching {
+                val value = Json.parse(rawLine)
+                value.asObject() ?: throw IllegalStateException("A stored record is not a document.")
+            }
+            if (parsed.isFailure) {
+                val reason = parsed.exceptionOrNull()?.message ?: "Malformed record JSON."
+                val taskHint = extractTaskIdHint(rawLine)
+                if (lineIndex == lastNonBlankIdx) {
+                    truncatedFinalLine = TruncatedTrailingLine(
+                        lineNumber = lineNumber,
+                        rawText = rawLine,
+                        reason = reason,
+                        suspectedTaskId = taskHint,
+                    )
+                    parseProblems += "The final line (line $lineNumber) of the trusted record store is truncated or incomplete: $reason"
+                } else {
+                    if (firstCorruptRecordOrdinal == null) {
+                        firstCorruptRecordOrdinal = parsedRecords.size
+                    }
+                    corruptLines += CorruptRecordLine(
+                        lineNumber = lineNumber,
+                        reason = reason,
+                        suspectedTaskId = taskHint,
+                    )
+                    parseProblems += "Line $lineNumber of the trusted record store is corrupt: $reason"
+                }
+            } else {
+                val record = TrustedRecord.fromJson(parsed.getOrThrow())
+                parsedRecords += record
+            }
+        }
+
+        val chainInspection = TrustedRecordChain.inspect(parsedRecords)
+        val combinedProblems = parseProblems + chainInspection.problems
+        val effectiveBrokenFrom = listOfNotNull(firstCorruptRecordOrdinal, chainInspection.brokenFromIndex).minOrNull()
+        return TrustedRecordChainInspection(
+            records = parsedRecords,
+            problems = combinedProblems,
+            truncatedFinalLine = truncatedFinalLine,
+            corruptLines = corruptLines,
+            brokenFromIndex = effectiveBrokenFrom,
+            brokenRecordIds = chainInspection.brokenRecordIds,
+        )
+    }
+
+    private fun extractTaskIdHint(rawLine: String): String? =
+        TASK_ID_HINT_REGEX.find(rawLine)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+
+    private companion object {
+        val TASK_ID_HINT_REGEX = Regex("\"task_id\"\\s*:\\s*\"([^\"]+)\"")
+    }
 }
 
 /**
- * The check of a chain of trusted records.
+ * The check of a chain of trusted records (`PER-4`, `PER-5`).
+ *
+ * Detects accidental damage and naive edits; does not claim protection against storage-level adversaries.
  */
 object TrustedRecordChain {
 
@@ -177,12 +319,21 @@ object TrustedRecordChain {
      *
      * @return the problems of the chain; an empty list means that the chain is intact.
      */
-    fun verify(records: List<TrustedRecord>): List<String> {
+    fun verify(records: List<TrustedRecord>): List<String> = inspect(records).problems
+
+    /**
+     * Checks the chain of records and identifies the first break index and damaged record IDs.
+     */
+    fun inspect(records: List<TrustedRecord>): TrustedRecordChainInspection {
         val problems = mutableListOf<String>()
+        val brokenIds = linkedSetOf<String>()
+        var brokenFromIndex: Int? = null
         var previous = TrustedRecord.GENESIS
         records.forEachIndexed { index, record ->
+            var recordBroken = false
             if (record.previousHash != previous) {
                 problems += "The record " + record.id + " does not follow the record before it."
+                recordBroken = true
             }
             val expected = TrustedRecord.hashOf(
                 record.id,
@@ -193,12 +344,27 @@ object TrustedRecordChain {
             )
             if (expected != record.hash) {
                 problems += "The record " + record.id + " does not match its own hash."
+                recordBroken = true
             }
             previous = record.hash
             if (index == 0 && record.previousHash != TrustedRecord.GENESIS) {
                 problems += "The first record of the chain does not start the chain."
+                recordBroken = true
+            }
+            if (recordBroken) {
+                if (brokenFromIndex == null) {
+                    brokenFromIndex = index
+                }
+                if (record.id.isNotBlank()) {
+                    brokenIds += record.id
+                }
             }
         }
-        return problems
+        return TrustedRecordChainInspection(
+            records = records,
+            problems = problems,
+            brokenFromIndex = brokenFromIndex,
+            brokenRecordIds = brokenIds,
+        )
     }
 }
