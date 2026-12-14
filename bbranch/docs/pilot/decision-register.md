@@ -20,6 +20,7 @@ words. **A is always the proposed default.** Do not put secrets in this file.
 | D-05 | Approve Room in `:bbranch` and WorkManager? | Yes to both | P2.2, P4.4 | Decided |
 | D-06 | Are both delivery profiles in the pilot? | Yes | P0.2 | Decided |
 | D-07 | Retention for `single_branch` tasks? | Until the operator deletes | P6.5 | Decided |
+| D-08 | What happens to the earlier Build Branch plans? | Close them; keep specifications and registers | — | Decided |
 
 ## Entries
 
@@ -94,6 +95,18 @@ WorkManager is not in the version catalogue today, so A adds a new dependency.
 **Date:** 2026-12-12  
 **Notes:**  
 
+### D-08: Closure of earlier plans
+
+- **A.** Close the earlier plans, keep the specifications and registers, and carry open gaps into pilot addenda.
+- **B.** Leave the earlier plans open beside the pilot.
+
+**Answer:** A  
+**Date:** 2026-12-12  
+**Notes:** Owner: "Yes. I need official closure on existing build branch plans - but keep the specs and registers;
+migrate existing gaps to v2 pilot addendums so as to realise a single implementation pathway for Build Branch."
+Takes effect when the owner merges the change that records it. It authorises no work package and does not by itself
+change the status of specification v2. Disposition: [plan-closure.md](plan-closure.md).
+
 ## Related authorisations
 
 Separate from the decisions above. Blank means **not authorised**.
@@ -102,7 +115,7 @@ Separate from the decisions above. Blank means **not authorised**.
 |---|---|---|---|
 | AUTH-1 | Implement Phase 0 documents | YES | 2026-12-12 |
 | AUTH-2 | Implement Phase 1 | P1.1, P1.2, P1.3: YES | 2026-12-12 |
-| AUTH-3 | Implement later phases (name them) | P2.1: YES | 2026-12-13 |
+| AUTH-3 | Implement later phases (name them) | P2.1, P2.2, P2.3, P2.4: YES | 2026-12-13 |
 | AUTH-4 | Add approved dependencies | YES | 2026-12-12 |
 | AUTH-5 | Merge without separate approval | NO | 2026-12-12 |
 | AUTH-6 | Live GitHub or device operations by an agent | YES | 2026-12-12 |

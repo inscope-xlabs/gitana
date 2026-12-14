@@ -1,5 +1,8 @@
 # POC v3.1 Addendum — Phased Dossier, Response and Delivery Branch Model
 
+> **Phased plan closed (D-08, 2026-12-13). The rules in this document remain in force.** New work is taken only from
+> the [Build Branch unified pilot](../../bbranch/docs/pilot/README.md). See [plan closure](../../bbranch/docs/pilot/plan-closure.md).
+
 **Document status:** Implementation ready, stage by stage. A phase may start once the open issues in §18 that block it are closed.  
 **Implementation status:** Phases 0, 1, 3, 4, 5, and 6 are implemented and verified in `bbranch/.../v31/` (`Phase6VerificationTest`, 417 unit tests passing); Phase 2 & `A1–A4` push-broker enforcement are implemented and tested against shared rules locally (`BrokerPolicy.kt` / `broker.ts`) and await operator Cloudflare worker deployment (`relay-deploy.yml`) for live provider-side proof.  
 **Version:** 3.1  

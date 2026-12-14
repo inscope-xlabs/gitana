@@ -1,6 +1,10 @@
 Build Branch — README
 
-Status: Proposed baseline v3.0 · POC plan active · Addendum plan reconciled
+> **Stages (§4) and roadmap (§7) closed (D-08, 2026-12-13).** The only implementation pathway is the
+> [Build Branch unified pilot](../../bbranch/docs/pilot/README.md). See [plan closure](../../bbranch/docs/pilot/plan-closure.md).
+> Where §5 or §10 refers to the POC or addendum scope, read the unified pilot.
+
+Status: Proposed baseline v3.0 · POC and addendum plans closed (D-08)
 Target: Self-contained Android module within the Gitana application
 Primary repository provider: GitHub
 Execution model: Local, remote, IDE-based, or custom AI agents

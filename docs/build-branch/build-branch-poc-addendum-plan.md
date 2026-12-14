@@ -1,5 +1,9 @@
 # Build Branch — POC Addendum Plan: Deliverable Contracts, Guided Task Setup, and Activity-Mediated Delivery
 
+> **Closed plan (D-08, 2026-12-13).** Do not start work from this document. The only implementation pathway is the
+> [Build Branch unified pilot](../../bbranch/docs/pilot/README.md). Open items: [plan closure](../../bbranch/docs/pilot/plan-closure.md).
+> Kept for reference.
+
 **Hosting application:** `inscope-xlabs/gitana`
 **Android application module:** `:app`
 **Package root:** `com.inscopexlabs.gitana.bbranch`

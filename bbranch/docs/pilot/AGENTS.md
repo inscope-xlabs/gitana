@@ -16,6 +16,9 @@ pilot needs.
 4. Re-check the files it names against the current code. The plan was written from commit `917d2c1`
    (code as at `4233c69`) by reading source; line-level behaviour may have moved.
 
+Never take work from a closed plan ([plan-closure.md](plan-closure.md)). If one asks for something the pilot does not,
+record an issue and ask the owner.
+
 ## 2. Order of authority
 
 1. The owner's explicit instruction.
