@@ -1193,9 +1193,13 @@ class TaskSetupViewModel(
                 val mediaTypes = contract.delivery.requiredArtifacts.associate { it.path to it.mediaType.orEmpty() }
                 val validation = outcome.files.associate { it.path to it.state.name.lowercase() }
                 runCatching {
-                    worker.archive(task.taskId, task.executionId, files, mediaTypes, validation)
+                    worker.archive(
+                        taskId = task.taskId,
+                        attemptId = task.executionId,
+                        executionId = task.executionId,
+                        files, mediaTypes, validation)
                 }.onSuccess { result ->
-                    val verification = worker.verify(task.taskId)
+                    val verification = worker.verify(task.taskId, task.executionId)
                     _state.value = _state.value.copy(
                         busy = false,
                         archive = result,
@@ -1242,9 +1246,13 @@ class TaskSetupViewModel(
                     }
                     val mediaTypes = contract.delivery.requiredArtifacts.associate { it.path to it.mediaType.orEmpty() }
                     val validation = admittedPatch.stagedFiles.associate { it.path to it.validationState }
-                    worker.archive(task.taskId, task.executionId, filesToArchive, mediaTypes, validation)
+                    worker.archive(
+                        taskId = task.taskId,
+                        attemptId = task.executionId,
+                        executionId = task.executionId,
+                        filesToArchive, mediaTypes, validation)
                 }.onSuccess { result ->
-                    val verification = worker.verify(task.taskId)
+                    val verification = worker.verify(task.taskId, task.executionId)
                     _state.value = _state.value.copy(
                         busy = false,
                         archive = result,
