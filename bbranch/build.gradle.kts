@@ -1,6 +1,7 @@
 plugins {
   alias(libs.plugins.android.library)
   alias(libs.plugins.kotlin.compose)
+  alias(libs.plugins.ksp)
 }
 
 // Build Branch is a module of the Gitana application, not an application of its own.
@@ -12,6 +13,7 @@ plugins {
 //
 // The module depends on exactly one other Gitana module, :task:contract (pilot MOD-3 / ADD-005).
 // It still does not couple to bridge relay, session, approval or credential flows.
+// Room is added under D-05 / AUTH-4 for orchestration state (P2.2, PER-1).
 
 android {
   namespace = "com.inscopexlabs.gitana.bbranch"
@@ -41,6 +43,11 @@ android {
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }
 
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+  arg("room.incremental", "true")
+}
+
 dependencies {
   implementation(project(":task:contract"))
   implementation(libs.androidx.activity.compose)
@@ -52,6 +59,10 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.okhttp)
 
+  implementation(libs.androidx.room.runtime)
+  implementation(libs.androidx.room.ktx)
+  ksp(libs.androidx.room.compiler)
+
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   // The provider adapter parses the answers of the provider with org.json, which the
@@ -59,6 +70,7 @@ dependencies {
   testImplementation(libs.org.json)
   testImplementation(libs.robolectric)
   testImplementation(libs.androidx.test.ext.junit)
+  testImplementation(libs.androidx.room.testing)
   testImplementation(platform(libs.androidx.compose.bom))
   testImplementation(libs.androidx.compose.ui.test.junit4)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
