@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
  * P2.4: Room journal states, events, and restart → OUTCOME_UNKNOWN.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [34])
 class RoomOperationJournalTest {
 
     private lateinit var db: BuildBranchDatabase
