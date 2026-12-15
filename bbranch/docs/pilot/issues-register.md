@@ -160,3 +160,24 @@ P2.3 reads only `<taskId>/<attemptId>/`. Files collected or archived by an earli
 reproduced on a device. `P2.6` imports them into the database but does not change what the current screens read.
 **Closes when:** an upgrade test opens a file and verifies an archive written in the old layout, or the owner accepts
 the loss.
+
+### PIR-023: Migration claims more than the evidence proves
+Found by reading `LegacyTaskAndContractImporter` at `cd7f322`; not reproduced. Spec §14.2 says an imported task must
+not be more advanced than its evidence. The importer maps `WAITING_FOR_AGENT` to attempt `ISSUED` without a handoff
+record, maps a verified archive to attempt `SIGNED_OFF` without a sign-off record, and gives every published guided
+contract a branch row `OWNED` without a journal entry that created it. MIG-2 also asks that records stay marked
+unverified; no such marker is set.
+**Closes when:** each state is derived only from evidence, or recorded as unknown with attention, and a test asserts it.
+
+### PIR-024: Completion marker hides repairable failures
+`LegacyStorageMigrator.migrate` writes the completion marker even when a source was corrupt or a chain was broken, and
+later runs then return early, so a repaired source is never imported. Issues from non-task sources are returned in the
+report but not stored. Found by reading at `cd7f322`; not reproduced. Touches MIG-3 and MIG-4.
+**Closes when:** the marker is written only when nothing is left unresolved (or is per source), and issues persist.
+
+### PIR-025: Source of `created_by` for BTC 1.3
+Design §7 requires `created_by` to be the authenticated operator subject and refuses freeze without one. The dossier
+flow has `GitHubOperatorIdentityVerifier`; `bb:setup/` and `bb:provision/` have no equivalent. Without it P2.7 cannot
+write a 1.3 contract from the original flow or guided setup.
+**Viable path:** pass the verifier into the setup and provision paths and refuse freeze when it returns none.
+**Closes when:** every 1.3 writer sets `created_by` from the verified identity and a test shows freeze refused without it.
