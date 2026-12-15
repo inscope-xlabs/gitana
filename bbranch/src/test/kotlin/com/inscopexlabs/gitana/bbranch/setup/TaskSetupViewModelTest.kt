@@ -193,6 +193,8 @@ class TaskSetupViewModelTest {
         val viewModel = viewModel()
         viewModel.start(null)
 
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
+
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
         val deliverable = viewModel.uiState.value.draft.deliverables[0]
@@ -206,6 +208,8 @@ class TaskSetupViewModelTest {
     fun `a file with an unknown extension is offered as plain text`() = runTest {
         val viewModel = viewModel()
         viewModel.start(null)
+
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
 
         viewModel.onDeliverableAdded("notes.unknown")
 
@@ -251,6 +255,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
         viewModel.publish()
@@ -271,6 +276,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
         viewModel.publish()
@@ -298,6 +304,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
         viewModel.publish()
@@ -353,6 +360,7 @@ class TaskSetupViewModelTest {
         val viewModel = viewModel()
         viewModel.start(null)
         viewModel.onTitleChanged("Add the greeting")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
         val copy = viewModel()
@@ -372,6 +380,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
         viewModel.provision()
@@ -393,6 +402,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         viewModel.provision()
 
@@ -410,6 +420,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         viewModel.provision()
 
@@ -428,6 +439,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         val contract = viewModel.currentContract()
 
@@ -448,6 +460,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         val contract = viewModel.currentContract()
 
@@ -469,6 +482,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         viewModel.provision()
         viewModel.goTo(SetupStep.REVIEW)
@@ -494,6 +508,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         viewModel.provision()
         viewModel.goTo(SetupStep.REVIEW)

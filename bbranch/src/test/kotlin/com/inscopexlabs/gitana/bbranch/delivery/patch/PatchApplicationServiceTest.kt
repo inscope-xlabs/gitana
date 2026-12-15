@@ -266,6 +266,7 @@ class PatchApplicationServiceTest {
         vm.testConnection()
         vm.onTitleChanged("Patch greeting")
         vm.onObjectiveChanged("Return a patch.")
+        vm.onSuccessCriterionAdded("The delivered file exists.")
         vm.onDeliverableAdded("src/Hello.kt")
         vm.onCapabilityChanged(AgentCapability.PATCH_ONLY)
         vm.publish()
