@@ -12,7 +12,7 @@ const val CONTRACT_VERSION: String = "1.1"
 const val SUPPORTED_CONTRACT_MAJOR: Int = 1
 
 /** The minor version of the contract that this module understands. */
-const val SUPPORTED_CONTRACT_MINOR: Int = 1
+const val SUPPORTED_CONTRACT_MINOR: Int = 3
 
 /** The transports that the POC knows. */
 object Transport {
