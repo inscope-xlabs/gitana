@@ -256,7 +256,7 @@ class TaskSetupViewModelTest {
         viewModel.publish()
 
         val state = viewModel.uiState.value
-        assertNotNull(state.published)
+        assertNotNull(state.failure?.toString(), state.published)
         assertEquals(64, state.published!!.digest.length)
         assertEquals(state.published!!.digest, published.load("task-0000000001")?.digest)
         assertEquals(SetupNotice.CONTRACT_PUBLISHED, state.notice)
@@ -275,6 +275,7 @@ class TaskSetupViewModelTest {
 
         viewModel.publish()
 
+        assertNotNull(viewModel.uiState.value.failure?.toString(), viewModel.uiState.value.published)
         val published = viewModel.uiState.value.published!!
         val document = com.inscopexlabs.gitana.bbranch.contract.Json.parse(published.contractJson).asObject()!!
         assertEquals("1.3", document.obj("contract")?.string("version"))
