@@ -89,6 +89,7 @@ class TaskSetupPatchUiTest {
 
         composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().performTextInput("Patch UI task")
         composeRule.onNodeWithTag("bbranch_setup_objective_field").performScrollTo().performTextInput("Deliver a patch.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
 
         composeRule.onNodeWithTag("bbranch_setup_new_path_field").performScrollTo().performTextInput("src/Hello.kt")
@@ -118,6 +119,7 @@ class TaskSetupPatchUiTest {
 
         composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().performTextInput("Patch flow")
         composeRule.onNodeWithTag("bbranch_setup_objective_field").performScrollTo().performTextInput("Update Hello.kt")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
 
         composeRule.onNodeWithTag("bbranch_setup_new_path_field").performScrollTo().performTextInput("src/Hello.kt")

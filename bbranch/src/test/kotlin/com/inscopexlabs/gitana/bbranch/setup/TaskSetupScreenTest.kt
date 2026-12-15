@@ -127,9 +127,11 @@ class TaskSetupScreenTest {
 
         composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("bbranch_setup_objective_field").performScrollTo().assertIsDisplayed()
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
 
         composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().performTextInput("Add the greeting")
         composeRule.onNodeWithTag("bbranch_setup_objective_field").performScrollTo().performTextInput("Write the service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
@@ -154,6 +156,7 @@ class TaskSetupScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().performTextInput("Add the greeting")
         composeRule.onNodeWithTag("bbranch_setup_objective_field").performScrollTo().performTextInput("Write the service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
         composeRule.waitForIdle()
