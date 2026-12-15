@@ -2,6 +2,9 @@ package com.inscopexlabs.gitana.bbranch.setup
 
 import androidx.lifecycle.SavedStateHandle
 import com.inscopexlabs.gitana.bbranch.contract.ContractIssueCode
+import com.inscopexlabs.gitana.bbranch.contract.string
+import com.inscopexlabs.gitana.bbranch.contract.obj
+import com.inscopexlabs.gitana.bbranch.contract.asObject
 import com.inscopexlabs.gitana.bbranch.contract.Transport
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
@@ -129,7 +132,7 @@ class TaskSetupViewModelTest {
         val state = viewModel.uiState.value
         assertTrue(state.loaded)
         assertEquals(SetupStep.REPOSITORY, state.step)
-        assertEquals("task-1", state.draft.id)
+        assertEquals("task-0000000001", state.draft.id)
     }
 
     @Test
@@ -139,7 +142,7 @@ class TaskSetupViewModelTest {
 
         viewModel.onTitleChanged("Add the greeting")
 
-        assertEquals("Add the greeting", drafts.load("task-1")?.title)
+        assertEquals("Add the greeting", drafts.load("task-0000000001")?.title)
     }
 
     @Test
@@ -150,7 +153,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret_value")
 
         assertEquals("ghp_secret_value", tokenSource.currentToken())
-        val stored = drafts.load("task-1")
+        val stored = drafts.load("task-0000000001")
         assertNotNull(stored)
         // The draft has no field for a token at all, so the token cannot reach the store.
         assertEquals("", stored!!.title)
@@ -190,6 +193,8 @@ class TaskSetupViewModelTest {
         val viewModel = viewModel()
         viewModel.start(null)
 
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
+
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
         val deliverable = viewModel.uiState.value.draft.deliverables[0]
@@ -203,6 +208,8 @@ class TaskSetupViewModelTest {
     fun `a file with an unknown extension is offered as plain text`() = runTest {
         val viewModel = viewModel()
         viewModel.start(null)
+
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
 
         viewModel.onDeliverableAdded("notes.unknown")
 
@@ -248,16 +255,64 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
         viewModel.publish()
 
         val state = viewModel.uiState.value
-        assertNotNull(state.published)
+        assertNotNull(state.failure?.toString(), state.published)
         assertEquals(64, state.published!!.digest.length)
-        assertEquals(state.published!!.digest, published.load("task-1")?.digest)
+        assertEquals(state.published!!.digest, published.load("task-0000000001")?.digest)
         assertEquals(SetupNotice.CONTRACT_PUBLISHED, state.notice)
-        assertEquals(state.published!!.digest, drafts.load("task-1")?.publishedDigest)
+        assertEquals(state.published!!.digest, drafts.load("task-0000000001")?.publishedDigest)
+    }
+
+    @Test
+    fun `a published contract is BTC 1_3 with the verified operator and a stable digest`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Add the greeting")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+
+        viewModel.publish()
+
+        assertNotNull(viewModel.uiState.value.failure?.toString(), viewModel.uiState.value.published)
+        val published = viewModel.uiState.value.published!!
+        val document = com.inscopexlabs.gitana.bbranch.contract.Json.parse(published.contractJson).asObject()!!
+        assertEquals("1.3", document.obj("contract")?.string("version"))
+        assertEquals("github:9876543:operator", document.obj("contract")?.string("created_by"))
+        assertEquals(
+            com.inscopexlabs.gitana.bbranch.contract.sha256Hex(published.contractJson.toByteArray(Charsets.UTF_8)),
+            published.digest,
+        )
+        // Rebuilding the contract must keep the stored bytes and the digest (CON-7).
+        assertEquals(published.digest, viewModel.currentContract().digest())
+        assertEquals(published.contractJson, viewModel.currentContract().canonicalJson())
+    }
+
+    @Test
+    fun `without a verified operator the contract is not frozen`() = runTest {
+        provider.userFailure = IllegalStateException("The provider is unreachable.")
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Add the greeting")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+
+        viewModel.publish()
+
+        val state = viewModel.uiState.value
+        assertNull(state.published)
+        assertEquals("OPERATOR_NOT_VERIFIED", state.failure?.code)
+        assertNull(published.load("task-0000000001"))
     }
 
     @Test
@@ -294,7 +349,7 @@ class TaskSetupViewModelTest {
         viewModel.goTo(SetupStep.CAPABILITIES)
 
         val resumed = viewModel()
-        resumed.start("task-1")
+        resumed.start("task-0000000001")
 
         assertEquals("Add the greeting", resumed.uiState.value.draft.title)
         assertEquals(SetupStep.CAPABILITIES, resumed.uiState.value.step)
@@ -305,15 +360,16 @@ class TaskSetupViewModelTest {
         val viewModel = viewModel()
         viewModel.start(null)
         viewModel.onTitleChanged("Add the greeting")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
         val copy = viewModel()
         copy.start(null)
-        copy.copyFromDraft("task-1")
+        copy.copyFromDraft("task-0000000001")
 
         assertEquals("Add the greeting", copy.uiState.value.draft.title)
         assertEquals(1, copy.uiState.value.draft.deliverables.size)
-        assertTrue(copy.uiState.value.draft.id != "task-1")
+        assertTrue(copy.uiState.value.draft.id != "task-0000000001")
     }
 
     @Test
@@ -324,16 +380,17 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
         viewModel.provision()
 
         val provisioned = viewModel.uiState.value.provisioned
         assertNotNull(provisioned)
-        assertEquals("bbranch/task-1", provisioned!!.branch)
+        assertEquals("bbranch/task-0000000001", provisioned!!.branch)
         assertEquals(ProvisioningState.PROVISIONED, provisioned.state)
         assertEquals(64, provisioned.contractDigest.length)
-        assertTrue(provider.branches.containsKey("bbranch/task-1"))
+        assertTrue(provider.branches.containsKey("bbranch/task-0000000001"))
         assertTrue(provider.files.keys.any { it.endsWith("/TASK.md") })
     }
 
@@ -345,6 +402,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         viewModel.provision()
 
@@ -362,6 +420,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         viewModel.provision()
 
@@ -380,6 +439,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         val contract = viewModel.currentContract()
 
@@ -400,6 +460,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         val contract = viewModel.currentContract()
 
@@ -421,6 +482,7 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         viewModel.provision()
         viewModel.goTo(SetupStep.REVIEW)
@@ -430,7 +492,7 @@ class TaskSetupViewModelTest {
         viewModel.start(null)
 
         val state = viewModel.uiState.value
-        assertTrue(state.draft.id != "task-1")
+        assertTrue(state.draft.id != "task-0000000001")
         assertNull(state.provisioned)
         assertEquals("", state.deliveryText)
         assertNull(state.deliveryOutcome)
@@ -446,16 +508,17 @@ class TaskSetupViewModelTest {
         viewModel.onTokenChanged("ghp_secret")
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
         viewModel.provision()
         viewModel.goTo(SetupStep.REVIEW)
         viewModel.onDeliveryTextChanged("the reply of the agent")
 
         // The shell opens the same draft again, for example for a text shared into the app.
-        viewModel.start("task-1")
+        viewModel.start("task-0000000001")
 
         val state = viewModel.uiState.value
-        assertEquals("task-1", state.draft.id)
+        assertEquals("task-0000000001", state.draft.id)
         assertNotNull(state.provisioned)
         assertEquals("the reply of the agent", state.deliveryText)
         assertEquals(SetupStep.REVIEW, state.step)
@@ -635,12 +698,12 @@ class FakeIdentityGenerator : TaskIdentityGenerator {
 
     override fun newTaskId(): String {
         counter += 1
-        return "task-" + counter
+        return "task-" + counter.toString().padStart(10, '0')
     }
 
     override fun newExecutionId(taskId: String): String {
         counter += 1
-        return "exec-" + counter
+        return "exec-" + counter.toString().padStart(10, '0')
     }
 
     override fun branchName(taskId: String): String = "bbranch/" + taskId

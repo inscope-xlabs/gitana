@@ -31,6 +31,15 @@ class ContractValidatorTest {
     }
 
     @Test
+    fun `a contract without a success criterion is refused because BTC 1_3 needs one`() {
+        val contract = ContractFixtures.valid().let {
+            it.copy(task = it.task.copy(successCriteria = emptyList()))
+        }
+
+        assertEquals(listOf(ContractIssueCode.NO_SUCCESS_CRITERIA), codes(contract))
+    }
+
+    @Test
     fun `two deliverables with the same path are refused`() {
         val contract = ContractFixtures.valid().let {
             it.copy(

@@ -182,3 +182,4 @@ flow has `GitHubOperatorIdentityVerifier`; `bb:setup/` and `bb:provision/` have 
 write a 1.3 contract from the original flow or guided setup.
 **Viable path:** pass the verifier into the setup and provision paths and refuse freeze when it returns none.
 **Closes when:** every 1.3 writer sets `created_by` from the verified identity and a test shows freeze refused without it.
+**Progress (2026-12-15):** guided setup done in #117 (`OPERATOR_NOT_VERIFIED` test). The dossier flow's freeze still needs the same.

@@ -13,6 +13,9 @@ enum class ContractIssueCode {
     /** No deliverable is declared. */
     NO_DELIVERABLES,
 
+    /** No success criterion is declared; BTC 1.3 requires at least one. */
+    NO_SUCCESS_CRITERIA,
+
     /** Two deliverables claim the same path. */
     DUPLICATE_PATH,
 
@@ -96,6 +99,7 @@ class ContractValidator(
         checkLimits(contract, issues)
         checkBranch(contract, issues)
         checkDeliverables(contract, issues)
+        checkSuccessCriteria(contract, issues)
         return issues
     }
 
@@ -228,6 +232,18 @@ class ContractValidator(
                 "The branch " + branch + " is not a task branch of Gitana.",
                 fix = "Use a branch that starts with bbranch/.",
                 step = "review",
+            )
+        }
+    }
+
+    private fun checkSuccessCriteria(contract: BuildTaskContract, issues: MutableList<ContractIssue>) {
+        if (contract.task.successCriteria.none { it.isNotBlank() }) {
+            issues += ContractIssue(
+                ContractIssueCode.NO_SUCCESS_CRITERIA,
+                "task.success_criteria",
+                "The task declares no success criterion, so the operator has nothing to confirm.",
+                fix = "Add at least one statement that tells when the task is done.",
+                step = "task",
             )
         }
     }

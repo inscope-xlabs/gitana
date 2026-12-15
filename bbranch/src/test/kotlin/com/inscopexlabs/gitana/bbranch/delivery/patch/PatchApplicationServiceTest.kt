@@ -266,11 +266,13 @@ class PatchApplicationServiceTest {
         vm.testConnection()
         vm.onTitleChanged("Patch greeting")
         vm.onObjectiveChanged("Return a patch.")
+        vm.onSuccessCriterionAdded("The delivered file exists.")
         vm.onDeliverableAdded("src/Hello.kt")
         vm.onCapabilityChanged(AgentCapability.PATCH_ONLY)
         vm.publish()
         vm.provision()
 
+        org.junit.Assert.assertNotNull(vm.uiState.value.failure?.toString() + " " + vm.uiState.value.issues, vm.uiState.value.provisioned)
         val provisionedTask = vm.uiState.value.provisioned!!
         port.seedCommitFile(provisionedTask.branchHeadSha, "src/Hello.kt", "package h\nfun hi() = 1\n", provisionedTask.branch)
 
