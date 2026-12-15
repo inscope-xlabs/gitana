@@ -3,7 +3,13 @@ package com.inscopexlabs.gitana.bbranch.ui
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
+import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.NoOpCredentialPersistence
+import com.inscopexlabs.gitana.bbranch.github.TokenDeleteResult
+import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
+import com.inscopexlabs.gitana.bbranch.model.BuildBranchErrorCode
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchFailure
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchForm
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchNotice
@@ -24,6 +30,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+/** Feedback notice for explicit credential persistence actions on the Build Branch screen. */
+enum class BuildBranchCredentialNotice {
+    /** The active GitHub token was encrypted and persisted on the device. */
+    TOKEN_SAVED,
+
+    /** The saved GitHub token and its Keystore key were deleted from the device. */
+    TOKEN_REMOVED,
+}
 
 /**
  * The ViewModel of the Build Branch screen.
@@ -49,6 +64,7 @@ class BuildBranchViewModel(
     private val tokenSource: GitHubTokenSource,
     private val clipboard: BuildBranchClipboard,
     private val draftStore: TaskSetupDraftStore = InMemoryTaskSetupDraftStore(),
+    private val credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<BuildBranchUiState>(BuildBranchUiState.Loading)
@@ -96,14 +112,34 @@ class BuildBranchViewModel(
     )
 
     /**
-     * The GitHub token of the operator.
+     * The GitHub token typed into the current session field.
      *
-     * The token is kept in this dedicated stream and in the token source of the provider
-     * adapter. It is never persisted, never written into a task file or into the agent
-     * prompt, and it is never part of [uiState] or [form].
+     * Held in this dedicated stream and in [tokenSource] (in memory only until the operator
+     * explicitly chooses Save token). It is never written into a task file or agent prompt,
+     * and never part of [uiState] or [form] (ADD-004).
      */
     private val _token = MutableStateFlow("")
     val token: StateFlow<String> = _token.asStateFlow()
+
+    /** Lifecycle status of the Keystore-backed persisted GitHub credential. */
+    val credentialStatus: StateFlow<CredentialStatus> = credentialPersistence.status
+
+    /** Optional status message describing an unreadable or GitHub-rejected credential. */
+    val credentialStatusMessage: StateFlow<String?> = credentialPersistence.statusMessage
+
+    /** True when an encrypted GitHub credential is stored on this device. */
+    val hasSavedToken: StateFlow<Boolean> = credentialPersistence.hasSavedToken
+
+    private val _hasUnsavedTokenInput = MutableStateFlow(false)
+
+    /** True when the operator typed an unsaved replacement token into the input field. */
+    val hasUnsavedTokenInput: StateFlow<Boolean> = _hasUnsavedTokenInput.asStateFlow()
+
+    private val _credentialNotice = MutableStateFlow<BuildBranchCredentialNotice?>(null)
+    val credentialNotice: StateFlow<BuildBranchCredentialNotice?> = _credentialNotice.asStateFlow()
+
+    private val _credentialActionError = MutableStateFlow<String?>(null)
+    val credentialActionError: StateFlow<String?> = _credentialActionError.asStateFlow()
 
     private val _drafts = MutableStateFlow<List<DraftSummary>>(emptyList())
 
@@ -120,6 +156,7 @@ class BuildBranchViewModel(
     private var running = false
 
     init {
+        viewModelScope.launch { credentialPersistence.load() }
         // The screen opens with the stored task, reconciled with the provider.
         viewModelScope.launch { restoreTask() }
         viewModelScope.launch { refreshDrafts() }
@@ -153,19 +190,66 @@ class BuildBranchViewModel(
     }
 
     /**
-     * Records the GitHub token of the operator.
+     * Records the GitHub token in memory for the current session without persisting to disk.
      *
-     * The token is kept in memory only. It is never persisted, never written to a task file,
-     * never part of the agent prompt and never logged.
+     * Never written to a task file, agent prompt, or log.
      */
     fun onTokenChanged(value: String) {
         _token.value = value
+        _hasUnsavedTokenInput.value = value.isNotBlank()
+        _credentialActionError.value = null
+        _credentialNotice.value = null
         tokenSource.setToken(value)
         // A failure from before the token was entered must not keep the task off the screen.
         if (_uiState.value is BuildBranchUiState.Error && view != null) {
             view = view?.copy(busy = false, notice = null)
             publish()
         }
+    }
+
+    /** Explicitly encrypts and persists the active token into Keystore-backed storage. */
+    fun saveToken() {
+        viewModelScope.launch {
+            when (val result = credentialPersistence.saveCurrent()) {
+                is TokenWriteResult.Saved -> {
+                    _token.value = ""
+                    _hasUnsavedTokenInput.value = false
+                    _credentialActionError.value = null
+                    _credentialNotice.value = BuildBranchCredentialNotice.TOKEN_SAVED
+                }
+
+                is TokenWriteResult.Failed -> {
+                    _credentialNotice.value = null
+                    _credentialActionError.value = result.message
+                }
+            }
+        }
+    }
+
+    /** Deletes the local encrypted credential and Keystore key and clears memory. */
+    fun forgetSavedToken() {
+        viewModelScope.launch {
+            when (val result = credentialPersistence.forget()) {
+                is TokenDeleteResult.Deleted -> {
+                    _token.value = ""
+                    _hasUnsavedTokenInput.value = false
+                    tokenSource.setToken("")
+                    _credentialActionError.value = null
+                    _credentialNotice.value = BuildBranchCredentialNotice.TOKEN_REMOVED
+                }
+
+                is TokenDeleteResult.Failed -> {
+                    _credentialNotice.value = null
+                    _credentialActionError.value = result.message
+                }
+            }
+        }
+    }
+
+    /** Clears transient credential notice/error banners. */
+    fun dismissCredentialFeedback() {
+        _credentialNotice.value = null
+        _credentialActionError.value = null
     }
 
     /** Creates the task: provisions the branch and writes the task files. */
@@ -255,6 +339,7 @@ class BuildBranchViewModel(
         lastAction = action
         viewModelScope.launch {
             try {
+                credentialPersistence.awaitLoaded()
                 action()
             } finally {
                 running = false
@@ -270,6 +355,7 @@ class BuildBranchViewModel(
      * (spec v3, section 12.3).
      */
     private suspend fun restoreTask() {
+        credentialPersistence.awaitLoaded()
         coordinator.resumeTask().fold(
             onSuccess = { task ->
                 if (task == null) {
@@ -299,6 +385,7 @@ class BuildBranchViewModel(
                 .ifBlank { DEFAULT_OUTPUT_FILE_NAME },
         ).fold(
             onSuccess = { task ->
+                credentialPersistence.clearRejectedState()
                 view = BuildBranchTaskView(
                     task = task,
                     prompt = coordinator.handoffPrompt(task),
@@ -315,6 +402,7 @@ class BuildBranchViewModel(
         setBusy(true)
         coordinator.discoverOutputs(task).fold(
             onSuccess = { discovery ->
+                credentialPersistence.clearRejectedState()
                 view = (view ?: return@fold).copy(
                     task = discovery.task,
                     outputs = discovery.accepted,
@@ -337,6 +425,7 @@ class BuildBranchViewModel(
         setBusy(true)
         coordinator.collectOutput(task, output).fold(
             onSuccess = { collected ->
+                credentialPersistence.clearRejectedState()
                 val artifacts = view?.artifacts.orEmpty()
                     .filter { it.fileName != collected.artifact.fileName } + collected.artifact
                 view = (view ?: return@fold).copy(
@@ -359,6 +448,7 @@ class BuildBranchViewModel(
         setBusy(true)
         coordinator.deleteTaskBranch(task).fold(
             onSuccess = { updated ->
+                credentialPersistence.clearRejectedState()
                 view = (view ?: return@fold).copy(
                     task = updated,
                     busy = false,
@@ -400,6 +490,9 @@ class BuildBranchViewModel(
                 "The operation did not complete.",
                 "unknown",
             )
+        if (failure.code == BuildBranchErrorCode.AUTHENTICATION_FAILED) {
+            credentialPersistence.markRejectedByGitHub(failure.message)
+        }
         reportFailure(failure)
     }
 

@@ -240,25 +240,26 @@ data class GitHubFileEntry(
 )
 
 /**
- * Holds the GitHub token of the operator for the lifetime of the process.
+ * Supplies the active GitHub token of the operator synchronously to provider adapters.
  *
- * The token is never persisted, never logged and never written into a task file or into the
- * agent prompt (POC plan, section 9, rules 3 and 10). It is kept out of the ordinary UI
- * state, exactly as the specification demands (spec v3, section 8.7).
+ * Production composition injects [PersistentGitHubTokenSource], which loads the encrypted
+ * credential from Android Keystore-backed storage asynchronously at startup and keeps only an
+ * explicit in-memory working copy (ADD-004 / P4.0). The token is never logged and never written
+ * into task files, agent prompts, navigation arguments, repository history, or [SavedStateHandle].
  */
 interface GitHubTokenSource {
 
-    /** Returns the token that the provider adapter has to use, or null when none is set. */
+    /** Returns the active token without performing blocking I/O, or null when none is set. */
     fun currentToken(): String?
 
-    /** Replaces the token. A null or blank value clears it. */
+    /** Updates the in-memory working token only. Persistence requires an explicit save action. */
     fun setToken(token: String?)
 }
 
 /**
- * The in-memory token holder of the POC.
+ * In-memory token holder for unit tests, Compose previews, and explicitly configured test graphs.
  *
- * The value is never written anywhere. [toString] redacts it so that a token cannot reach a
+ * The value is never written to storage. [toString] redacts it so that a token cannot reach a
  * log through an accidental string interpolation.
  */
 class InMemoryGitHubTokenSource : GitHubTokenSource {

@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.inscopexlabs.gitana.bbranch.R
+import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchNotice
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchTaskView
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchUiState
@@ -68,6 +69,12 @@ fun BuildBranchScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val form by viewModel.form.collectAsStateWithLifecycle()
     val token by viewModel.token.collectAsStateWithLifecycle()
+    val credentialStatus by viewModel.credentialStatus.collectAsStateWithLifecycle()
+    val credentialStatusMessage by viewModel.credentialStatusMessage.collectAsStateWithLifecycle()
+    val hasSavedToken by viewModel.hasSavedToken.collectAsStateWithLifecycle()
+    val hasUnsavedTokenInput by viewModel.hasUnsavedTokenInput.collectAsStateWithLifecycle()
+    val credentialNotice by viewModel.credentialNotice.collectAsStateWithLifecycle()
+    val credentialActionError by viewModel.credentialActionError.collectAsStateWithLifecycle()
     val drafts by viewModel.drafts.collectAsStateWithLifecycle()
     var deleteConfirmationVisible by remember { mutableStateOf(false) }
 
@@ -94,12 +101,20 @@ fun BuildBranchScreen(
         BuildBranchInputSection(
             form = form,
             token = token,
+            credentialStatus = credentialStatus,
+            credentialStatusMessage = credentialStatusMessage,
+            hasSavedToken = hasSavedToken,
+            hasUnsavedTokenInput = hasUnsavedTokenInput,
+            credentialNotice = credentialNotice,
+            credentialActionError = credentialActionError,
             busy = (state as? BuildBranchUiState.Success)?.view?.busy == true,
             onRepositoryChanged = viewModel::onRepositoryChanged,
             onTitleChanged = viewModel::onTitleChanged,
             onObjectiveChanged = viewModel::onObjectiveChanged,
             onOutputFileNameChanged = viewModel::onOutputFileNameChanged,
             onTokenChanged = viewModel::onTokenChanged,
+            onSaveToken = viewModel::saveToken,
+            onForgetSavedToken = viewModel::forgetSavedToken,
             onCreateTask = viewModel::createTask,
         )
 
@@ -244,12 +259,20 @@ private fun BuildBranchSetupSection(
 private fun BuildBranchInputSection(
     form: com.inscopexlabs.gitana.bbranch.model.BuildBranchForm,
     token: String,
+    credentialStatus: CredentialStatus,
+    credentialStatusMessage: String?,
+    hasSavedToken: Boolean,
+    hasUnsavedTokenInput: Boolean,
+    credentialNotice: BuildBranchCredentialNotice?,
+    credentialActionError: String?,
     busy: Boolean,
     onRepositoryChanged: (String) -> Unit,
     onTitleChanged: (String) -> Unit,
     onObjectiveChanged: (String) -> Unit,
     onOutputFileNameChanged: (String) -> Unit,
     onTokenChanged: (String) -> Unit,
+    onSaveToken: () -> Unit,
+    onForgetSavedToken: () -> Unit,
     onCreateTask: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -297,6 +320,11 @@ private fun BuildBranchInputSection(
                 value = token,
                 onValueChange = onTokenChanged,
                 label = { Text(stringResource(R.string.bbranch_token_label)) },
+                placeholder = if (hasSavedToken && token.isBlank()) {
+                    { Text(stringResource(R.string.bbranch_credential_token_input_placeholder)) }
+                } else {
+                    null
+                },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 supportingText = { Text(stringResource(R.string.bbranch_token_help)) },
@@ -304,6 +332,37 @@ private fun BuildBranchInputSection(
                     .fillMaxWidth()
                     .testTag("bbranch_token_field"),
             )
+            CredentialLifecycleControls(
+                token = token,
+                credentialStatus = credentialStatus,
+                credentialStatusMessage = credentialStatusMessage,
+                hasSavedToken = hasSavedToken,
+                hasUnsavedTokenInput = hasUnsavedTokenInput,
+                busy = busy,
+                tagPrefix = "bbranch",
+                onSaveToken = onSaveToken,
+                onForgetSavedToken = onForgetSavedToken,
+            )
+            credentialNotice?.let { notice ->
+                val text = when (notice) {
+                    BuildBranchCredentialNotice.TOKEN_SAVED -> stringResource(R.string.bbranch_credential_notice_saved)
+                    BuildBranchCredentialNotice.TOKEN_REMOVED -> stringResource(R.string.bbranch_credential_notice_removed)
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("bbranch_credential_notice"),
+                )
+            }
+            credentialActionError?.let { error ->
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("bbranch_credential_error"),
+                )
+            }
             Button(
                 onClick = onCreateTask,
                 enabled = !busy,

@@ -216,4 +216,48 @@ class BBranchGitHubClientTest {
         assertTrue(failure is IllegalStateException)
         assertTrue(transport.requests.isEmpty())
     }
+
+    @Test
+    fun `awaits loading credential persistence before issuing request`() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val store = object : SecureTokenStore {
+            override suspend fun read(): TokenReadResult {
+                gate.await()
+                return TokenReadResult.Present("ghp_loaded_after_gate")
+            }
+
+            override suspend fun write(token: String) = TokenWriteResult.Saved
+            override suspend fun delete() = TokenDeleteResult.Deleted
+        }
+        val tokenSource = PersistentGitHubTokenSource(store)
+        val transport = StubTransport(
+            mapOf(
+                "/repos/acme/widgets" to """{"default_branch":"main"}""",
+                "/repos/acme/widgets/git/ref/heads/main" to """{"object":{"sha":"abc123"}}""",
+            ),
+        )
+        val client = BBranchGitHubClient(
+            tokenSource = tokenSource,
+            httpClient = OkHttpClient.Builder().addInterceptor(transport).build(),
+            baseUrl = "https://api.github.com",
+            dispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+        )
+        gate.complete(Unit)
+
+        val info = client.readRepository(repository)
+        assertEquals("main", info.defaultBranch)
+        assertEquals("Bearer ghp_loaded_after_gate", transport.requests.first().header("Authorization"))
+    }
+
+    @Test
+    fun `reports HTTP 401 as authentication failure`() = runTest {
+        val transport = StubTransport(emptyMap(), mapOf("/repos/acme/widgets" to 401))
+
+        val failure = runCatching { client(transport).readRepository(repository) }.exceptionOrNull()
+
+        assertTrue(failure is GitHubProviderException)
+        val providerFailure = failure as GitHubProviderException
+        assertEquals(401, providerFailure.statusCode)
+        assertTrue(providerFailure.isAuthenticationFailure)
+    }
 }

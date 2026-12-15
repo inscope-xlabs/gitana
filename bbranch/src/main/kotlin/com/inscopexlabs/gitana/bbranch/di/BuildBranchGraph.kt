@@ -4,8 +4,11 @@ import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubClient
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
+import com.inscopexlabs.gitana.bbranch.github.FileSecureTokenStore
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
-import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.PersistentGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.SecureTokenStore
 import com.inscopexlabs.gitana.bbranch.delivery.EffectiveDiffChecker
 import com.inscopexlabs.gitana.bbranch.delivery.GitDataCommitter
 import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
@@ -49,7 +52,10 @@ import com.inscopexlabs.gitana.bbranch.v31.workflow.PatternSecretScanner
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchRecovery
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -79,12 +85,30 @@ class BuildBranchGraph(
     private val clipboardReader: BuildBranchClipboardReader = AndroidBuildBranchClipboardReader(context),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     v31Adapters: V31Adapters? = null,
+    secureTokenStore: SecureTokenStore? = null,
 ) {
 
     private val appContext: Context = context.applicationContext
+    private val graphScope = CoroutineScope(SupervisorJob() + dispatcher)
 
-    /** The token holder that the provider adapter and the ViewModel share. */
-    val tokenSource: GitHubTokenSource = InMemoryGitHubTokenSource()
+    private val tokenStore: SecureTokenStore = secureTokenStore ?: FileSecureTokenStore(
+        rootDirectory = File(appContext.noBackupFilesDir, "bbranch"),
+        dispatcher = dispatcher,
+    )
+
+    private val persistentTokenSource = PersistentGitHubTokenSource(store = tokenStore)
+
+    /** The token holder that the provider adapter and the ViewModels share. */
+    val tokenSource: GitHubTokenSource = persistentTokenSource
+
+    /** Explicit lifecycle controller for the persisted GitHub credential. */
+    val credentialPersistence: CredentialPersistence = persistentTokenSource
+
+    init {
+        graphScope.launch {
+            credentialPersistence.load()
+        }
+    }
 
     private val gitHub: BBranchGitHubPort = BBranchGitHubClient(
         tokenSource = tokenSource,
@@ -225,6 +249,7 @@ class BuildBranchGraph(
         tokenSource = tokenSource,
         clipboard = clipboard,
         draftStore = drafts,
+        credentialPersistence = credentialPersistence,
     )
 
     /**
@@ -251,5 +276,6 @@ class BuildBranchGraph(
         diffChecker = diffChecker,
         patchAdmission = patchAdmissionService,
         patchApplication = patchApplicationService,
+        credentialPersistence = credentialPersistence,
     )
 }

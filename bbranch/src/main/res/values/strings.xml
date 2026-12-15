@@ -8,7 +8,7 @@
     <string name="bbranch_objective_label">Objective</string>
     <string name="bbranch_output_filename_label">Expected output file</string>
     <string name="bbranch_token_label">GitHub token</string>
-    <string name="bbranch_token_help">Kept in memory only. It is never written to disk, to a task file or to the agent prompt.</string>
+    <string name="bbranch_token_help">Used in memory for this session. Tap Save token to store it encrypted with Android Keystore on this device, or leave it unsaved for this session only. Never written to drafts, task files, or prompts.</string>
 
     <!-- Actions -->
     <string name="bbranch_create_task">Create task</string>
@@ -42,7 +42,7 @@
     <string name="bbranch_state_loading">Loading the Build Branch task…</string>
     <string name="bbranch_state_empty">No Build Branch task yet. Enter a repository and an objective, then create the task.</string>
     <string name="bbranch_state_error_heading">The last operation failed</string>
-    <string name="bbranch_notice_restored">This is the task as it was saved. Enter the token again, then refresh to check it against GitHub.</string>
+    <string name="bbranch_notice_restored">This is the task as it was saved. Enter a GitHub token (or wait for your saved token to load), then refresh to check it against GitHub.</string>
     <string name="bbranch_notice_created">The task branch is ready. Copy the agent instructions and give them to an external agent.</string>
     <string name="bbranch_notice_copied">The agent instructions were copied to the clipboard.</string>
     <string name="bbranch_notice_refreshed">The task output directory was read again.</string>
@@ -79,15 +79,42 @@
     <string name="bbranch_setup_step_review">Review</string>
 
     <string name="bbranch_setup_repository_help">The repository the task runs in, as owner/name.</string>
-    <string name="bbranch_setup_token_help">The token is kept in memory only. It is never written to the device, to a draft or to the prompt.</string>
+    <string name="bbranch_setup_token_help">Kept in memory for this session unless you choose Save token to encrypt it on this device with Android Keystore. Never written to drafts, logs, or agent prompts.</string>
     <string name="bbranch_setup_test_connection">Test connection</string>
     <string name="bbranch_setup_token_missing">No token yet. Paste one to check the repository.</string>
-    <string name="bbranch_setup_last_repository">The last repository is remembered. The token is not.</string>
+    <string name="bbranch_setup_token_ready_hint">Saved GitHub token is ready. Tap Test connection to verify repository access.</string>
+    <string name="bbranch_setup_token_loading_hint">Loading saved GitHub token…</string>
+    <string name="bbranch_setup_last_repository">The last repository is remembered. Saving the GitHub token is optional and requires an explicit tap below.</string>
     <string name="bbranch_setup_repository_history_open">Repository history</string>
     <string name="bbranch_setup_repository_history_title">Previous repositories</string>
     <string name="bbranch_setup_repository_history_empty">No repository has been used yet.</string>
     <string name="bbranch_setup_repository_history_delete">Remove from the history</string>
     <string name="bbranch_setup_repository_history_help">Pick a repository to fill the field, or type a new one above.</string>
+    <string name="bbranch_setup_repository_history_retry">Retry loading history</string>
+    <string name="bbranch_setup_repository_history_corrupt_title">Repository history could not be read</string>
+    <string name="bbranch_setup_repository_history_corrupt_body">The saved history file was malformed and the original bytes were preserved on the device. Selecting or saving a repository will repair it.</string>
+    <string name="bbranch_setup_repository_history_unsupported_title">Repository history uses a newer format</string>
+    <string name="bbranch_setup_repository_history_unsupported_body">The saved history file uses a newer schema version than this build supports. The original file was preserved on the device.</string>
+    <string name="bbranch_setup_repository_history_io_title">Repository history is temporarily unavailable</string>
+
+    <!-- Keystore credential persistence (ADD-004) -->
+    <string name="bbranch_credential_status_loading">Loading saved GitHub token…</string>
+    <string name="bbranch_credential_status_none">No saved GitHub token</string>
+    <string name="bbranch_credential_status_saved">Saved GitHub token on device (encrypted)</string>
+    <string name="bbranch_credential_status_unreadable">Saved token could not be decrypted. Paste a new token to replace it, or remove it.</string>
+    <string name="bbranch_credential_status_rejected">GitHub rejected the token (HTTP 401). Paste a replacement token and save it, or remove the saved token.</string>
+    <string name="bbranch_credential_status_saving">Encrypting and saving token…</string>
+    <string name="bbranch_credential_status_deleting">Removing saved token…</string>
+    <string name="bbranch_credential_unsaved_hint">Unsaved replacement token entered for this session. Tap Replace saved token to update device storage.</string>
+    <string name="bbranch_credential_save">Save token</string>
+    <string name="bbranch_credential_replace">Replace saved token</string>
+    <string name="bbranch_credential_forget">Remove saved token</string>
+    <string name="bbranch_credential_token_input_placeholder">Saved on device (enter new token to replace)</string>
+    <string name="bbranch_credential_forget_title">Remove saved GitHub token?</string>
+    <string name="bbranch_credential_forget_body">This removes the encrypted GitHub token and its Android Keystore key from this device. It does not revoke a personal access token on GitHub — revoke tokens you no longer use in your GitHub developer settings.</string>
+    <string name="bbranch_credential_forget_confirm">Remove saved token</string>
+    <string name="bbranch_credential_notice_saved">GitHub token encrypted and saved on this device.</string>
+    <string name="bbranch_credential_notice_removed">Saved GitHub token removed from this device. Revoke it in GitHub settings if it should no longer have access.</string>
 
     <string name="bbranch_setup_title_label">Title of the task</string>
     <string name="bbranch_setup_objective_label">What should the agent achieve?</string>

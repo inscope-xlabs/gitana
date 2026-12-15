@@ -3,9 +3,20 @@ package com.inscopexlabs.gitana.bbranch.ui
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchRecovery
 import com.inscopexlabs.gitana.bbranch.storage.InMemoryTaskRecordStore
 import androidx.lifecycle.SavedStateHandle
+import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
+import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubFileEntry
+import com.inscopexlabs.gitana.bbranch.github.GitHubProviderException
+import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.NoOpCredentialPersistence
+import com.inscopexlabs.gitana.bbranch.github.PersistentGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.SecureTokenStore
+import com.inscopexlabs.gitana.bbranch.github.TokenDeleteResult
+import com.inscopexlabs.gitana.bbranch.github.TokenReadResult
+import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
+import com.inscopexlabs.gitana.bbranch.model.BuildBranchErrorCode
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchLifecycle
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchNotice
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchUiState
@@ -13,6 +24,7 @@ import com.inscopexlabs.gitana.bbranch.storage.InMemoryArtifactStore
 import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
 import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -53,7 +65,44 @@ class BuildBranchViewModelTest {
 
     private val records = InMemoryTaskRecordStore()
 
-    private fun TestScope.newViewModel(clipboard: (String) -> Boolean = { true }): BuildBranchViewModel {
+    private class FakeSecureTokenStore : SecureTokenStore {
+        var readGate: CompletableDeferred<Unit>? = null
+        var readResult: TokenReadResult = TokenReadResult.Absent
+        var writeResult: TokenWriteResult = TokenWriteResult.Saved
+        var deleteResult: TokenDeleteResult = TokenDeleteResult.Deleted
+        var writeCount: Int = 0
+        var deleteCount: Int = 0
+        var savedToken: String? = null
+
+        override suspend fun read(): TokenReadResult {
+            readGate?.await()
+            return readResult
+        }
+
+        override suspend fun write(token: String): TokenWriteResult {
+            writeCount += 1
+            if (writeResult is TokenWriteResult.Saved) {
+                savedToken = token
+                readResult = TokenReadResult.Present(token)
+            }
+            return writeResult
+        }
+
+        override suspend fun delete(): TokenDeleteResult {
+            deleteCount += 1
+            if (deleteResult is TokenDeleteResult.Deleted) {
+                savedToken = null
+                readResult = TokenReadResult.Absent
+            }
+            return deleteResult
+        }
+    }
+
+    private fun TestScope.newViewModel(
+        tokenSource: GitHubTokenSource = this@BuildBranchViewModelTest.tokenSource,
+        credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
+        clipboard: (String) -> Boolean = { true },
+    ): BuildBranchViewModel {
         val coordinator = BuildBranchCoordinator(
             gitHub = provider,
             artifacts = artifacts,
@@ -70,6 +119,7 @@ class BuildBranchViewModelTest {
             coordinator = coordinator,
             tokenSource = tokenSource,
             clipboard = { text -> clipboard(text) },
+            credentialPersistence = credentialPersistence,
         )
     }
 
@@ -308,5 +358,95 @@ class BuildBranchViewModelTest {
 
         assertEquals("acme/widgets", restored.form.value.repository)
         assertEquals("Describe the project", restored.form.value.title)
+    }
+
+    @Test
+    fun `restoreTask awaits loading credential so saved token omits missing token notice`() = runTest {
+        val initial = newViewModel()
+        collectStates(initial)
+        fillForm(initial)
+        initial.createTask()
+        advanceUntilIdle()
+
+        val gate = CompletableDeferred<Unit>()
+        val store = FakeSecureTokenStore().apply {
+            readGate = gate
+            savedToken = "ghp_persisted"
+            readResult = TokenReadResult.Present("ghp_persisted")
+        }
+        val persistentSource = PersistentGitHubTokenSource(store)
+        val restarted = newViewModel(
+            tokenSource = persistentSource,
+            credentialPersistence = persistentSource,
+        )
+        collectStates(restarted)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        val state = restarted.uiState.value as BuildBranchUiState.Success
+        assertEquals(null, state.view.notice)
+        assertEquals("ghp_persisted", persistentSource.currentToken())
+        assertEquals(CredentialStatus.SAVED_AVAILABLE, restarted.credentialStatus.value)
+    }
+
+    @Test
+    fun `saveToken and forgetSavedToken persist and clear credential cleanly`() = runTest {
+        val store = FakeSecureTokenStore()
+        val persistentSource = PersistentGitHubTokenSource(store)
+        val viewModel = newViewModel(
+            tokenSource = persistentSource,
+            credentialPersistence = persistentSource,
+        )
+        collectStates(viewModel)
+        advanceUntilIdle()
+
+        viewModel.onTokenChanged("ghp_build_branch_secret")
+        assertEquals(0, store.writeCount)
+        assertTrue(viewModel.hasUnsavedTokenInput.value)
+
+        viewModel.saveToken()
+        advanceUntilIdle()
+        assertEquals(1, store.writeCount)
+        assertEquals("ghp_build_branch_secret", store.savedToken)
+        assertEquals("", viewModel.token.value)
+        assertFalse(viewModel.hasUnsavedTokenInput.value)
+        assertEquals(BuildBranchCredentialNotice.TOKEN_SAVED, viewModel.credentialNotice.value)
+        assertEquals(CredentialStatus.SAVED_AVAILABLE, viewModel.credentialStatus.value)
+
+        viewModel.forgetSavedToken()
+        advanceUntilIdle()
+        assertEquals(1, store.deleteCount)
+        assertEquals(null, store.savedToken)
+        assertEquals(null, persistentSource.currentToken())
+        assertEquals(BuildBranchCredentialNotice.TOKEN_REMOVED, viewModel.credentialNotice.value)
+        assertEquals(CredentialStatus.NO_SAVED_TOKEN, viewModel.credentialStatus.value)
+    }
+
+    @Test
+    fun `http 401 reports AUTHENTICATION_FAILED and marks saved credential rejected`() = runTest {
+        val store = FakeSecureTokenStore().apply {
+            savedToken = "ghp_expired"
+            readResult = TokenReadResult.Present("ghp_expired")
+        }
+        val persistentSource = PersistentGitHubTokenSource(store)
+        val viewModel = newViewModel(
+            tokenSource = persistentSource,
+            credentialPersistence = persistentSource,
+        )
+        collectStates(viewModel)
+        advanceUntilIdle()
+
+        fillForm(viewModel)
+        provider.failure = GitHubProviderException(401, "Bad credentials")
+        viewModel.createTask()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertTrue(state is BuildBranchUiState.Error)
+        assertEquals(BuildBranchErrorCode.AUTHENTICATION_FAILED, (state as BuildBranchUiState.Error).failure.code)
+        assertEquals(CredentialStatus.REJECTED_BY_GITHUB, viewModel.credentialStatus.value)
+        assertTrue(viewModel.hasSavedToken.value)
+        assertEquals(0, store.deleteCount)
     }
 }

@@ -39,6 +39,21 @@ data class BuildBranchFailure(
                 message,
             )
 
+        /** The provider rejected the GitHub credential (for example HTTP 401). */
+        fun authenticationError(
+            operation: String,
+            message: String,
+            correlationId: String,
+        ): BuildBranchFailure =
+            BuildBranchFailure(
+                BuildBranchErrorCode.AUTHENTICATION_FAILED,
+                COMPONENT,
+                operation,
+                false,
+                correlationId,
+                message,
+            )
+
         /**
          * The provider answered with a failure status.
          *
@@ -158,6 +173,9 @@ data class BuildBranchFailure(
 enum class BuildBranchErrorCode {
     /** The operator input was rejected before anything was sent to the provider. */
     INVALID_INPUT,
+
+    /** The provider rejected the GitHub credential (for example HTTP 401). */
+    AUTHENTICATION_FAILED,
 
     /** The provider answered with a failure status. */
     PROVIDER_ERROR,

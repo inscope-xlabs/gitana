@@ -96,6 +96,7 @@ patches as delivered. See ADD-002.
 ### PIR-010: Token and recovery
 The token is held in memory only, so work needing GitHub waits for the operator.
 **Closes when:** pending operations are shown as awaiting a credential and resume correctly.
+**Verification note (2026-12-15):** Keystore-backed credential persistence (`P4.0` / `ADD-004`: `FileSecureTokenStore` + `PersistentGitHubTokenSource`) implemented and verified in unit/Robolectric tests (`PersistentGitHubTokenSourceTest`, `BuildBranchGraphPersistenceTest`, `BuildBranchViewModelTest`, `TaskSetupViewModelTest`). Remains `Open` until `P4.2` implements credential-aware task parking/resume across restarts and `P4.0` physical-device checks complete.
 
 ### PIR-011: Broker not proven
 The v3.1 addendum records (V31-OI-03, 8 December 2026) that the broker is not deployed. Current state not checked.

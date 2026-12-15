@@ -29,8 +29,14 @@ import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchInputMethod
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchMetadata
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchRejection
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
+import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
+import com.inscopexlabs.gitana.bbranch.github.GitHubProviderException
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.NoOpCredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.RepositoryAccess
+import com.inscopexlabs.gitana.bbranch.github.TokenDeleteResult
+import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
@@ -50,6 +56,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -108,6 +115,12 @@ enum class SetupNotice {
 
     /** An authorized patch was atomically committed and verified on the task branch. */
     PATCH_APPLIED,
+
+    /** The GitHub token was encrypted and saved on the device. */
+    TOKEN_SAVED,
+
+    /** The saved GitHub token and its Keystore key were removed from the device. */
+    TOKEN_REMOVED,
 }
 
 /**
@@ -157,6 +170,12 @@ data class TaskSetupUiState(
     val drafts: List<DraftSummary> = emptyList(),
     val templates: List<TaskTemplate> = emptyList(),
     val repositoryHistory: List<RepositoryHistoryEntry> = emptyList(),
+    val repositoryHistoryStatus: RepositoryHistoryStatus = RepositoryHistoryStatus.EMPTY,
+    val repositoryHistoryErrorMessage: String? = null,
+    val credentialStatus: CredentialStatus = CredentialStatus.NO_SAVED_TOKEN,
+    val credentialStatusMessage: String? = null,
+    val hasSavedToken: Boolean = false,
+    val hasUnsavedTokenInput: Boolean = false,
     val access: RepositoryAccess? = null,
     val busy: Boolean = false,
     val notice: SetupNotice? = null,
@@ -227,6 +246,7 @@ class TaskSetupViewModel(
         journal = InMemoryOperationJournal(),
         clock = clock,
     ),
+    private val credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TaskSetupUiState())
@@ -248,11 +268,11 @@ class TaskSetupViewModel(
     private val _token = MutableStateFlow("")
 
     /**
-     * The GitHub token of the operator.
+     * The GitHub token typed into the current session field.
      *
-     * The token is held in this dedicated stream and in the token source of the provider
-     * adapter. It is never written into a draft, never persisted and never part of
-     * [uiState] (spec v3, section 8.7).
+     * Held in this dedicated stream and in [tokenSource] (in memory only until the operator
+     * explicitly chooses Save token). It is never written into a draft and never part of
+     * [uiState] (ADD-004).
      */
     val token: StateFlow<String> = _token.asStateFlow()
 
@@ -267,6 +287,25 @@ class TaskSetupViewModel(
                         report(SetupFailure("DRAFT_NOT_SAVED", "The draft could not be saved: " + failure.message))
                     }
             }
+        }
+        viewModelScope.launch {
+            combine(
+                credentialPersistence.status,
+                credentialPersistence.statusMessage,
+                credentialPersistence.hasSavedToken,
+            ) { status, message, hasSaved ->
+                Triple(status, message, hasSaved)
+            }.collect { (status, message, hasSaved) ->
+                _state.value = _state.value.copy(
+                    credentialStatus = status,
+                    credentialStatusMessage = message,
+                    hasSavedToken = hasSaved,
+                )
+                recompute()
+            }
+        }
+        viewModelScope.launch {
+            credentialPersistence.load()
         }
     }
 
@@ -286,12 +325,12 @@ class TaskSetupViewModel(
             }
             val existing = draftId?.let { id -> draftStore.load(id) }
             val base = existing ?: newDraft()
+            val historySnapshot = loadRepositoryHistorySnapshot()
             // A new task starts with the repository the operator used last, so that the
-            // first step of the wizard is already filled for the common case. The token
-            // is never remembered (spec v3, section 8.7), so the field stays freely
-            // editable and a resumed draft is never overwritten.
+            // first step of the wizard is already filled for the common case. Saved tokens
+            // remain encrypted until unlocked in memory and are never pre-filled into inputs.
             val draft = if (existing == null && base.repository.isBlank()) {
-                lastUsedRepository()?.let { base.copy(repository = it) } ?: base
+                historySnapshot.entries.firstOrNull()?.repository?.let { base.copy(repository = it) } ?: base
             } else {
                 base
             }
@@ -311,7 +350,7 @@ class TaskSetupViewModel(
             savedStateHandle[KEY_STEP] = step.wireName
             // Everything that belongs to the task that was open before is dropped, so a new
             // draft never shows the branch, the delivery or the state of another task.
-            _state.value = current.copy(
+            _state.value = _state.value.copy(
                 draft = draft,
                 step = step,
                 issues = emptyList(),
@@ -332,18 +371,91 @@ class TaskSetupViewModel(
                 loaded = true,
                 notice = SetupNotice.DRAFT_SAVED,
                 failure = null,
+                repositoryHistory = historySnapshot.entries,
+                repositoryHistoryStatus = historySnapshot.status,
+                repositoryHistoryErrorMessage = historySnapshot.errorMessage,
             )
-            refreshLists()
+            refreshLists(includeHistory = false)
             recompute()
             saves.trySend(draft)
         }
     }
 
-    /** Records the GitHub token of the operator. The token is never persisted. */
+    /** Records the GitHub token in memory for the current session without writing it to disk. */
     fun onTokenChanged(value: String) {
         _token.value = value
         tokenSource.setToken(value)
+        _state.value = _state.value.copy(hasUnsavedTokenInput = value.isNotBlank())
         recompute()
+    }
+
+    /** Explicitly encrypts and persists the active token into Keystore-backed storage. */
+    fun saveToken() {
+        viewModelScope.launch {
+            when (val result = credentialPersistence.saveCurrent()) {
+                is TokenWriteResult.Saved -> {
+                    _token.value = ""
+                    _state.value = _state.value.copy(
+                        notice = SetupNotice.TOKEN_SAVED,
+                        failure = null,
+                        hasUnsavedTokenInput = false,
+                    )
+                }
+
+                is TokenWriteResult.Failed -> {
+                    report(
+                        SetupFailure(
+                            code = "CREDENTIAL_NOT_SAVED",
+                            message = result.message,
+                            retryable = !result.keyUnavailable,
+                        ),
+                    )
+                }
+            }
+            recompute()
+        }
+    }
+
+    /** Removes the local encrypted token and its Keystore key, and clears memory. */
+    fun forgetSavedToken() {
+        viewModelScope.launch {
+            when (val result = credentialPersistence.forget()) {
+                is TokenDeleteResult.Deleted -> {
+                    _token.value = ""
+                    tokenSource.setToken("")
+                    _state.value = _state.value.copy(
+                        notice = SetupNotice.TOKEN_REMOVED,
+                        failure = null,
+                        hasUnsavedTokenInput = false,
+                        uploadedBy = "",
+                        access = null,
+                    )
+                }
+
+                is TokenDeleteResult.Failed -> {
+                    report(
+                        SetupFailure(
+                            code = "CREDENTIAL_NOT_DELETED",
+                            message = result.message,
+                            retryable = true,
+                        ),
+                    )
+                }
+            }
+            recompute()
+        }
+    }
+
+    /** Re-reads repository history and updates explicit history status/warnings. */
+    fun reloadHistory() {
+        viewModelScope.launch {
+            val snapshot = loadRepositoryHistorySnapshot()
+            _state.value = _state.value.copy(
+                repositoryHistory = snapshot.entries,
+                repositoryHistoryStatus = snapshot.status,
+                repositoryHistoryErrorMessage = snapshot.errorMessage,
+            )
+        }
     }
 
     /** Records the repository the operator typed, in the owner/name form. */
@@ -671,15 +783,49 @@ class TaskSetupViewModel(
         }
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, failure = null)
+            credentialPersistence.awaitLoaded()
+            if (credentialPersistence.status.value == CredentialStatus.LOADING &&
+                tokenSource.currentToken().isNullOrBlank()
+            ) {
+                _state.value = _state.value.copy(busy = false)
+                report(
+                    SetupFailure(
+                        code = "CREDENTIAL_LOADING",
+                        message = "Saved GitHub credential is still loading. Try again in a moment.",
+                        retryable = true,
+                    ),
+                )
+                recompute()
+                return@launch
+            }
             val access = runCatching { gitHub.checkAccess(RepositoryRef(reference.first, reference.second)) }
-            val identity = runCatching { gitHub.readAuthenticatedUser() }.getOrDefault("")
+            val exception = access.exceptionOrNull()
+            val authFailure = exception?.let(::findAuthenticationFailure)
+            if (authFailure != null) {
+                credentialPersistence.markRejectedByGitHub(authFailure.message)
+            }
+            val identity = if (access.isSuccess) {
+                credentialPersistence.clearRejectedState()
+                runCatching { gitHub.readAuthenticatedUser() }.getOrDefault("")
+            } else {
+                ""
+            }
             _state.value = _state.value.copy(
                 busy = false,
                 uploadedBy = identity,
                 access = access.getOrNull(),
                 notice = if (access.isSuccess) SetupNotice.CONNECTION_CHECKED else null,
-                failure = access.exceptionOrNull()?.let { failure ->
-                    SetupFailure("CONNECTION_FAILED", "The repository could not be reached: " + failure.message)
+                failure = when {
+                    authFailure != null -> SetupFailure(
+                        code = "GITHUB_AUTH_FAILED",
+                        message = authFailure.message,
+                        retryable = false,
+                    )
+                    exception != null -> SetupFailure(
+                        code = "CONNECTION_FAILED",
+                        message = "The repository could not be reached: " + exception.message,
+                    )
+                    else -> null
                 },
             )
             recompute()
@@ -693,11 +839,20 @@ class TaskSetupViewModel(
      * problems are shown on the step that owns them.
      */
     fun publish() {
-        val draft = _state.value.draft
+        val state = _state.value
+        val draft = state.draft
         val contract = currentContract()
         val issues = validator.validate(contract)
         if (issues.isNotEmpty()) {
-            _state.value = _state.value.copy(issues = TaskSetupValidation.issues(draft, _token.value.isNotBlank(), issues))
+            _state.value = state.copy(
+                issues = TaskSetupValidation.issues(
+                    draft = draft,
+                    hasToken = effectiveHasToken(),
+                    contractIssues = issues,
+                    credentialStatus = state.credentialStatus,
+                    hasUnsavedTokenInput = state.hasUnsavedTokenInput,
+                ),
+            )
             report(SetupFailure("CONTRACT_INVALID", "The contract still has problems. They are shown on their step."))
             return
         }
@@ -738,12 +893,19 @@ class TaskSetupViewModel(
      */
     fun provision() {
         val worker = provisioner ?: return
-        val draft = _state.value.draft
+        val state = _state.value
+        val draft = state.draft
         val contract = currentContract()
         val issues = validator.validate(contract)
         if (issues.isNotEmpty()) {
-            _state.value = _state.value.copy(
-                issues = TaskSetupValidation.issues(draft, _token.value.isNotBlank(), issues),
+            _state.value = state.copy(
+                issues = TaskSetupValidation.issues(
+                    draft = draft,
+                    hasToken = effectiveHasToken(),
+                    contractIssues = issues,
+                    credentialStatus = state.credentialStatus,
+                    hasUnsavedTokenInput = state.hasUnsavedTokenInput,
+                ),
             )
             report(SetupFailure("CONTRACT_INVALID", "The contract still has problems. They are shown on their step."))
             return
@@ -753,19 +915,20 @@ class TaskSetupViewModel(
             val inputs = draft.inputs.associate { input -> input.path to input.content }
             runCatching { worker.provision(contract, inputs) }
                 .onSuccess { task ->
+                    credentialPersistence.clearRejectedState()
                     _state.value = _state.value.copy(
                         busy = false,
                         provisioned = task,
                         notice = SetupNotice.TASK_PROVISIONED,
                     )
+                    recompute()
                 }
                 .onFailure { failure ->
                     _state.value = _state.value.copy(busy = false)
-                    report(
-                        SetupFailure(
-                            "TASK_NOT_PROVISIONED",
-                            "The task branch could not be provisioned: " + failure.message,
-                        ),
+                    reportProviderFailure(
+                        fallbackCode = "TASK_NOT_PROVISIONED",
+                        fallbackPrefix = "The task branch could not be provisioned: ",
+                        failure = failure,
                     )
                 }
         }
@@ -926,6 +1089,7 @@ class TaskSetupViewModel(
                     operationId = "commit-" + contract.task.taskId + "-" + deliveryDigest(),
                 )
             }.onSuccess { result ->
+                credentialPersistence.clearRejectedState()
                 _state.value = _state.value.copy(
                     busy = false,
                     commitSha = result.sha,
@@ -939,11 +1103,10 @@ class TaskSetupViewModel(
                 )
             }.onFailure { failure ->
                 _state.value = _state.value.copy(busy = false)
-                report(
-                    SetupFailure(
-                        "DELIVERY_NOT_COMMITTED",
-                        "The delivery could not be committed: " + failure.message,
-                    ),
+                reportProviderFailure(
+                    fallbackCode = "DELIVERY_NOT_COMMITTED",
+                    fallbackPrefix = "The delivery could not be committed: ",
+                    failure = failure,
                 )
             }
         }
@@ -1308,6 +1471,7 @@ class TaskSetupViewModel(
             runCatching {
                 gitHub.deleteBranch(RepositoryRef(repository[0], repository[1]), task.branch)
             }.onSuccess {
+                credentialPersistence.clearRejectedState()
                 _state.value = _state.value.copy(
                     busy = false,
                     taskState = _state.value.taskState.copy(repository = RepositoryState.BRANCH_DELETED),
@@ -1315,11 +1479,10 @@ class TaskSetupViewModel(
                 )
             }.onFailure { failure ->
                 _state.value = _state.value.copy(busy = false)
-                report(
-                    SetupFailure(
-                        "BRANCH_NOT_DELETED",
-                        "The task branch could not be deleted: " + failure.message,
-                    ),
+                reportProviderFailure(
+                    fallbackCode = "BRANCH_NOT_DELETED",
+                    fallbackPrefix = "The task branch could not be deleted: ",
+                    failure = failure,
                 )
             }
         }
@@ -1372,11 +1535,10 @@ class TaskSetupViewModel(
                 }
             }.onFailure { failure ->
                 _state.value = _state.value.copy(busy = false)
-                report(
-                    SetupFailure(
-                        "TIER_A_NOT_CHECKED",
-                        "The changes of the agent could not be checked: " + failure.message,
-                    ),
+                reportProviderFailure(
+                    fallbackCode = "TIER_A_NOT_CHECKED",
+                    fallbackPrefix = "The changes of the agent could not be checked: ",
+                    failure = failure,
                 )
             }
         }
@@ -1524,22 +1686,83 @@ class TaskSetupViewModel(
         recompute()
     }
 
+    private fun effectiveHasToken(): Boolean =
+        _token.value.isNotBlank() ||
+            !tokenSource.currentToken().isNullOrBlank() ||
+            _state.value.hasSavedToken
+
     private fun recompute() {
         val state = _state.value
         val contract = currentContract()
         val contractIssues = validator.validate(contract)
         _state.value = state.copy(
-            issues = TaskSetupValidation.issues(state.draft, _token.value.isNotBlank(), contractIssues),
+            issues = TaskSetupValidation.issues(
+                draft = state.draft,
+                hasToken = effectiveHasToken(),
+                contractIssues = contractIssues,
+                credentialStatus = state.credentialStatus,
+                hasUnsavedTokenInput = state.hasUnsavedTokenInput,
+            ),
         )
     }
 
-    private suspend fun refreshLists() {
+    private suspend fun refreshLists(includeHistory: Boolean = true) {
         val drafts = runCatching { draftStore.list() }.getOrDefault(emptyList())
         val templates = runCatching { templateStore.list() }.getOrDefault(emptyList())
-        val history = repositoryHistory
-            ?.let { store -> runCatching { store.list() }.getOrDefault(emptyList()) }
-            ?: emptyList()
-        _state.value = _state.value.copy(drafts = drafts, templates = templates, repositoryHistory = history)
+        if (includeHistory) {
+            val historySnapshot = loadRepositoryHistorySnapshot()
+            _state.value = _state.value.copy(
+                drafts = drafts,
+                templates = templates,
+                repositoryHistory = historySnapshot.entries,
+                repositoryHistoryStatus = historySnapshot.status,
+                repositoryHistoryErrorMessage = historySnapshot.errorMessage,
+            )
+        } else {
+            _state.value = _state.value.copy(drafts = drafts, templates = templates)
+        }
+    }
+
+    private data class RepositoryHistorySnapshot(
+        val entries: List<RepositoryHistoryEntry>,
+        val status: RepositoryHistoryStatus,
+        val errorMessage: String?,
+    )
+
+    private suspend fun loadRepositoryHistorySnapshot(): RepositoryHistorySnapshot {
+        val store = repositoryHistory
+            ?: return RepositoryHistorySnapshot(emptyList(), RepositoryHistoryStatus.EMPTY, null)
+        return when (val result = store.load()) {
+            is RepositoryHistoryLoad.Success -> RepositoryHistorySnapshot(
+                entries = result.entries,
+                status = if (result.entries.isEmpty()) RepositoryHistoryStatus.EMPTY else RepositoryHistoryStatus.OK,
+                errorMessage = null,
+            )
+
+            is RepositoryHistoryLoad.NotFound -> RepositoryHistorySnapshot(
+                entries = emptyList(),
+                status = RepositoryHistoryStatus.EMPTY,
+                errorMessage = null,
+            )
+
+            is RepositoryHistoryLoad.Corrupt -> RepositoryHistorySnapshot(
+                entries = emptyList(),
+                status = RepositoryHistoryStatus.CORRUPT,
+                errorMessage = result.message,
+            )
+
+            is RepositoryHistoryLoad.UnsupportedVersion -> RepositoryHistorySnapshot(
+                entries = emptyList(),
+                status = RepositoryHistoryStatus.UNSUPPORTED,
+                errorMessage = result.message,
+            )
+
+            is RepositoryHistoryLoad.IoError -> RepositoryHistorySnapshot(
+                entries = emptyList(),
+                status = RepositoryHistoryStatus.IO_ERROR,
+                errorMessage = result.message,
+            )
+        }
     }
 
     /**
@@ -1563,12 +1786,37 @@ class TaskSetupViewModel(
         }
     }
 
-    /** The repository the operator used last, when the history holds one. */
-    private suspend fun lastUsedRepository(): String? =
-        repositoryHistory
-            ?.let { store -> runCatching { store.list() }.getOrNull() }
-            ?.firstOrNull()
-            ?.repository
+    private fun reportProviderFailure(
+        fallbackCode: String,
+        fallbackPrefix: String,
+        failure: Throwable,
+    ) {
+        val authFailure = findAuthenticationFailure(failure)
+        if (authFailure != null) {
+            credentialPersistence.markRejectedByGitHub(authFailure.message)
+            recompute()
+            report(
+                SetupFailure(
+                    code = "GITHUB_AUTH_FAILED",
+                    message = authFailure.message,
+                    retryable = false,
+                ),
+            )
+        } else {
+            report(SetupFailure(fallbackCode, fallbackPrefix + failure.message))
+        }
+    }
+
+    private fun findAuthenticationFailure(throwable: Throwable): GitHubProviderException? {
+        var current: Throwable? = throwable
+        while (current != null) {
+            if (current is GitHubProviderException && current.isAuthenticationFailure) {
+                return current
+            }
+            current = current.cause
+        }
+        return null
+    }
 
     private fun report(failure: SetupFailure) {
         _state.value = _state.value.copy(failure = failure)

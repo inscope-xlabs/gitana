@@ -75,6 +75,7 @@ specification file is not edited in place while the pilot runs; approved addenda
   - Standard: S2 before Phase 7.  
   - Depends on: P0.3 (threat model) and AUTH for the new package.
 - **Decision:** Approved  
+- **Implementation & verification status (2026-12-15):** `P4.0` Keystore-backed persistence (`FileSecureTokenStore`, `AndroidKeyStoreTokenKeyProvider`, `PersistentGitHubTokenSource`, Screen 1/Build Branch UI controls & CR-04 dialog, plus `design/threat-model.md`) implemented and verified in unit/Robolectric tests (`SecureTokenStoreTest`, `PersistentGitHubTokenSourceTest`, `BuildBranchGraphPersistenceTest`, `TaskSetupViewModelTest`, `BuildBranchViewModelTest`, `TaskSetupScreenTest`, `BuildBranchScreenTest`, `BBranchGitHubClientTest`); physical-device WP-3 upgrade/backup verification remains pending.
 - **Date:** 2026-12-12
 
 ### ADD-005: One contract class, BTC 1.3, typeId `gitana.buildbranch`

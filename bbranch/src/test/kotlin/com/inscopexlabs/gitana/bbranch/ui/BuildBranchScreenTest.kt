@@ -2,6 +2,7 @@ package com.inscopexlabs.gitana.bbranch.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -10,9 +11,17 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubFileEntry
+import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.NoOpCredentialPersistence
+import com.inscopexlabs.gitana.bbranch.github.PersistentGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.SecureTokenStore
+import com.inscopexlabs.gitana.bbranch.github.TokenDeleteResult
+import com.inscopexlabs.gitana.bbranch.github.TokenReadResult
+import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchUiState
 import com.inscopexlabs.gitana.bbranch.storage.InMemoryArtifactStore
 import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
@@ -24,6 +33,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -56,7 +66,26 @@ class BuildBranchScreenTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel(): BuildBranchViewModel {
+    private class FakeSecureStore : SecureTokenStore {
+        var savedToken: String? = null
+        override suspend fun read(): TokenReadResult =
+            savedToken?.let { TokenReadResult.Present(it) } ?: TokenReadResult.Absent
+
+        override suspend fun write(token: String): TokenWriteResult {
+            savedToken = token
+            return TokenWriteResult.Saved
+        }
+
+        override suspend fun delete(): TokenDeleteResult {
+            savedToken = null
+            return TokenDeleteResult.Deleted
+        }
+    }
+
+    private fun viewModel(
+        tokenSource: GitHubTokenSource = InMemoryGitHubTokenSource(),
+        credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
+    ): BuildBranchViewModel {
         val coordinator = BuildBranchCoordinator(
             gitHub = provider,
             artifacts = InMemoryArtifactStore(),
@@ -69,8 +98,9 @@ class BuildBranchScreenTest {
         return BuildBranchViewModel(
             savedStateHandle = SavedStateHandle(),
             coordinator = coordinator,
-            tokenSource = InMemoryGitHubTokenSource(),
+            tokenSource = tokenSource,
             clipboard = { true },
+            credentialPersistence = credentialPersistence,
         )
     }
 
@@ -140,5 +170,43 @@ class BuildBranchScreenTest {
         composeRule.waitForIdle()
 
         assertTrue(provider.branches.isEmpty())
+    }
+
+    @Test
+    fun `credential lifecycle controls allow explicit save, replacement hint, and CR-04 removal dialog`() {
+        val store = FakeSecureStore()
+        val persistentSource = PersistentGitHubTokenSource(store)
+        val viewModel = viewModel(
+            tokenSource = persistentSource,
+            credentialPersistence = persistentSource,
+        )
+        composeRule.setContent { BuildBranchScreen(viewModel = viewModel) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_token_field").performScrollTo().performTextInput("ghp_main_secret")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_save_token").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("ghp_main_secret", store.savedToken)
+        composeRule.onNodeWithTag("bbranch_credential_status").performScrollTo()
+            .assertTextContains("Saved GitHub token on device", substring = true)
+
+        composeRule.onNodeWithTag("bbranch_token_field").performScrollTo().performTextInput("ghp_unsaved_next")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_token_unsaved_hint").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("bbranch_forget_token").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_forget_token_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("does not revoke a personal access token on GitHub", substring = true)
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("bbranch_forget_token_confirm").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(null, store.savedToken)
+        composeRule.onNodeWithTag("bbranch_credential_status").performScrollTo()
+            .assertTextContains("No saved GitHub token", substring = true)
     }
 }

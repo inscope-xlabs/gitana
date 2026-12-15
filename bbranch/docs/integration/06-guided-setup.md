@@ -184,11 +184,13 @@ and need no string of the host application.
 | **the draft of the setup** | `filesDir/bbranch/drafts/<taskId>.json` |
 | **the published contract** | `filesDir/bbranch/contracts/<taskId>.json` |
 | **the template of the operator** | `filesDir/bbranch/templates/<templateId>.json` |
-| the GitHub token | nowhere: it is only in the memory of the process |
+| **the repository history** | `filesDir/bbranch/repositories/history.json` (`version = 1`) |
+| **the saved GitHub token (ADD-004, optional)** | `noBackupFilesDir/bbranch/credentials/github_token.enc` (AES-256-GCM ciphertext wrapped by non-exportable Android Keystore key; excluded from backups/transfers via `noBackupFilesDir`, `allowBackup="false"`, `backup_rules.xml`, and `data_extraction_rules.xml`) |
 
 The draft carries the repository, the title, the objective, the checklist, the declared
 files, the attached inputs and the answer about the agent. **It never carries the token**,
-because the model of the draft has no field for it.
+because the model of the draft has no field for it. Typing a token into the UI field updates
+memory only; writing to `github_token.enc` happens strictly on explicit user Save/Replace.
 
 ---
 

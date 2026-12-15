@@ -3,10 +3,19 @@ package com.inscopexlabs.gitana.bbranch.setup
 import androidx.lifecycle.SavedStateHandle
 import com.inscopexlabs.gitana.bbranch.contract.ContractIssueCode
 import com.inscopexlabs.gitana.bbranch.contract.Transport
+import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
+import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.GitHubProviderException
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.NoOpCredentialPersistence
+import com.inscopexlabs.gitana.bbranch.github.PersistentGitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.RepositoryAccess
+import com.inscopexlabs.gitana.bbranch.github.SecureTokenStore
+import com.inscopexlabs.gitana.bbranch.github.TokenDeleteResult
+import com.inscopexlabs.gitana.bbranch.github.TokenReadResult
+import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
@@ -15,16 +24,21 @@ import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 /**
  * Standard 2, Stage 5: the wizard is driven with fakes, so that the whole flow of the
@@ -50,11 +64,49 @@ class TaskSetupViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel() = TaskSetupViewModel(
-        savedStateHandle = SavedStateHandle(),
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private class FakeSecureStore : SecureTokenStore {
+        var readResult: TokenReadResult = TokenReadResult.Absent
+        var writeResult: TokenWriteResult = TokenWriteResult.Saved
+        var deleteResult: TokenDeleteResult = TokenDeleteResult.Deleted
+        var writeCount: Int = 0
+        var deleteCount: Int = 0
+        var savedToken: String? = null
+
+        override suspend fun read(): TokenReadResult = readResult
+
+        override suspend fun write(token: String): TokenWriteResult {
+            writeCount += 1
+            if (writeResult is TokenWriteResult.Saved) {
+                savedToken = token
+                readResult = TokenReadResult.Present(token)
+            }
+            return writeResult
+        }
+
+        override suspend fun delete(): TokenDeleteResult {
+            deleteCount += 1
+            if (deleteResult is TokenDeleteResult.Deleted) {
+                savedToken = null
+                readResult = TokenReadResult.Absent
+            }
+            return deleteResult
+        }
+    }
+
+    private fun viewModel(
+        savedStateHandle: SavedStateHandle = SavedStateHandle(),
+        historyStore: RepositoryHistoryStore? = null,
+        tokenSource: GitHubTokenSource = this.tokenSource,
+        credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
+    ) = TaskSetupViewModel(
+        savedStateHandle = savedStateHandle,
         draftStore = drafts,
         publishedStore = published,
         templateStore = templates,
+        repositoryHistory = historyStore,
         gitHub = provider,
         tokenSource = tokenSource,
         identity = identity,
@@ -65,6 +117,7 @@ class TaskSetupViewModelTest {
         ),
         clipboard = { true },
         share = { _, _ -> true },
+        credentialPersistence = credentialPersistence,
     )
 
     @Test
@@ -419,6 +472,136 @@ class TaskSetupViewModelTest {
         assertEquals(1, templates.list().size)
         assertEquals("My greeting", templates.list()[0].name)
         assertEquals("Add the greeting", templates.list()[0].title)
+    }
+
+    @Test
+    fun `corrupt and unsupported repository history surface explicit status and recover on reload`() = runTest {
+        val root = tempFolder.newFolder()
+        val historyDir = File(root, "repositories").apply { mkdirs() }
+        val historyFile = File(historyDir, "history.json")
+        historyFile.writeText("{malformed-json")
+        val historyStore = FileRepositoryHistoryStore(
+            rootDirectory = root,
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            clock = { 500L },
+        )
+
+        val vm = viewModel(historyStore = historyStore)
+        vm.start(null)
+        advanceUntilIdle()
+
+        assertEquals(RepositoryHistoryStatus.CORRUPT, vm.uiState.value.repositoryHistoryStatus)
+        assertNotNull(vm.uiState.value.repositoryHistoryErrorMessage)
+        assertTrue(vm.uiState.value.repositoryHistory.isEmpty())
+
+        historyFile.writeText("""{"version":42,"repositories":[{"repository":"acme/future","last_used_at_millis":1}]}""")
+        vm.reloadHistory()
+        advanceUntilIdle()
+
+        assertEquals(RepositoryHistoryStatus.UNSUPPORTED, vm.uiState.value.repositoryHistoryStatus)
+        assertNotNull(vm.uiState.value.repositoryHistoryErrorMessage)
+
+        historyStore.record("acme/repaired")
+        vm.reloadHistory()
+        advanceUntilIdle()
+
+        assertEquals(RepositoryHistoryStatus.OK, vm.uiState.value.repositoryHistoryStatus)
+        assertNull(vm.uiState.value.repositoryHistoryErrorMessage)
+        assertEquals(listOf("acme/repaired"), vm.uiState.value.repositoryHistory.map { it.repository })
+    }
+
+    @Test
+    fun `typed token stays memory only until saveToken and failed replace preserves prior saved token`() = runTest {
+        val store = FakeSecureStore()
+        val persistentSource = PersistentGitHubTokenSource(store)
+        val handle = SavedStateHandle()
+        val vm = viewModel(
+            savedStateHandle = handle,
+            tokenSource = persistentSource,
+            credentialPersistence = persistentSource,
+        )
+        vm.start(null)
+        advanceUntilIdle()
+
+        vm.onTokenChanged("ghp_session_only")
+        advanceUntilIdle()
+        assertEquals(0, store.writeCount)
+        assertEquals("ghp_session_only", persistentSource.currentToken())
+        assertTrue(vm.uiState.value.hasUnsavedTokenInput)
+        assertFalse(handle.keys().any { k -> handle.get<Any?>(k)?.toString()?.contains("ghp_session_only") == true })
+        assertFalse(vm.uiState.value.toString().contains("ghp_session_only"))
+
+        vm.saveToken()
+        advanceUntilIdle()
+        assertEquals(1, store.writeCount)
+        assertEquals("ghp_session_only", store.savedToken)
+        assertEquals("", vm.token.value)
+        assertFalse(vm.uiState.value.hasUnsavedTokenInput)
+        assertEquals(SetupNotice.TOKEN_SAVED, vm.uiState.value.notice)
+        assertEquals(CredentialStatus.SAVED_AVAILABLE, vm.uiState.value.credentialStatus)
+
+        vm.onTokenChanged("ghp_failed_replacement")
+        store.writeResult = TokenWriteResult.Failed("Keystore unavailable", keyUnavailable = true)
+        vm.saveToken()
+        advanceUntilIdle()
+
+        assertEquals("CREDENTIAL_NOT_SAVED", vm.uiState.value.failure?.code)
+        assertEquals("ghp_session_only", store.savedToken)
+        assertEquals(CredentialStatus.SAVED_AVAILABLE, vm.uiState.value.credentialStatus)
+        assertTrue(vm.uiState.value.hasSavedToken)
+    }
+
+    @Test
+    fun `forgetSavedToken removes persisted credential and clears token from memory`() = runTest {
+        val store = FakeSecureStore().apply {
+            savedToken = "ghp_existing_secret"
+            readResult = TokenReadResult.Present("ghp_existing_secret")
+        }
+        val persistentSource = PersistentGitHubTokenSource(store)
+        val vm = viewModel(
+            tokenSource = persistentSource,
+            credentialPersistence = persistentSource,
+        )
+        vm.start(null)
+        advanceUntilIdle()
+        assertEquals("ghp_existing_secret", persistentSource.currentToken())
+
+        vm.forgetSavedToken()
+        advanceUntilIdle()
+
+        assertEquals(1, store.deleteCount)
+        assertNull(store.savedToken)
+        assertNull(persistentSource.currentToken())
+        assertEquals(CredentialStatus.NO_SAVED_TOKEN, vm.uiState.value.credentialStatus)
+        assertFalse(vm.uiState.value.hasSavedToken)
+        assertEquals(SetupNotice.TOKEN_REMOVED, vm.uiState.value.notice)
+    }
+
+    @Test
+    fun `http 401 on testConnection reports GITHUB_AUTH_FAILED and marks credential rejected`() = runTest {
+        val store = FakeSecureStore().apply {
+            savedToken = "ghp_revoked"
+            readResult = TokenReadResult.Present("ghp_revoked")
+        }
+        val persistentSource = PersistentGitHubTokenSource(store)
+        provider.failure = GitHubProviderException(401, "Bad credentials")
+        val vm = viewModel(
+            tokenSource = persistentSource,
+            credentialPersistence = persistentSource,
+        )
+        vm.start(null)
+        advanceUntilIdle()
+        vm.onRepositoryChanged("acme/widgets")
+
+        vm.testConnection()
+        advanceUntilIdle()
+
+        assertEquals("GITHUB_AUTH_FAILED", vm.uiState.value.failure?.code)
+        assertFalse(vm.uiState.value.failure!!.retryable)
+        assertEquals(CredentialStatus.REJECTED_BY_GITHUB, vm.uiState.value.credentialStatus)
+        // Stored record is retained for explicit replacement/removal instead of silent deletion.
+        assertEquals(0, store.deleteCount)
+        assertTrue(vm.uiState.value.hasSavedToken)
     }
 }
 

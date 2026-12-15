@@ -407,12 +407,20 @@ class BuildBranchCoordinator(
     ): BuildBranchException = when (throwable) {
         is BuildBranchException -> throwable
         is GitHubProviderException -> BuildBranchException(
-            BuildBranchFailure.providerError(
-                operation,
-                throwable.message,
-                correlationId,
-                retryable = throwable.statusCode >= 500 || throwable.statusCode == 429,
-            ),
+            if (throwable.isAuthenticationFailure) {
+                BuildBranchFailure.authenticationError(
+                    operation,
+                    throwable.message,
+                    correlationId,
+                )
+            } else {
+                BuildBranchFailure.providerError(
+                    operation,
+                    throwable.message,
+                    correlationId,
+                    retryable = throwable.statusCode >= 500 || throwable.statusCode == 429,
+                )
+            },
         )
         is java.io.IOException -> BuildBranchException(
             BuildBranchFailure.networkError(operation, "The provider could not be reached.", correlationId),

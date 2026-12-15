@@ -2,6 +2,7 @@ package com.inscopexlabs.gitana.bbranch.setup
 
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.ContractIssue
+import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
 
 /**
  * One problem of the setup, as the wizard shows it.
@@ -38,16 +39,20 @@ object TaskSetupValidation {
      * The problems of the draft.
      *
      * @param draft the draft of the operator.
-     * @param hasToken true when a GitHub token is held in memory.
+     * @param hasToken true when a GitHub token is held in memory or saved.
      * @param contractIssues the problems that the validation of the contract found.
+     * @param credentialStatus current Keystore credential lifecycle status.
+     * @param hasUnsavedTokenInput true when the operator typed an unsaved replacement token.
      */
     fun issues(
         draft: TaskSetupDraft,
         hasToken: Boolean,
         contractIssues: List<ContractIssue>,
+        credentialStatus: CredentialStatus = CredentialStatus.NO_SAVED_TOKEN,
+        hasUnsavedTokenInput: Boolean = false,
     ): List<SetupIssue> {
         val issues = mutableListOf<SetupIssue>()
-        issues += repositoryIssues(draft, hasToken)
+        issues += repositoryIssues(draft, hasToken, credentialStatus, hasUnsavedTokenInput)
         issues += taskIssues(draft)
         issues += capabilityIssues(draft)
         issues += contractIssues.map { it.toSetupIssue() }
@@ -81,7 +86,12 @@ object TaskSetupValidation {
     private fun stepOfWireName(name: String?): SetupStep =
         SetupStep.entries.firstOrNull { it.wireName == name } ?: SetupStep.REVIEW
 
-    private fun repositoryIssues(draft: TaskSetupDraft, hasToken: Boolean): List<SetupIssue> {
+    private fun repositoryIssues(
+        draft: TaskSetupDraft,
+        hasToken: Boolean,
+        credentialStatus: CredentialStatus,
+        hasUnsavedTokenInput: Boolean,
+    ): List<SetupIssue> {
         val issues = mutableListOf<SetupIssue>()
         if (draft.repository.isBlank()) {
             issues += SetupIssue(
@@ -100,14 +110,40 @@ object TaskSetupValidation {
                 step = SetupStep.REPOSITORY,
             )
         }
-        if (!hasToken) {
-            issues += SetupIssue(
-                code = "TOKEN_MISSING",
-                field = "token",
-                message = "No GitHub token is set.",
-                fix = "Paste the token of the repository. It is kept in memory and never written to the device.",
-                step = SetupStep.REPOSITORY,
-            )
+        when {
+            credentialStatus == CredentialStatus.LOADING && !hasToken -> {
+                // Still reading encrypted storage on startup; avoid flashing a missing-token error.
+            }
+
+            credentialStatus == CredentialStatus.REJECTED_BY_GITHUB && !hasUnsavedTokenInput -> {
+                issues += SetupIssue(
+                    code = "TOKEN_REJECTED",
+                    field = "token",
+                    message = "GitHub rejected the credential (HTTP 401).",
+                    fix = "Paste a valid GitHub token and save it, or remove the saved token.",
+                    step = SetupStep.REPOSITORY,
+                )
+            }
+
+            !hasToken && credentialStatus == CredentialStatus.UNREADABLE -> {
+                issues += SetupIssue(
+                    code = "TOKEN_UNREADABLE",
+                    field = "token",
+                    message = "The saved GitHub token could not be decrypted.",
+                    fix = "Paste your GitHub token and save it to replace the unreadable credential, or remove the saved token.",
+                    step = SetupStep.REPOSITORY,
+                )
+            }
+
+            !hasToken -> {
+                issues += SetupIssue(
+                    code = "TOKEN_MISSING",
+                    field = "token",
+                    message = "No GitHub token is set.",
+                    fix = "Paste your GitHub token. It stays in memory for this session unless you choose Save token to encrypt it on this device.",
+                    step = SetupStep.REPOSITORY,
+                )
+            }
         }
         return issues
     }

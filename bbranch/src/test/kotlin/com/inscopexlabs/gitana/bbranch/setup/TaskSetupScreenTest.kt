@@ -1,27 +1,40 @@
 package com.inscopexlabs.gitana.bbranch.setup
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.NoOpCredentialPersistence
+import com.inscopexlabs.gitana.bbranch.github.PersistentGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.github.SecureTokenStore
+import com.inscopexlabs.gitana.bbranch.github.TokenDeleteResult
+import com.inscopexlabs.gitana.bbranch.github.TokenReadResult
+import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * Standard 2, Stage 5: the critical flow of the wizard is covered by a Compose UI test.
@@ -51,14 +64,39 @@ class TaskSetupScreenTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel() = TaskSetupViewModel(
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private class FakeSecureStore : SecureTokenStore {
+        var savedToken: String? = null
+        override suspend fun read(): TokenReadResult =
+            savedToken?.let { TokenReadResult.Present(it) } ?: TokenReadResult.Absent
+
+        override suspend fun write(token: String): TokenWriteResult {
+            savedToken = token
+            return TokenWriteResult.Saved
+        }
+
+        override suspend fun delete(): TokenDeleteResult {
+            savedToken = null
+            return TokenDeleteResult.Deleted
+        }
+    }
+
+    private fun viewModel(
+        historyStore: RepositoryHistoryStore? = null,
+        tokenSource: GitHubTokenSource = InMemoryGitHubTokenSource(),
+        credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
+    ) = TaskSetupViewModel(
         savedStateHandle = SavedStateHandle(),
         draftStore = drafts,
         publishedStore = published,
         templateStore = templates,
+        repositoryHistory = historyStore,
         gitHub = provider,
-        tokenSource = InMemoryGitHubTokenSource(),
+        tokenSource = tokenSource,
         identity = identity,
+        credentialPersistence = credentialPersistence,
     )
 
     @Test
@@ -126,5 +164,100 @@ class TaskSetupScreenTest {
 
         composeRule.onNodeWithTag("bbranch_setup_deliverable_path_0").performScrollTo().assertIsDisplayed()
         assertTrue(viewModel.uiState.value.draft.deliverables.size == 1)
+    }
+
+    @Test
+    fun `corrupt repository history renders inline warning and bottom sheet retry recovers`() {
+        val root = tempFolder.newFolder()
+        val historyDir = File(root, "repositories").apply { mkdirs() }
+        val historyFile = File(historyDir, "history.json")
+        historyFile.writeText("{corrupt")
+        val historyStore = FileRepositoryHistoryStore(
+            rootDirectory = root,
+            dispatcher = UnconfinedTestDispatcher(),
+        )
+        val viewModel = viewModel(historyStore = historyStore)
+
+        composeRule.setContent {
+            TaskSetupScreen(viewModel = viewModel)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_history_warning").performScrollTo().assertIsDisplayed()
+
+        // Open bottom sheet while corrupt and confirm sheet-level error + Retry affordance are shown.
+        composeRule.onNodeWithTag("bbranch_setup_repository_history").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_repository_history_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_repository_history_retry").assertExists()
+    }
+
+    @Test
+    fun `repaired repository history recovers via inline Retry button and displays recovered entry in sheet`() {
+        val root = tempFolder.newFolder()
+        val historyDir = File(root, "repositories").apply { mkdirs() }
+        val historyFile = File(historyDir, "history.json")
+        historyFile.writeText("{corrupt")
+        val historyStore = FileRepositoryHistoryStore(
+            rootDirectory = root,
+            dispatcher = UnconfinedTestDispatcher(),
+        )
+        val viewModel = viewModel(historyStore = historyStore)
+
+        composeRule.setContent {
+            TaskSetupScreen(viewModel = viewModel)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_history_warning").performScrollTo().assertIsDisplayed()
+
+        historyFile.writeText("""{"version":1,"repositories":[{"repository":"acme/recovered","last_used_at_millis":123}]}""")
+        composeRule.onNodeWithTag("bbranch_setup_history_retry").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_history_warning").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_setup_repository_history").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_repository_history_error").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_setup_repository_history_entry_acme/recovered").assertExists()
+    }
+
+    @Test
+    fun `credential lifecycle controls allow explicit save, keep field masked, and show CR-04 dialog on remove`() {
+        val store = FakeSecureStore()
+        val persistentSource = PersistentGitHubTokenSource(store)
+        val viewModel = viewModel(
+            tokenSource = persistentSource,
+            credentialPersistence = persistentSource,
+        )
+
+        composeRule.setContent {
+            TaskSetupScreen(viewModel = viewModel)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_token_field").performScrollTo().performTextInput("ghp_screen_secret")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_save_token").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("ghp_screen_secret", store.savedToken)
+        assertEquals("", viewModel.token.value)
+        composeRule.onNodeWithTag("bbranch_setup_credential_status").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_token_field").performScrollTo().performTextInput("ghp_replacement")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_token_unsaved_hint").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("bbranch_setup_forget_token").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_forget_token_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("does not revoke a personal access token on GitHub", substring = true)
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("bbranch_setup_forget_token_confirm").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(null, store.savedToken)
+        composeRule.onNodeWithTag("bbranch_setup_credential_status").performScrollTo()
+            .assertTextContains("No saved GitHub token", substring = true)
     }
 }

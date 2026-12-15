@@ -116,8 +116,8 @@ data class DraftInput(
  * The draft of a task, as the setup wizard collects it.
  *
  * The draft is saved on every change and it survives the closing of the app. It never
- * holds the GitHub token: a credential is never written to the storage of the app
- * (spec v3, section 8.7).
+ * holds the GitHub token: the credential is never stored inside drafts and is persisted
+ * only via the Keystore-backed encrypted credential store when saved (ADD-004).
  *
  * @property id the identity of the draft, which is also the task id of the task.
  * @property executionId the identity of this execution attempt.

@@ -21,7 +21,10 @@ import java.util.concurrent.TimeUnit
 class GitHubProviderException(
     val statusCode: Int,
     override val message: String,
-) : IOException(message)
+) : IOException(message) {
+    /** True when GitHub rejected the presented credential (HTTP 401 Unauthorized). */
+    val isAuthenticationFailure: Boolean get() = statusCode == 401
+}
 
 /**
  * The GitHub implementation of [BBranchGitHubPort].
@@ -436,25 +439,25 @@ class BBranchGitHubClient(
         )
     }
 
-    private fun get(path: String): String = execute(
+    private suspend fun get(path: String): String = execute(
         Request.Builder().url(baseUrl + path).get().build(),
     )
 
-    private fun post(path: String, body: JSONObject): String = execute(
+    private suspend fun post(path: String, body: JSONObject): String = execute(
         Request.Builder()
             .url(baseUrl + path)
             .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build(),
     )
 
-    private fun put(path: String, body: JSONObject): String = execute(
+    private suspend fun put(path: String, body: JSONObject): String = execute(
         Request.Builder()
             .url(baseUrl + path)
             .put(body.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build(),
     )
 
-    private fun delete(path: String): String = execute(
+    private suspend fun delete(path: String): String = execute(
         Request.Builder().url(baseUrl + path).delete().build(),
     )
 
@@ -465,9 +468,20 @@ class BBranchGitHubClient(
      * app is used; the operator identity is read with the credential of the operator, so
      * that the identity is proved by the provider and not by the app.
      */
-    private fun execute(request: Request, credential: String? = null): String {
-        val token = credential ?: tokenSource.currentToken()
-            ?: throw IllegalStateException("No GitHub token was set for the Build Branch task.")
+    private suspend fun execute(request: Request, credential: String? = null): String {
+        val token = if (credential != null) {
+            credential
+        } else {
+            val persistence = tokenSource as? CredentialPersistence
+            if (persistence != null && persistence.status.value == CredentialStatus.LOADING) {
+                persistence.awaitLoaded()
+                if (persistence.status.value == CredentialStatus.LOADING && tokenSource.currentToken() == null) {
+                    throw IllegalStateException("GitHub credential is still loading.")
+                }
+            }
+            tokenSource.currentToken()
+                ?: throw IllegalStateException("No GitHub token was set for the Build Branch task.")
+        }
         val authorized = request.newBuilder()
             .header("Authorization", "Bearer " + token)
             .header("Accept", "application/vnd.github+json")
@@ -476,10 +490,12 @@ class BBranchGitHubClient(
         httpClient.newCall(authorized).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw GitHubProviderException(
-                    response.code,
-                    "The repository provider answered with the status " + response.code + ".",
-                )
+                val message = if (response.code == 401) {
+                    "GitHub rejected the credential (HTTP 401). Replace or remove the saved token."
+                } else {
+                    "The repository provider answered with the status " + response.code + "."
+                }
+                throw GitHubProviderException(response.code, message)
             }
             return body
         }

@@ -155,10 +155,19 @@ fun TaskSetupScreen(
                 busy = state.busy,
                 issues = TaskSetupValidation.issuesIn(state.issues, SetupStep.REPOSITORY),
                 history = state.repositoryHistory,
+                historyStatus = state.repositoryHistoryStatus,
+                historyErrorMessage = state.repositoryHistoryErrorMessage,
+                credentialStatus = state.credentialStatus,
+                credentialStatusMessage = state.credentialStatusMessage,
+                hasSavedToken = state.hasSavedToken,
+                hasUnsavedTokenInput = state.hasUnsavedTokenInput,
                 onSelectHistory = viewModel::onRepositorySelected,
                 onDeleteHistory = viewModel::onHistoryEntryDeleted,
+                onReloadHistory = viewModel::reloadHistory,
                 onRepositoryChanged = viewModel::onRepositoryChanged,
                 onTokenChanged = viewModel::onTokenChanged,
+                onSaveToken = viewModel::saveToken,
+                onForgetSavedToken = viewModel::forgetSavedToken,
                 onTestConnection = viewModel::testConnection,
             )
 
@@ -332,6 +341,8 @@ private fun noticeText(notice: SetupNotice): String = when (notice) {
     SetupNotice.TIER_A_REFUSED -> stringResource(R.string.bbranch_setup_notice_tier_a_refused)
     SetupNotice.PATCH_ADMITTED -> stringResource(R.string.bbranch_setup_notice_patch_admitted)
     SetupNotice.PATCH_APPLIED -> stringResource(R.string.bbranch_setup_notice_patch_applied)
+    SetupNotice.TOKEN_SAVED -> stringResource(R.string.bbranch_credential_notice_saved)
+    SetupNotice.TOKEN_REMOVED -> stringResource(R.string.bbranch_credential_notice_removed)
 }
 
 /** Opens the address of the branch on the provider. */
