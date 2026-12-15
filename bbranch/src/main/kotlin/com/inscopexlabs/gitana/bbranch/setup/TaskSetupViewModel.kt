@@ -3,6 +3,15 @@ package com.inscopexlabs.gitana.bbranch.setup
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.inscopexlabs.gitana.bbranch.contract.Btc13Mapper
+import com.inscopexlabs.gitana.bbranch.contract.BuildBranchContract
+import com.inscopexlabs.gitana.bbranch.contract.ContractBlock
+import com.inscopexlabs.gitana.bbranch.contract.Json
+import com.inscopexlabs.gitana.bbranch.contract.asObject
+import com.inscopexlabs.gitana.bbranch.contract.obj
+import com.inscopexlabs.gitana.bbranch.contract.string
+import com.inscopexlabs.gitana.bbranch.v31.github.GitHubOperatorIdentityVerifier
+import java.time.Instant
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.ContractIssue
 import com.inscopexlabs.gitana.bbranch.contract.ContractValidator
@@ -858,13 +867,18 @@ class TaskSetupViewModel(
         }
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, failure = null)
+            val frozenJson = freezeAsBtc13(contract)
+            if (frozenJson == null) {
+                _state.value = _state.value.copy(busy = false)
+                return@launch
+            }
             val published = PublishedContract(
                 taskId = draft.id,
                 repository = draft.repository.trim(),
                 branch = contract.repository.branch,
                 title = draft.title.trim(),
-                contractJson = contract.canonicalJson(),
-                digest = contract.digest(),
+                contractJson = frozenJson,
+                digest = BuildTaskContract.digestOf(frozenJson),
                 publishedAtMillis = clock(),
             )
             runCatching { publishedStore.save(published) }
@@ -1662,12 +1676,89 @@ class TaskSetupViewModel(
     fun currentContract(): BuildTaskContract {
         val state = _state.value
         val draft = state.draft
-        return TaskSetupContractBuilder.build(
+        val built = TaskSetupContractBuilder.build(
             draft = draft,
             executionId = draft.executionId,
             branch = "bbranch/" + draft.id,
             baseRevision = state.access?.headSha.orEmpty(),
         )
+        // A task that was frozen as BTC 1.3 keeps the stored bytes and their digest (CON-7).
+        val frozen = state.published
+            ?.takeIf { it.taskId == draft.id && it.digest == draft.publishedDigest }
+            ?.contractJson
+            ?.takeIf { isBtc13(it) }
+            ?: return built
+        val base = runCatching { Json.parse(frozen).asObject()?.obj("repository")?.string("base_sha") }.getOrNull()
+        return built.copy(
+            contract = ContractBlock(version = "1.3"),
+            repository = if (base != null) built.repository.copy(baseRevision = base) else built.repository,
+            frozenJson = frozen,
+        )
+    }
+
+    private val GIT_SHA = Regex("^[0-9a-f]{40}([0-9a-f]{24})?$")
+
+    private fun isBtc13(text: String): Boolean =
+        runCatching { Json.parse(text).asObject()?.obj("contract")?.string("version") == "1.3" }
+            .getOrDefault(false)
+
+    /**
+     * Freezes [contract] as a BTC 1.3 document, or reports why it cannot be frozen.
+     *
+     * `created_by` is the operator that the token resolves to at the provider. Without a
+     * verified operator the freeze is refused and nothing is invented (design section 7).
+     */
+    private suspend fun freezeAsBtc13(contract: BuildTaskContract): String? {
+        val token = tokenSource.currentToken().orEmpty()
+        val operator = GitHubOperatorIdentityVerifier(gitHub).verify(token).getOrNull()
+        if (operator == null) {
+            report(
+                SetupFailure(
+                    "OPERATOR_NOT_VERIFIED",
+                    "The operator could not be verified with GitHub, so the contract is not frozen. Check the connection and try again.",
+                ),
+            )
+            return null
+        }
+        val base = if (GIT_SHA.matches(contract.repository.baseRevision)) {
+            contract.repository.baseRevision
+        } else {
+            // The base commit is part of the frozen document, so it is read now, not at provisioning.
+            val parts = contract.repository.repository.split("/")
+            val head = if (parts.size == 2) {
+                runCatching { gitHub.readRepository(RepositoryRef(parts[0], parts[1])).headSha }.getOrNull()
+            } else {
+                null
+            }
+            if (head == null || !GIT_SHA.matches(head)) {
+                report(
+                    SetupFailure(
+                        "BASE_NOT_RESOLVED",
+                        "The base commit of the repository could not be read, so the contract is not frozen. Check the connection and try again.",
+                    ),
+                )
+                return null
+            }
+            head
+        }
+        val frozenInput = contract.copy(repository = contract.repository.copy(baseRevision = base))
+        val draft = Btc13Mapper.toBtc13(frozenInput, operator.subject, Instant.ofEpochMilli(clock()))
+        val document = draft.document
+        if (document == null) {
+            report(SetupFailure("CONTRACT_NOT_PUBLISHED", draft.refusals.joinToString(" ")))
+            return null
+        }
+        val problems = BuildBranchContract.fromBtc13(document).validate()
+        if (problems.isNotEmpty()) {
+            report(
+                SetupFailure(
+                    "CONTRACT_INVALID",
+                    "The contract is not valid as BTC 1.3: " + problems.joinToString("; ") { it.field + " " + it.message },
+                ),
+            )
+            return null
+        }
+        return Json.write(document)
     }
 
     private fun newDraft(): TaskSetupDraft {

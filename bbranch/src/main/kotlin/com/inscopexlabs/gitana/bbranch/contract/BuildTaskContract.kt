@@ -230,10 +230,16 @@ data class BuildTaskContract(
     val contract: ContractBlock = ContractBlock(),
     val inputs: List<InputBlock> = emptyList(),
     val execution: ExecutionBlock = ExecutionBlock(),
+    val frozenJson: String? = null,
 ) {
 
-    /** The canonical serialization of the contract. */
-    fun canonicalJson(): String = Json.write(toJson())
+    /**
+     * The canonical serialization of the contract.
+     *
+     * A frozen task returns the BTC 1.3 bytes that were stored at the freeze, verbatim, so
+     * that the digest never depends on a rebuild (design P0.4 section 3, step 5).
+     */
+    fun canonicalJson(): String = frozenJson ?: Json.write(toJson())
 
     /** The digest of the canonical serialization of the contract. */
     fun digest(): String = digestOf(canonicalJson())
