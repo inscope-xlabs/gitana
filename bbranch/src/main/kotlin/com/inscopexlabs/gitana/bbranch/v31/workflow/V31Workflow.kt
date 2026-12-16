@@ -114,11 +114,17 @@ interface V31Workflow {
     /** Projects the records of a task into what the operator sees. */
     suspend fun view(taskId: String): V31TaskView
 
-    /** Freezes a task: checks the contract and the dossier, writes them, and records the baseline. */
+    /**
+     * Freezes a task: checks the contract and the dossier, writes them, and records the baseline.
+     *
+     * [token] is the credential of the operator who freezes. The contract must name the
+     * verified operator as `created_by`; otherwise nothing is frozen (design section 7, step 3).
+     */
     suspend fun freeze(
         repository: RepositoryRef,
         contractText: String,
         files: Map<String, ByteArray>,
+        token: String,
     ): V31ActionResult
 
     /** Cuts a response branch for an agent and records the issuance. Returns `response_id` in the data. */

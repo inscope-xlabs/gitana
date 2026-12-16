@@ -47,6 +47,8 @@ class V31WorkflowServiceTest {
     private val clean = V31SecretScan { SecretScanStatus.CLEAN }
     private val operator = OperatorIdentity.ofGithub("operator", "4242", "2026-12-09T09:00:00Z")
     private val token = "tok-operator"
+    private val creatorToken = "tok-creator"
+    private val creator = OperatorIdentity.ofGithub("octocat", "9876543", "2026-12-09T09:00:00Z")
 
     private class Rig(
         val port: InMemoryGitHubPort,
@@ -103,6 +105,7 @@ class V31WorkflowServiceTest {
             responseBranchProvisioner = ResponseBranchProvisioner(port),
             responseIntake = ResponseIntake(port, journal),
             signOffAuthority = signOff,
+            operatorVerifier = InMemoryOperatorIdentityVerifier(mapOf(creatorToken to creator, token to operator)),
             rebuildAuthority = null,
             transferExecutor = executor,
             deliveryManager = delivery,
@@ -114,7 +117,7 @@ class V31WorkflowServiceTest {
         return Rig(port, store, committer, service)
     }
 
-    private suspend fun Rig.freeze() = service.freeze(repository, V31Fixture.contractText(), V31Fixture.dossierContent())
+    private suspend fun Rig.freeze() = service.freeze(repository, V31Fixture.contractText(), V31Fixture.dossierContent(), creatorToken)
 
     private suspend fun Rig.issue() = service.issueResponse(repository, taskId, "claude-code-cli", V31Fixture.ASSIGNMENT_ID)
 
@@ -153,6 +156,23 @@ class V31WorkflowServiceTest {
                 V31.REPORTS_ROOT + "exit.yaml" to exitReport(responseId, base).toByteArray(Charsets.UTF_8),
             ),
         )
+    }
+
+    @Test
+    fun `a freeze by an operator who is not the creator named in the contract is refused`() = runBlocking {
+        val rig = rig()
+        val result = rig.service.freeze(repository, V31Fixture.contractText(), V31Fixture.dossierContent(), token)
+        assertFalse(result.ok)
+        assertTrue(result.messages.joinToString(), result.messages.joinToString().contains("verified operator"))
+        assertFalse(rig.service.view(taskId).frozen)
+    }
+
+    @Test
+    fun `a freeze with a token that cannot be verified is refused`() = runBlocking {
+        val rig = rig()
+        val result = rig.service.freeze(repository, V31Fixture.contractText(), V31Fixture.dossierContent(), "tok-unknown")
+        assertFalse(result.ok)
+        assertFalse(rig.service.view(taskId).frozen)
     }
 
     @Test
