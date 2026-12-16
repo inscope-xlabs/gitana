@@ -24,6 +24,26 @@ class AgentHandoffPromptBuilderTest {
     }
 
     @Test
+    fun `a required file keeps its description and every handoff names the agent instructions`() {
+        val valid = ContractFixtures.valid()
+        val contract = valid.copy(
+            delivery = valid.delivery.copy(
+                requiredArtifacts = valid.delivery.requiredArtifacts.map {
+                    it.copy(required = true, description = "The greeting program")
+                },
+            ),
+        )
+        val path = ".bbranch/tasks/task-abc123/AGENTS.md"
+
+        val git = AgentHandoffPromptBuilder.buildForGitAgent(contract)
+
+        assertTrue(git.contains("(required) — The greeting program"))
+        assertTrue(git.contains(path))
+        assertTrue(AgentHandoffPromptBuilder.buildForTextAgent(contract).contains(path))
+        assertTrue(AgentHandoffPromptBuilder.buildForPatchAgent(contract).contains(path))
+    }
+
+    @Test
     fun `the instructions of a text agent carry the envelope with the paths of the task`() {
         val contract = ContractFixtures.withThreeDeliverables()
 

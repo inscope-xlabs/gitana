@@ -38,6 +38,8 @@ condition therefore starts with a test that shows the problem.
 | PIR-020 | Patch delivery extension is still proposed, with approvals open | Low | Gap | Owner | Open |
 | PIR-021 | A dossier contract with a checkable invariant cannot be delivered | Medium | Gap | P6.2 | Open |
 | PIR-022 | Files collected or archived before P2.3 cannot be opened or verified | Medium | Defect | Owner | Open |
+| PIR-026 | Task sheet and Git handoff drop text for required files | Medium | Defect | Owner instruction 2026-12-16 | Open |
+| PIR-027 | Task branch carries no operating instructions for agents | Medium | Gap | Owner instruction 2026-12-16 | Open |
 
 ## Entries
 
@@ -183,3 +185,15 @@ write a 1.3 contract from the original flow or guided setup.
 **Viable path:** pass the verifier into the setup and provision paths and refuse freeze when it returns none.
 **Closes when:** every 1.3 writer sets `created_by` from the verified identity and a test shows freeze refused without it.
 **Progress (2026-12-15):** guided setup done in #117 (`OPERATOR_NOT_VERIFIED` test). The dossier flow now checks it too (#119): `V31Workflow.freeze` takes the operator token, verifies it, and refuses unless `contract.created_by` equals the verified subject. Closes when #119 is merged.
+
+### PIR-026: Task sheet and Git handoff drop text for required files
+An `if … else … + …` without parentheses in `TaskFileRenderer.renderTaskMarkdown` and
+`AgentHandoffPromptBuilder.buildForGitAgent` cut the table row (or the description) of every required file. Seen in
+`task-jqek3yqwyq`. `TASK.md` also left out the task description.
+**Closes when:** tests show the complete row and description, and pass in CI.
+
+### PIR-027: Task branch carries no operating instructions for agents
+In the test run of `task-jqek3yqwyq` the worker had no instructions on how to retrieve the base or build a patch.
+Provisioning now writes `.bbranch/tasks/<task-id>/AGENTS.md`, and each handoff links it. Still open: the handoff names
+inputs but does not carry their content or the base text, so a worker with no way to fetch can read neither.
+**Closes when:** a repeat run admits a patch from a restricted worker, or the owner accepts the gap.
