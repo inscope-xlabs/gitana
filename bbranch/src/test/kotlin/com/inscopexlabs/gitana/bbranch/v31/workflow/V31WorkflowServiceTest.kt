@@ -159,7 +159,7 @@ class V31WorkflowServiceTest {
     }
 
     @Test
-    fun `a freeze by an operator who is not the creator named in the contract is refused`() = runTest {
+    fun `a freeze by an operator who is not the creator named in the contract is refused`() = runBlocking {
         val rig = rig()
         val result = rig.service.freeze(repository, V31Fixture.contractText(), V31Fixture.dossierContent(), token)
         assertFalse(result.ok)
@@ -168,7 +168,7 @@ class V31WorkflowServiceTest {
     }
 
     @Test
-    fun `a freeze with a token that cannot be verified is refused`() = runTest {
+    fun `a freeze with a token that cannot be verified is refused`() = runBlocking {
         val rig = rig()
         val result = rig.service.freeze(repository, V31Fixture.contractText(), V31Fixture.dossierContent(), "tok-unknown")
         assertFalse(result.ok)
