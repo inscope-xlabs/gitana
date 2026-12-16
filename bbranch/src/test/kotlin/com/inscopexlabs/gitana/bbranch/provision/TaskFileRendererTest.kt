@@ -27,6 +27,29 @@ class TaskFileRendererTest {
     }
 
     @Test
+    fun `the row of a required file is complete`() {
+        val contract = ContractFixtures.valid()
+        val deliverable = contract.delivery.requiredArtifacts.first { it.required }
+
+        val sheet = TaskFileRenderer.renderTaskMarkdown(contract)
+
+        val row = sheet.lineSequence().first { it.startsWith("| `" + deliverable.path + "`") }
+        assertTrue(row.contains("| yes | " + deliverable.validation.joinToString(", ") + " | "))
+        assertTrue(row.endsWith((deliverable.maxBytes?.toString() ?: "") + " |"))
+    }
+
+    @Test
+    fun `the sheet carries the description and points to the agent instructions`() {
+        val valid = ContractFixtures.valid()
+        val contract = valid.copy(task = valid.task.copy(description = "Written for new contributors."))
+
+        val sheet = TaskFileRenderer.renderTaskMarkdown(contract)
+
+        assertTrue(sheet.contains("Written for new contributors."))
+        assertTrue(sheet.contains("**Read first:** `AGENTS.md`"))
+    }
+
+    @Test
     fun `the sheet of the task carries the digest of the contract`() {
         val contract = ContractFixtures.valid()
 

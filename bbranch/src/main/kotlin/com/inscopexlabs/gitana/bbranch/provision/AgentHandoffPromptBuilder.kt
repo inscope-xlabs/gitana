@@ -31,12 +31,35 @@ object AgentHandoffPromptBuilder {
     const val FILE_END: String = "--- END FILE "
 
     /**
+     * The pointer to the agent instructions on the task branch.
+     *
+     * @param ref the commit that holds the task files, or the task branch.
+     */
+    private fun readFirst(contract: BuildTaskContract, ref: String): List<String> {
+        val path = ".bbranch/tasks/" + contract.task.taskId + "/" + TaskFileRenderer.AGENTS_FILE_NAME
+        val repository = contract.repository.repository
+        return listOf(
+            "## Read this first",
+            "",
+            "Before you start, read `" + path + "` on the task branch.",
+            "",
+            "- Page: https://github.com/" + repository + "/blob/" + ref + "/" + path,
+            "- Raw text: https://raw.githubusercontent.com/" + repository + "/" + ref + "/" + path,
+            "",
+        )
+    }
+
+    /**
      * The instructions for an agent that runs git and pushes the files itself.
      */
-    fun buildForGitAgent(contract: BuildTaskContract): String {
+    fun buildForGitAgent(
+        contract: BuildTaskContract,
+        instructionsRef: String = contract.repository.branch,
+    ): String {
         val lines = mutableListOf<String>()
         lines += "# Build Branch task " + contract.task.taskId
         lines += ""
+        lines += readFirst(contract, instructionsRef)
         lines += "Do exactly what the objective below asks for, and nothing else."
         lines += ""
         lines += "## Objective"
@@ -60,7 +83,7 @@ object AgentHandoffPromptBuilder {
         lines += ""
         contract.delivery.requiredArtifacts.forEach { deliverable ->
             lines += "- `" + deliverable.path + "`" +
-                if (deliverable.required) " (required)" else " (optional)" +
+                (if (deliverable.required) " (required)" else " (optional)") +
                 if (deliverable.description.isNotBlank()) " — " + deliverable.description else ""
         }
         lines += ""
@@ -106,10 +129,14 @@ object AgentHandoffPromptBuilder {
      * The instructions carry the exact shape of the envelope, with the paths of this task
      * filled in, so that the answer can be parsed without a guess (addendum, stage 4).
      */
-    fun buildForTextAgent(contract: BuildTaskContract): String {
+    fun buildForTextAgent(
+        contract: BuildTaskContract,
+        instructionsRef: String = contract.repository.branch,
+    ): String {
         val lines = mutableListOf<String>()
         lines += "# Build Branch task " + contract.task.taskId
         lines += ""
+        lines += readFirst(contract, instructionsRef)
         lines += contract.task.objective
         lines += ""
         if (contract.task.description.isNotBlank()) {
@@ -183,10 +210,12 @@ object AgentHandoffPromptBuilder {
     fun buildForPatchAgent(
         contract: BuildTaskContract,
         baseCommitSha: String = contract.repository.baseRevision,
+        instructionsRef: String = contract.repository.branch,
     ): String {
         val lines = mutableListOf<String>()
         lines += "# Build Branch patch task " + contract.task.taskId
         lines += ""
+        lines += readFirst(contract, instructionsRef)
         lines += contract.task.objective
         lines += ""
         if (contract.task.description.isNotBlank()) {
@@ -266,23 +295,27 @@ object AgentHandoffPromptBuilder {
     ): String {
         val preferred = contract.delivery.transport.preferred
         val allowed = contract.delivery.transport.allowed
+        // The base revision of the contract predates the task files, so it cannot be linked.
+        val instructionsRef = baseCommitSha
+            .takeIf { it.isNotBlank() && it != contract.repository.baseRevision }
+            ?: contract.repository.branch
         return when {
             preferred == com.inscopexlabs.gitana.bbranch.contract.Transport.GIT_PUSH &&
                 com.inscopexlabs.gitana.bbranch.contract.Transport.GIT_PUSH in allowed ->
-                buildForGitAgent(contract)
+                buildForGitAgent(contract, instructionsRef)
 
             preferred == com.inscopexlabs.gitana.bbranch.contract.Transport.UNIFIED_DIFF_V1 &&
                 com.inscopexlabs.gitana.bbranch.contract.Transport.UNIFIED_DIFF_V1 in allowed ->
-                buildForPatchAgent(contract, baseCommitSha)
+                buildForPatchAgent(contract, baseCommitSha, instructionsRef)
 
             preferred == com.inscopexlabs.gitana.bbranch.contract.Transport.STRUCTURED_TEXT_V1 &&
                 com.inscopexlabs.gitana.bbranch.contract.Transport.STRUCTURED_TEXT_V1 in allowed ->
-                buildForTextAgent(contract)
+                buildForTextAgent(contract, instructionsRef)
 
             com.inscopexlabs.gitana.bbranch.contract.Transport.UNIFIED_DIFF_V1 in allowed ->
-                buildForPatchAgent(contract, baseCommitSha)
+                buildForPatchAgent(contract, baseCommitSha, instructionsRef)
 
-            else -> buildForTextAgent(contract)
+            else -> buildForTextAgent(contract, instructionsRef)
         }
     }
 }

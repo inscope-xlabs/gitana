@@ -46,6 +46,7 @@ class ContractProvisioner(
         files[taskDirectory + "/contract.json"] = TaskFileRenderer.renderContract(contract)
         files[taskDirectory + "/task.json"] = TaskFileRenderer.renderTaskJson(contract)
         files[taskDirectory + "/TASK.md"] = TaskFileRenderer.renderTaskMarkdown(contract)
+        files[taskDirectory + "/" + TaskFileRenderer.AGENTS_FILE_NAME] = TaskFileRenderer.renderAgentsMarkdown()
         contract.inputs.forEach { input ->
             val content = inputs[input.path] ?: return@forEach
             files[taskDirectory + "/inputs/" + input.path] = content

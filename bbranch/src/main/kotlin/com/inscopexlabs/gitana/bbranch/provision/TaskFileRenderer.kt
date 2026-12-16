@@ -16,6 +16,24 @@ import com.inscopexlabs.gitana.bbranch.contract.toJson
  */
 object TaskFileRenderer {
 
+    /** The name of the agent instructions in the task directory. */
+    const val AGENTS_FILE_NAME: String = "AGENTS.md"
+
+    /** The classpath resource that holds the agent instructions of every task branch. */
+    private const val AGENTS_RESOURCE = "bbranch-task-agents.md"
+
+    /**
+     * The operating instructions for the agent, the same for every task.
+     *
+     * The text holds no task value: the file is committed to the task branch, so it cannot
+     * name the commit that contains it. The handoff and the contract carry the values.
+     */
+    fun renderAgentsMarkdown(): String {
+        val stream = TaskFileRenderer::class.java.classLoader?.getResourceAsStream(AGENTS_RESOURCE)
+        checkNotNull(stream) { "The agent instructions are missing from the module resources." }
+        return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
+
     /**
      * The copy of the contract that is written on the branch.
      *
@@ -94,10 +112,18 @@ object TaskFileRenderer {
         lines += ""
         lines += "**Contract digest:** " + contract.digest()
         lines += ""
+        lines += "**Read first:** `" + AGENTS_FILE_NAME + "`, in the same folder as this file."
+        lines += ""
         lines += "## Objective"
         lines += ""
         lines += contract.task.objective
         lines += ""
+        if (contract.task.description.isNotBlank()) {
+            lines += "## Description"
+            lines += ""
+            lines += contract.task.description
+            lines += ""
+        }
         lines += "## Files to deliver"
         lines += ""
         lines += "| Path | Type | Required | Validator | Limit |"
@@ -105,7 +131,7 @@ object TaskFileRenderer {
         contract.delivery.requiredArtifacts.forEach { deliverable ->
             lines += "| `" + deliverable.path + "` | " +
                 (deliverable.mediaType ?: "") + " | " +
-                if (deliverable.required) "yes" else "no" + " | " +
+                (if (deliverable.required) "yes" else "no") + " | " +
                 deliverable.validation.joinToString(", ") + " | " +
                 (deliverable.maxBytes?.toString() ?: "") + " |"
         }

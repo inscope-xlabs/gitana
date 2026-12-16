@@ -81,6 +81,24 @@ class ContractProvisionerTest {
     }
 
     @Test
+    fun `the branch carries the agent instructions and the handoff links the commit that holds them`() = runTest {
+        val path = ".bbranch/tasks/task-abc123/AGENTS.md"
+
+        val task = provisioner().provision(ContractFixtures.valid())
+
+        assertTrue(task.writtenPaths.contains(path))
+        assertEquals(
+            TaskFileRenderer.renderAgentsMarkdown(),
+            provider.files.getValue("bbranch/task-abc123|" + path).toString(Charsets.UTF_8),
+        )
+        assertTrue(
+            task.prompt.contains(
+                "https://raw.githubusercontent.com/acme/widgets/" + task.branchHeadSha + "/" + path,
+            ),
+        )
+    }
+
+    @Test
     fun `the branch carries no fixed result path and no gitkeep`() = runTest {
         provisioner().provision(ContractFixtures.valid())
 
@@ -325,7 +343,7 @@ class ContractProvisionerTest {
         val resumedTask = secondRun.provision(contract)
 
         assertEquals(1, provider.calls.count { it == "createBranch" })
-        assertEquals(3, provider.calls.count { it == "writeFile" })
+        assertEquals(4, provider.calls.count { it == "writeFile" })
         assertTrue(resumedTask.branchHeadSha != intermediateHead)
         assertTrue(provider.files.containsKey("bbranch/task-abc123|.bbranch/tasks/task-abc123/TASK.md"))
         assertTrue(resumedJournal.isDone("provision-task-abc123-branch"))
