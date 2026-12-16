@@ -453,9 +453,10 @@ class V31GraphTest {
         val contract = """
             contract:
               name: "build-task"
-              version: "1.2"
+              version: "1.3"
               created_by: "github:9876543:operator"
               created_at: "2026-12-12T10:00:00Z"
+              profile: "dossier"
             task:
               task_id: "$taskId"
               title: "Implement $artifactPath"

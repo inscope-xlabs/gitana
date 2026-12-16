@@ -35,7 +35,7 @@ object V31 {
     const val CONTRACT_NAME: String = "build-task"
 
     /** The version of the contract that the v3.1 dossier flow writes. */
-    const val CONTRACT_VERSION: String = "1.2"
+    const val CONTRACT_VERSION: String = "1.3"
 
     /**
      * The paths that nobody may write to in a v3.1 task.

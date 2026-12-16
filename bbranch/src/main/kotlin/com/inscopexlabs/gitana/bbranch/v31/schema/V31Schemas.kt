@@ -13,6 +13,9 @@ object V31Schemas {
     /** The schema of the contract of a v3.1 task. */
     const val BTC_12: String = "btc-1.2-v3.1.schema.json"
 
+    /** The schema of BTC 1.3, which carries the dossier profile. */
+    const val BTC_13: String = "btc-1.3.schema.json"
+
     /** The schema of the context manifest of a dossier. */
     const val CONTEXT_MANIFEST: String = "context-manifest-v1.schema.json"
 
