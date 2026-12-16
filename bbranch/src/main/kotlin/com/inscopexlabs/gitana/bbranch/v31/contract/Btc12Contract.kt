@@ -57,6 +57,14 @@ class Btc12Contract(val document: JsonValue.Obj) {
         get() = sha256Hex(canonicalBytes)
 
     /** The identifier of the task. */
+    /** The version of the contract: `1.3` is current, `1.2` is legacy and opens read-only. */
+    val version: String?
+        get() = document.obj("contract")?.string("version")
+
+    /** The profile of a 1.3 contract; absent in a 1.2 contract. */
+    val profile: String?
+        get() = document.obj("contract")?.string("profile")
+
     val taskId: String?
         get() = document.obj("task")?.string("task_id")
 

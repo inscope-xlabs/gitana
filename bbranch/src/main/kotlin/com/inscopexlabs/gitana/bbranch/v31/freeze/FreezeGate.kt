@@ -132,10 +132,21 @@ object FreezeGate {
     }
 
     /** F1: the contract satisfies the schema and the cross field rules. */
-    private fun checkF1(input: FreezeInput): List<FreezeFailure> =
-        Btc12Validator.validate(input.contract).map { issue ->
+    private fun checkF1(input: FreezeInput): List<FreezeFailure> {
+        val failures = mutableListOf<FreezeFailure>()
+        if (input.contract.version != V31.CONTRACT_VERSION) {
+            // A 1.2 task opens read-only; a new freeze is written in the current version (P2.7).
+            failures += FreezeFailure(
+                F1,
+                "LEGACY_CONTRACT_VERSION",
+                "contract.version: Only BTC " + V31.CONTRACT_VERSION + " can be frozen; a task on an older version opens read-only.",
+            )
+        }
+        failures += Btc12Validator.validate(input.contract).map { issue ->
             FreezeFailure(F1, issue.code.name, issue.field + ": " + issue.message)
         }
+        return failures
+    }
 
     /** F2: the digests are computed and the identity of the tree is known. */
     private fun checkF2(input: FreezeInput): List<FreezeFailure> {

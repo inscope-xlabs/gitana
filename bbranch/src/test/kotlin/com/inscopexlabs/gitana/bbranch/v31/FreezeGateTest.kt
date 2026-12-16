@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.v31
 
 import com.inscopexlabs.gitana.bbranch.v31.contract.Btc12Contract
+import com.inscopexlabs.gitana.bbranch.v31.contract.Btc12Validator
 import com.inscopexlabs.gitana.bbranch.v31.dossier.ContextManifest
 import com.inscopexlabs.gitana.bbranch.v31.dossier.DossierTree
 import com.inscopexlabs.gitana.bbranch.v31.freeze.FreezeGate
@@ -53,7 +54,7 @@ class FreezeGateTest {
         assertEquals(V31Fixture.TASK_ID, baseline!!.taskId)
         assertEquals(V31Fixture.BRANCH, baseline.taskBranch)
         assertEquals(V31Fixture.BASE_SHA, baseline.baseSha)
-        assertEquals("1.2", baseline.contractSchemaVersion)
+        assertEquals("1.3", baseline.contractSchemaVersion)
         assertEquals("frozen", baseline.state)
         assertEquals(V31Fixture.FROZEN_AT, baseline.frozenAt)
         assertEquals(64, baseline.contractSha.length)
@@ -137,9 +138,30 @@ class FreezeGateTest {
 
     @Test
     fun `a contract that breaks the schema refuses the freeze`() {
-        val text = V31Fixture.contractText().replace("version: " + V31Fixture.QUOTE + "1.2" + V31Fixture.QUOTE, "version: " + V31Fixture.QUOTE + "1.3" + V31Fixture.QUOTE)
+        val text = V31Fixture.contractText().replace("version: " + V31Fixture.QUOTE + "1.3" + V31Fixture.QUOTE, "version: " + V31Fixture.QUOTE + "1.4" + V31Fixture.QUOTE)
         val outcome = FreezeGate.evaluate(inputOf(contract = Btc12Contract.parse(text)))
         assertTrue(gatesOf(outcome).contains("F1"))
         assertNull(outcome.baseline)
+    }
+
+    @Test
+    fun `a contract on the legacy version 1_2 still validates but cannot be frozen`() {
+        val legacy = V31Fixture.contractText()
+            .replace("version: " + V31Fixture.QUOTE + "1.3" + V31Fixture.QUOTE, "version: " + V31Fixture.QUOTE + "1.2" + V31Fixture.QUOTE)
+            .replace("  profile: " + V31Fixture.QUOTE + "dossier" + V31Fixture.QUOTE + "\n", "")
+        val contract = Btc12Contract.parse(legacy)
+
+        assertEquals(emptyList<Any>(), Btc12Validator.validate(contract))
+        val outcome = FreezeGate.evaluate(inputOf(contract = contract))
+        assertTrue(outcome.failures.any { it.code == "LEGACY_CONTRACT_VERSION" })
+        assertNull(outcome.baseline)
+    }
+
+    @Test
+    fun `a single_branch contract is refused by the dossier flow`() {
+        val text = V31Fixture.contractText()
+            .replace(V31Fixture.QUOTE + "dossier" + V31Fixture.QUOTE + "\ntask:", V31Fixture.QUOTE + "single_branch" + V31Fixture.QUOTE + "\ntask:")
+        val issues = Btc12Validator.validate(Btc12Contract.parse(text))
+        assertTrue(issues.any { it.field == "contract.profile" })
     }
 }

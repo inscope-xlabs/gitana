@@ -850,6 +850,18 @@ class TaskSetupViewModel(
     fun publish() {
         val state = _state.value
         val draft = state.draft
+        val frozenBefore = state.published?.takeIf { it.taskId == draft.id }
+        if (frozenBefore != null && !isBtc13(frozenBefore.contractJson)) {
+            // A task frozen before BTC 1.3 opens read-only. Continuing it needs a new revision
+            // that the operator confirms; nothing is converted or invented (CON-5).
+            report(
+                SetupFailure(
+                    "LEGACY_READ_ONLY",
+                    "This task was frozen before BTC 1.3 and opens read-only. Start a new task to continue the work.",
+                ),
+            )
+            return
+        }
         val contract = currentContract()
         val issues = validator.validate(contract)
         if (issues.isNotEmpty()) {

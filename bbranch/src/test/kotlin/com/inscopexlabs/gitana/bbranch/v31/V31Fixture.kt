@@ -76,9 +76,10 @@ object V31Fixture {
     fun contractText(): String = """
         contract:
           name: "build-task"
-          version: "1.2"
+          version: "1.3"
           created_by: "github:9876543:octocat"
           created_at: "2026-12-08T10:00:00Z"
+          profile: "dossier"
         task:
           task_id: "$TASK_ID"
           title: "Repair the delivery gate"

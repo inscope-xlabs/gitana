@@ -73,9 +73,18 @@ object Btc12Validator {
      *
      * @return the problems of the contract; an empty list means that the contract is valid.
      */
-    fun validate(contract: Btc12Contract, schema: CompiledSchema = V31Schemas.load(V31Schemas.BTC_12)): List<Btc12Issue> {
+    fun validate(contract: Btc12Contract, schema: CompiledSchema? = null): List<Btc12Issue> {
         val issues = mutableListOf<Btc12Issue>()
-        for (violation in schema.validate(contract.document)) {
+        val current = contract.version == "1.3"
+        val compiled = schema ?: V31Schemas.load(if (current) V31Schemas.BTC_13 else V31Schemas.BTC_12)
+        if (current && contract.profile != "dossier") {
+            issues += Btc12Issue(
+                Btc12IssueCode.SCHEMA_VIOLATION,
+                "contract.profile",
+                "The dossier flow takes only the dossier profile of BTC 1.3.",
+            )
+        }
+        for (violation in compiled.validate(contract.document)) {
             issues += Btc12Issue(Btc12IssueCode.SCHEMA_VIOLATION, violation.path, violation.message)
         }
         if (issues.any { it.code == Btc12IssueCode.SCHEMA_VIOLATION }) {

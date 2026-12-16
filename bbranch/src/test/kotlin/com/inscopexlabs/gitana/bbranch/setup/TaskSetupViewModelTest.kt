@@ -296,6 +296,33 @@ class TaskSetupViewModelTest {
     }
 
     @Test
+    fun `a task frozen before BTC 1_3 opens read-only and is not frozen again`() = runTest {
+        val legacy = com.inscopexlabs.gitana.bbranch.setup.PublishedContract(
+            taskId = "task-0000000001",
+            repository = "acme/widgets",
+            branch = "bbranch/task-0000000001",
+            title = "Old task",
+            contractJson = "{\"contract\":{\"name\":\"build-task\",\"version\":\"1.1\"}}",
+            digest = "0".repeat(64),
+            publishedAtMillis = 1L,
+        )
+        published.save(legacy)
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Add the greeting")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+
+        viewModel.publish()
+
+        assertEquals("LEGACY_READ_ONLY", viewModel.uiState.value.failure?.code)
+        assertEquals(legacy, published.load("task-0000000001"))
+    }
+
+    @Test
     fun `without a verified operator the contract is not frozen`() = runTest {
         provider.userFailure = IllegalStateException("The provider is unreachable.")
         val viewModel = viewModel()

@@ -22,7 +22,7 @@ class JsonSchemaTest {
 
     @Test
     fun `the contract of the fixture satisfies the normative schema`() {
-        val schema = V31Schemas.load(V31Schemas.BTC_12)
+        val schema = V31Schemas.load(V31Schemas.BTC_13)
         val violations = schema.validate(V31Fixture.contract().document)
         assertEquals(emptyList<String>(), violations.map { violation -> violation.toString() })
     }
