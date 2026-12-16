@@ -234,9 +234,9 @@ class V31GraphTest {
 
         assertTrue(graph.workflow.grantOperator("tok-operator", null).ok)
 
-        val freezeAlpha = graph.workflow.freeze(repoAlpha, dossierAlpha.contractText, dossierAlpha.files)
+        val freezeAlpha = graph.workflow.freeze(repoAlpha, dossierAlpha.contractText, dossierAlpha.files, "tok-operator")
         assertTrue(freezeAlpha.messages.joinToString(), freezeAlpha.ok)
-        val freezeBeta = graph.workflow.freeze(repoBeta, dossierBeta.contractText, dossierBeta.files)
+        val freezeBeta = graph.workflow.freeze(repoBeta, dossierBeta.contractText, dossierBeta.files, "tok-operator")
         assertTrue(freezeBeta.messages.joinToString(), freezeBeta.ok)
 
         val issueAlpha = graph.workflow.issueResponse(repoAlpha, taskAlpha, "claude-code-cli", assignmentAlpha)
@@ -336,7 +336,7 @@ class V31GraphTest {
         // Process run 1: bootstrap operator, freeze, issue, submit, and sign off without any connection check.
         val firstGraph = buildRealGraph(fake, journalDir, recordsDir, operatorsFile)
         assertTrue(firstGraph.workflow.grantOperator("tok-operator", null).ok)
-        assertTrue(firstGraph.workflow.freeze(repo, dossier.contractText, dossier.files).ok)
+        assertTrue(firstGraph.workflow.freeze(repo, dossier.contractText, dossier.files, "tok-operator").ok)
         val firstIssue = firstGraph.workflow.issueResponse(repo, taskId, "claude-code-cli", assignmentId)
         assertTrue(firstIssue.messages.joinToString(), firstIssue.ok)
         val firstResponseId = firstIssue.data.getValue("response_id")

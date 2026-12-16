@@ -128,7 +128,8 @@ class V31WorkflowService(
         repository: RepositoryRef,
         contractText: String,
         files: Map<String, ByteArray>,
-    ): V31ActionResult = actions.withLock { freezeUnlocked(repository, contractText, files) }
+        token: String,
+    ): V31ActionResult = actions.withLock { freezeUnlocked(repository, contractText, files, token) }
 
     override suspend fun issueResponse(
         repository: RepositoryRef,
@@ -226,6 +227,7 @@ class V31WorkflowService(
         repository: RepositoryRef,
         contractText: String,
         files: Map<String, ByteArray>,
+        token: String,
     ): V31ActionResult {
         val at = now()
         val build = DossierBuilder().build(contractText, files)
@@ -236,6 +238,17 @@ class V31WorkflowService(
             return V31ActionResult.refused("The contract could not be read: " + (error.message ?: "unknown error"))
         }
         val taskId = contract.taskId ?: return V31ActionResult.refused("The contract names no task.")
+        val verifier = operatorVerifier
+            ?: return V31ActionResult.refused("No verifier of operators is configured, so the task is not frozen.")
+        val operator = verifier.verify(token).getOrElse { error ->
+            return V31ActionResult.refused("The operator could not be verified: " + (error.message ?: "unknown error"))
+        }
+        if (contract.createdBy != operator.subject) {
+            return V31ActionResult.refused(
+                "The contract names " + (contract.createdBy ?: "no one") + " as its creator, but the verified operator is " +
+                    operator.subject + ". Nothing is frozen.",
+            )
+        }
         val contractRepo = contract.repositorySlug
         if (contractRepo != null && contractRepo != repository.fullName) {
             return V31ActionResult.refused(

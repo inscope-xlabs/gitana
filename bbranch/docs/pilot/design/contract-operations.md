@@ -18,10 +18,10 @@ against the code on `main` after #117 and #118; the test that covers it is named
 
 | | |
 |---|---|
-| Pre-conditions | The contract is on the current version (`V31.CONTRACT_VERSION`, 1.3) and passes the 1.3 schema, `contract.profile = dossier` and the cross-field rules of `Btc12Validator`. |
+| Pre-conditions | The token verifies to an operator and the contract's `created_by` is that operator's subject (`V31Workflow.freeze`, PIR-025). The contract is on the current version (`V31.CONTRACT_VERSION`, 1.3) and passes the 1.3 schema, `contract.profile = dossier` and the cross-field rules of `Btc12Validator`. |
 | Post-conditions | The baseline record names `contract_schema_version = 1.3`. |
-| Failure modes | `LEGACY_CONTRACT_VERSION`: the contract is on 1.2. `SCHEMA_VIOLATION` with field `contract.profile`: the profile is not `dossier`. Every other `Btc12IssueCode` as before. No baseline is written on any failure. |
-| Tests | `FreezeGateTest` (1.2 validates but cannot be frozen; `single_branch` refused; wrong version refused), `JsonSchemaTest`. |
+| Failure modes | Refused before the gates: no verifier configured, token not verified, `created_by` differs from the verified operator. `LEGACY_CONTRACT_VERSION`: the contract is on 1.2. `SCHEMA_VIOLATION` with field `contract.profile`: the profile is not `dossier`. Every other `Btc12IssueCode` as before. No baseline is written on any failure. |
+| Tests | `V31WorkflowServiceTest` (creator mismatch refused; unverifiable token refused), `FreezeGateTest` (1.2 validates but cannot be frozen; `single_branch` refused; wrong version refused), `JsonSchemaTest`. |
 
 ## 3. Read a task frozen before 1.3
 

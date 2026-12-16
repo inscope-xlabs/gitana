@@ -38,7 +38,7 @@ class V31ViewModelTest {
 
         override suspend fun view(taskId: String): V31TaskView = task
 
-        override suspend fun freeze(repository: RepositoryRef, contractText: String, files: Map<String, ByteArray>) =
+        override suspend fun freeze(repository: RepositoryRef, contractText: String, files: Map<String, ByteArray>, token: String) =
             record("freeze", answer)
 
         override suspend fun issueResponse(repository: RepositoryRef, taskId: String, agentId: String, assignmentId: String) =

@@ -66,8 +66,8 @@ class V31ViewModel(
     }
 
     /** Freezes the task from the contract and the dossier files that the operator prepared. */
-    fun freeze(contractText: String, files: Map<String, ByteArray>) =
-        act { workflow.freeze(repository, contractText, files) }
+    fun freeze(contractText: String, files: Map<String, ByteArray>, token: String) =
+        act { workflow.freeze(repository, contractText, files, token) }
 
     /** Issues a response to an agent. */
     fun issueResponse(agentId: String, assignmentId: String) =
