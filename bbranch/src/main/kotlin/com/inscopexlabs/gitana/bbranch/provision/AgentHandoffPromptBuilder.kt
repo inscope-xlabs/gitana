@@ -230,7 +230,13 @@ object AgentHandoffPromptBuilder {
         lines += "- Execution ID: " + contract.task.executionId
         lines += "- Repository: " + contract.repository.repository
         lines += "- Branch: " + contract.repository.branch
-        lines += "- Base commit SHA: " + baseCommitSha
+        lines += "- Patch base commit SHA (head of the task branch): " + baseCommitSha
+        val sourceSha = contract.repository.baseRevision
+        if (sourceSha.isNotBlank() && sourceSha != baseCommitSha) {
+            lines += "- Source commit SHA (`base_sha` in contract.json): " + sourceSha
+            lines += "- The two SHAs differ because the task files under `.bbranch/` were added after the source" +
+                " commit. This is expected. Build the patch on the patch base."
+        }
         lines += "- Contract digest: " + contract.digest()
         lines += "- Delivery transport: unified_diff_v1"
         lines += ""
@@ -255,7 +261,7 @@ object AgentHandoffPromptBuilder {
         lines += ""
         lines += "## Patch format and rules"
         lines += ""
-        lines += "1. Inspect the exact task branch and base commit SHA listed above using read-only repository access."
+        lines += "1. Inspect the exact task branch and patch base commit SHA listed above using read-only repository access."
         lines += "2. Do not attempt to push, commit, modify the repository, or request broader credentials."
         lines += "3. Produce one standard multi-file unified diff (`unified_diff_v1`) containing every intended file change."
         lines += "4. Use repository-relative paths with `a/` and `b/` prefixes for existing files."

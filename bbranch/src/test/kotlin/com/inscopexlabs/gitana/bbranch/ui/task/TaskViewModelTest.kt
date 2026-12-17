@@ -7,13 +7,16 @@ import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
 import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.Transport
+import com.inscopexlabs.gitana.bbranch.delivery.EffectiveDiffChecker
 import com.inscopexlabs.gitana.bbranch.delivery.GitDataCommitter
 import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAdmissionService
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchApplicationService
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchInputMethod
+import com.inscopexlabs.gitana.bbranch.github.ChangedFile
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
 import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
@@ -118,6 +121,14 @@ class TaskViewModelTest {
         archive = archive,
         patchAdmission = PatchAdmissionService(provider),
         patchApplication = PatchApplicationService(provider, InMemoryOperationJournal()),
+    )
+
+    private fun gitTaskViewModel(taskId: String): TaskViewModel = TaskViewModel(
+        taskId = taskId,
+        savedStateHandle = SavedStateHandle(),
+        provisionedTaskRepository = repo,
+        gitHub = provider,
+        diffChecker = EffectiveDiffChecker(provider),
     )
 
     @Test
@@ -351,6 +362,58 @@ class TaskViewModelTest {
         assertEquals(PatchDeliveryStatus.PATCH_REJECTED, vm2.uiState.value.taskState.patchStatus)
         assertEquals(DeliveryState.CHECKS_FAILED, vm2.uiState.value.taskState.delivery)
         assertEquals(Transport.UNIFIED_DIFF_V1, vm2.activeDeliveryTransport())
+    }
+
+    @Test
+    fun `unchecked pasted input survives a restart`() = runTest {
+        val textTask = provisionTask()
+        val first = taskViewModel(textTask)
+        advanceUntilIdle()
+        first.onDeliveryTextChanged("pasted but not checked")
+        advanceUntilIdle()
+
+        val second = taskViewModel(textTask)
+        advanceUntilIdle()
+        assertEquals("pasted but not checked", second.uiState.value.deliveryText)
+        assertEquals(DeliveryState.PENDING, second.uiState.value.taskState.delivery)
+
+        second.onPatchTextChanged("--- /dev/null", PatchInputMethod.PASTE)
+        advanceUntilIdle()
+
+        val third = taskViewModel(textTask)
+        advanceUntilIdle()
+        assertEquals("--- /dev/null", third.uiState.value.patchText)
+        assertNull(third.uiState.value.admittedPatch)
+        assertTrue(third.uiState.value.patchRejections.isEmpty())
+    }
+
+    @Test
+    fun `the branch check reports when the agent has pushed nothing`() = runTest {
+        val taskId = provisionTask(capability = AgentCapability.RUNS_GIT)
+        val vm = gitTaskViewModel(taskId)
+        advanceUntilIdle()
+
+        vm.refreshTierA()
+        advanceUntilIdle()
+
+        assertEquals("TIER_A_NO_CHANGES", vm.uiState.value.failure?.code)
+        assertFalse(provider.calls.contains("compareChanges"))
+    }
+
+    @Test
+    fun `the branch check judges what the agent pushed after provisioning`() = runTest {
+        val taskId = provisionTask(capability = AgentCapability.RUNS_GIT)
+        val vm = gitTaskViewModel(taskId)
+        advanceUntilIdle()
+        val task = vm.uiState.value.provisioned!!
+        provider.seedBranch(RepositoryRef("acme", "widgets"), task.branch, "agent-head")
+        provider.changesAnswer = listOf(ChangedFile("secrets/leak.txt", "added"))
+
+        vm.refreshTierA()
+        advanceUntilIdle()
+
+        assertEquals("TIER_A_VIOLATION", vm.uiState.value.failure?.code)
+        assertEquals(DeliveryState.CHECKS_FAILED, vm.uiState.value.taskState.delivery)
     }
 }
 

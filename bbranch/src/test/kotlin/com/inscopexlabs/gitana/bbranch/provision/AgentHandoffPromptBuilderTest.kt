@@ -120,4 +120,15 @@ class AgentHandoffPromptBuilderTest {
         assertTrue(prompt.contains("Tests actually performed") || prompt.contains("tests actually performed"))
         assertTrue(!prompt.contains("ghp_"))
     }
+
+    @Test
+    fun `a patch handoff tells the patch base apart from the source commit`() {
+        val contract = ContractFixtures.valid()
+        val head = "b".repeat(40)
+
+        val prompt = AgentHandoffPromptBuilder.buildForPatchAgent(contract, head)
+
+        assertTrue(prompt.contains("Patch base commit SHA (head of the task branch): " + head))
+        assertTrue(prompt.contains("`base_sha` in contract.json): " + contract.repository.baseRevision))
+    }
 }
