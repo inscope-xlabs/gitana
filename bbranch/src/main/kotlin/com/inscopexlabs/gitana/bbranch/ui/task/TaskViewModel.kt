@@ -398,6 +398,97 @@ class TaskViewModel(
         }
     }
 
+    /** Copies the frozen contract preview (or stored JSON) to the clipboard. */
+    fun copyContract() {
+        val text = _state.value.contractPreview
+            ?: _state.value.frozenContractJson
+            ?: return
+        val board = clipboard ?: return
+        if (board.copy(text)) {
+            setStateWithDerived(
+                _state.value.copy(
+                    notice = SetupNotice.INSTRUCTIONS_COPIED,
+                    failure = null,
+                ),
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "CONTRACT_NOT_COPIED",
+                    "The contract could not be copied to the clipboard.",
+                ),
+            )
+        }
+    }
+
+    /** Copies the structured-text delivery validation report to the clipboard. */
+    fun copyValidationReport() {
+        val outcome = _state.value.deliveryOutcome ?: return
+        val board = clipboard ?: return
+        if (board.copy(formatDeliveryValidationReport(outcome))) {
+            setStateWithDerived(
+                _state.value.copy(
+                    notice = SetupNotice.INSTRUCTIONS_COPIED,
+                    failure = null,
+                ),
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "VALIDATION_NOT_COPIED",
+                    "The validation report could not be copied to the clipboard.",
+                ),
+            )
+        }
+    }
+
+    /** Copies the correction prompt to the clipboard. */
+    fun copyCorrectionPrompt() {
+        val prompt = _state.value.correctionPrompt ?: return
+        val board = clipboard ?: return
+        if (board.copy(prompt)) {
+            setStateWithDerived(
+                _state.value.copy(
+                    notice = SetupNotice.INSTRUCTIONS_COPIED,
+                    failure = null,
+                ),
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "CORRECTION_NOT_COPIED",
+                    "The correction prompt could not be copied to the clipboard.",
+                ),
+            )
+        }
+    }
+
+    /** Copies patch validation rejections or admission summary to the clipboard. */
+    fun copyPatchValidationReport() {
+        val board = clipboard ?: return
+        val current = _state.value
+        val text = formatPatchValidationReport(
+            rejections = current.patchRejections,
+            admitted = current.admittedPatch,
+        )
+        if (text.isBlank()) return
+        if (board.copy(text)) {
+            setStateWithDerived(
+                _state.value.copy(
+                    notice = SetupNotice.INSTRUCTIONS_COPIED,
+                    failure = null,
+                ),
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "VALIDATION_NOT_COPIED",
+                    "The validation report could not be copied to the clipboard.",
+                ),
+            )
+        }
+    }
+
     /** Hands the instructions for the agent to another application. */
     fun shareInstructions() {
         val task = _state.value.provisioned ?: return
