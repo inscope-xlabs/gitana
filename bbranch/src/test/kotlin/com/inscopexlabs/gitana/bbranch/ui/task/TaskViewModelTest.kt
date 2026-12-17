@@ -363,24 +363,6 @@ class TaskViewModelTest {
         assertEquals(DeliveryState.CHECKS_FAILED, vm2.uiState.value.taskState.delivery)
         assertEquals(Transport.UNIFIED_DIFF_V1, vm2.activeDeliveryTransport())
     }
-}
-
-private fun envelopeOf(contract: BuildTaskContract): String {
-    val path = contract.delivery.requiredArtifacts[0].path
-    val manifest = "{\"files\":[{\"path\":\"" + path + "\",\"media_type\":\"text/plain\"}]}"
-    return listOf(
-        "--- BEGIN GITANA DELIVERY v1 ---",
-        "contract: " + contract.contract.name,
-        "contract_version: " + contract.contract.version,
-        "contract_digest: " + contract.digest(),
-        "task_id: " + contract.task.taskId,
-        "execution_id: " + contract.task.executionId,
-        "manifest: " + manifest,
-        "--- FILE " + path + " ---",
-        "hello",
-        "--- END FILE " + path + " ---",
-        "--- END GITANA DELIVERY v1 ---",
-    ).joinToString("\n")
 
     @Test
     fun `unchecked pasted input survives a restart`() = runTest {
@@ -433,4 +415,22 @@ private fun envelopeOf(contract: BuildTaskContract): String {
         assertEquals("TIER_A_VIOLATION", vm.uiState.value.failure?.code)
         assertEquals(DeliveryState.CHECKS_FAILED, vm.uiState.value.taskState.delivery)
     }
+}
+
+private fun envelopeOf(contract: BuildTaskContract): String {
+    val path = contract.delivery.requiredArtifacts[0].path
+    val manifest = "{\"files\":[{\"path\":\"" + path + "\",\"media_type\":\"text/plain\"}]}"
+    return listOf(
+        "--- BEGIN GITANA DELIVERY v1 ---",
+        "contract: " + contract.contract.name,
+        "contract_version: " + contract.contract.version,
+        "contract_digest: " + contract.digest(),
+        "task_id: " + contract.task.taskId,
+        "execution_id: " + contract.task.executionId,
+        "manifest: " + manifest,
+        "--- FILE " + path + " ---",
+        "hello",
+        "--- END FILE " + path + " ---",
+        "--- END GITANA DELIVERY v1 ---",
+    ).joinToString("\n")
 }
