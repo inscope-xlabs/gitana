@@ -475,6 +475,11 @@ class BridgeNavHostLaunchTest {
             composeRule.onAllNodesWithTag("bbranch_setup_screen")
                 .fetchSemanticsNodes().isNotEmpty()
         }
+        // Wait for edit-mode title; setup composition may land before isEditingProvisioned is applied.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Edit task")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithText("Edit task").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("bbranch_setup_repository_history").assertDoesNotExist()
         composeRule.onNodeWithTag("bbranch_setup_discard").assertDoesNotExist()
