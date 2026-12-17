@@ -179,7 +179,7 @@ class TaskSetupPatchUiTest {
             -val v = 1
             +val v = 2
         """.trimIndent() + "\n"
-        composeRule.onNodeWithTag("bbranch_patch_text_field").performScrollTo().performTextInput(validPatch)
+        composeRule.onNodeWithTag("bbranch_patch_text_field").performScrollTo().performTextInput("Contract: " + openedTaskViewModel!!.currentContract()!!.digest() + "\n" + validPatch)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bbranch_patch_apply").performScrollTo().assertIsNotEnabled()
 

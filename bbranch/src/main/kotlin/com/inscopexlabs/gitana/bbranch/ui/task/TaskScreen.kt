@@ -70,6 +70,7 @@ fun TaskScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onEditTask: (String) -> Unit = {},
+    onCopyTask: (String) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -137,7 +138,9 @@ fun TaskScreen(
             primaryAction = state.primaryAction,
             busy = state.busy,
             onPrimaryAction = viewModel::performPrimaryAction,
+            committed = state.commitSha.isNotBlank(),
             onEditTask = { onEditTask(task.taskId) },
+            onCopyTask = { onCopyTask(task.taskId) },
             onClose = onClose,
         )
 
@@ -333,7 +336,9 @@ private fun TaskHeader(
     primaryAction: TaskPrimaryAction?,
     busy: Boolean,
     onPrimaryAction: () -> Unit,
+    committed: Boolean,
     onEditTask: () -> Unit,
+    onCopyTask: () -> Unit,
     onClose: () -> Unit,
 ) {
     ElevatedCard(
@@ -395,14 +400,19 @@ private fun TaskHeader(
                         Text(primaryActionLabel(action))
                     }
                 }
+                // A committed task cannot be updated, so it offers a copy instead of a refusal later.
                 OutlinedButton(
-                    onClick = onEditTask,
+                    onClick = if (committed) onCopyTask else onEditTask,
                     enabled = !busy,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .testTag("bbranch_task_edit"),
+                        .testTag(if (committed) "bbranch_task_copy" else "bbranch_task_edit"),
                 ) {
-                    Text(stringResource(R.string.bbranch_task_edit))
+                    Text(
+                        stringResource(
+                            if (committed) R.string.bbranch_setup_copy_as_new else R.string.bbranch_task_edit,
+                        ),
+                    )
                 }
                 OutlinedButton(
                     onClick = onClose,

@@ -275,23 +275,7 @@ class TaskSetupViewModel(
                     return@launch
                 }
 
-                val parsedContract = record.frozenContractJson
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { BuildTaskContract.parse(it).contract }
-                val repoParts = record.provisioned.repository.split("/")
-                val loadedInputContents = linkedMapOf<String, String>()
-                if (parsedContract != null && repoParts.size == 2 && repoParts[0].isNotBlank() && repoParts[1].isNotBlank()) {
-                    val repoRef = RepositoryRef(repoParts[0], repoParts[1])
-                    val taskDir = identity.taskDirectory(record.taskId)
-                    parsedContract.inputs.forEach { input ->
-                        val bytes = runCatching {
-                            gitHub.downloadFile(repoRef, record.provisioned.branch, "$taskDir/inputs/${input.path}")
-                        }.getOrNull()
-                        if (bytes != null) {
-                            loadedInputContents[input.path] = bytes.toString(Charsets.UTF_8)
-                        }
-                    }
-                }
+                val loadedInputContents = loadFrozenInputs(record)
 
                 val copyDraft = TaskSetupContractBuilder.fromFrozenRecord(record, loadedInputContents)
                 val resumed = savedStateHandle.get<String>(KEY_EDIT_TASK) == editTaskId
@@ -1190,6 +1174,50 @@ class TaskSetupViewModel(
                 recompute()
             }
         }
+    }
+
+    /**
+     * Saves a new editable draft carrying the values of provisioned task [taskId] and passes its id to [onCopied].
+     * The provisioned task is not changed.
+     */
+    fun copyProvisionedTask(taskId: String, onCopied: (String) -> Unit) {
+        viewModelScope.launch {
+            val record = runCatching { provisionedTaskRepository?.load(taskId) }.getOrNull()
+            if (record == null) {
+                report(SetupFailure("TASK_NOT_FOUND", "The task to copy could not be found.", retryable = false))
+                return@launch
+            }
+            val source = TaskSetupContractBuilder.fromFrozenRecord(record, loadFrozenInputs(record))
+            val newTaskId = identity.newTaskId()
+            val copied = source.copy(
+                id = newTaskId,
+                executionId = identity.newExecutionId(newTaskId),
+                updatedAtMillis = clock(),
+            )
+            runCatching { draftStore.save(copied) }
+                .onSuccess { onCopied(copied.id) }
+                .onFailure { failure ->
+                    report(SetupFailure("DRAFT_NOT_SAVED", "The copied draft could not be saved: " + failure.message))
+                }
+        }
+    }
+
+    private suspend fun loadFrozenInputs(record: ProvisionedTaskRecord): Map<String, String> {
+        val contract = record.frozenContractJson
+            ?.takeIf { it.isNotBlank() }
+            ?.let { BuildTaskContract.parse(it).contract }
+            ?: return emptyMap()
+        val parts = record.provisioned.repository.split("/")
+        if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) return emptyMap()
+        val repository = RepositoryRef(parts[0], parts[1])
+        val directory = identity.taskDirectory(record.taskId)
+        val contents = linkedMapOf<String, String>()
+        contract.inputs.forEach { input ->
+            runCatching {
+                gitHub.downloadFile(repository, record.provisioned.branch, "$directory/inputs/${input.path}")
+            }.getOrNull()?.let { contents[input.path] = it.toString(Charsets.UTF_8) }
+        }
+        return contents
     }
 
     /**

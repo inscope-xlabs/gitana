@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.provision
 
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchContractLine
 import com.inscopexlabs.gitana.bbranch.contract.Json
 import com.inscopexlabs.gitana.bbranch.contract.jsonArray
 import com.inscopexlabs.gitana.bbranch.contract.jsonObject
@@ -291,6 +292,14 @@ object AgentHandoffPromptBuilder {
         lines += "- Max changed files: " + contract.delivery.limits.effectiveMaxPatchFiles()
         lines += "- Max total output bytes: " + contract.delivery.limits.maxTotalBytes
         lines += ""
+        lines += PatchContractLine.HANDOFF_HEADING
+        lines += ""
+        lines += "Put this line first, directly above the first file header. Gitana rejects a patch without it."
+        lines += ""
+        lines += "```"
+        lines += PatchContractLine.of(contract.digest())
+        lines += "```"
+        lines += ""
         lines += "## Patch format and rules"
         lines += ""
         lines += "1. Inspect the exact task branch and patch base commit SHA listed above using read-only repository access."
@@ -303,6 +312,15 @@ object AgentHandoffPromptBuilder {
         lines += "8. Do not change files outside the approved deliverables and approved write paths."
         lines += "9. Return the complete patch without truncation and explicitly state whether it is complete."
         lines += "10. Report tests actually performed separately from tests not performed; do not claim Gitana has verified them."
+        lines += ""
+        lines += "## Check before sending"
+        lines += ""
+        lines += "Confirm each item. Do not send the patch while any is unchecked."
+        lines += ""
+        lines += "- [ ] The first line of the patch is `" + PatchContractLine.of(contract.digest()) + "`."
+        lines += "- [ ] It changes approved paths only and includes every required deliverable."
+        lines += "- [ ] Every hunk header has the correct line counts."
+        lines += "- [ ] The patch is complete and ends with a newline."
         if (contract.inputs.isNotEmpty()) {
             lines += ""
             lines += "## Attached inputs"
