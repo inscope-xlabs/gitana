@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.setup.steps
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -17,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.inscopexlabs.gitana.bbranch.R
+import com.inscopexlabs.gitana.bbranch.ui.CopyTextIconButton
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.setup.SetupIssue
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraft
@@ -35,6 +37,7 @@ fun ReviewStep(
     contractPreview: String?,
     onViewContract: () -> Unit,
     onHideContract: () -> Unit,
+    onCopyContract: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -94,13 +97,23 @@ fun ReviewStep(
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("bbranch_setup_review_protected"),
             )
-            TextButton(
-                onClick = onViewContract,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("bbranch_setup_view_contract"),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(stringResource(R.string.bbranch_setup_view_contract))
+                TextButton(
+                    onClick = onViewContract,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("bbranch_setup_view_contract"),
+                ) {
+                    Text(stringResource(R.string.bbranch_setup_view_contract))
+                }
+                CopyTextIconButton(
+                    onClick = onCopyContract,
+                    contentDescription = stringResource(R.string.bbranch_copy_contract),
+                    testTag = "bbranch_setup_review_copy_contract_icon",
+                )
             }
         }
     }
@@ -123,6 +136,13 @@ fun ReviewStep(
                 TextButton(onClick = onHideContract) {
                     Text(stringResource(R.string.bbranch_setup_hide_contract))
                 }
+            },
+            dismissButton = {
+                CopyTextIconButton(
+                    onClick = onCopyContract,
+                    contentDescription = stringResource(R.string.bbranch_copy_contract),
+                    testTag = "bbranch_setup_contract_copy_icon",
+                )
             },
         )
     }
