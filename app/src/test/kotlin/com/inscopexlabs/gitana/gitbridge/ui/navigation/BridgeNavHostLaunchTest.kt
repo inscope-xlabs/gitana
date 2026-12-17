@@ -2,15 +2,27 @@ package com.inscopexlabs.gitana.gitbridge.ui.navigation
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
+import com.inscopexlabs.gitana.bbranch.data.database.BuildBranchDatabase
 import com.inscopexlabs.gitana.bbranch.di.BuildBranchGraph
+import com.inscopexlabs.gitana.bbranch.provision.DeliverableStatus
+import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
+import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
 import com.inscopexlabs.gitana.gitbridge.R
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalDecider
 import com.inscopexlabs.gitana.gitbridge.approval.PendingApprovalSnapshot
@@ -33,20 +45,29 @@ import com.inscopexlabs.gitana.gitbridge.ui.session.TaskEntry
 import com.inscopexlabs.gitana.gitbridge.ui.setup.SetupPort
 import com.inscopexlabs.gitana.gitbridge.ui.status.ServiceControl
 import com.inscopexlabs.gitana.gitbridge.ui.theme.BridgeTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
- * Plan task F5: every operator screen the plan requires is reachable from the launch shell.
- * The shell is driven with fakes, so no graph, vault or network is involved.
+ * Plan task F5 & Stage 2 shared-text routing tests for the launch shell.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = Application::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class BridgeNavHostLaunchTest {
 
     @get:Rule
@@ -104,8 +125,33 @@ class BridgeNavHostLaunchTest {
     }
 
     private val control = RecordingControl()
+    private val graphs = mutableListOf<BuildBranchGraph>()
 
-    private fun launch(sharedText: String? = null) {
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase(BuildBranchDatabase.NAME)
+        File(context.filesDir, "bbranch").deleteRecursively()
+        File(context.noBackupFilesDir, "bbranch").deleteRecursively()
+    }
+
+    @After
+    fun tearDown() {
+        graphs.forEach { runCatching { it.database.close() } }
+        graphs.clear()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase(BuildBranchDatabase.NAME)
+        Dispatchers.resetMain()
+    }
+
+    private fun launch(
+        sharedText: String? = null,
+        graph: BuildBranchGraph = BuildBranchGraph(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            dispatcher = UnconfinedTestDispatcher(),
+        ).also { graphs += it },
+    ) {
         composeRule.setContent {
             BridgeTheme {
                 BridgeNavHost(
@@ -116,8 +162,7 @@ class BridgeNavHostLaunchTest {
                     serviceHealth = MutableStateFlow(ServiceHealth()),
                     serviceControl = control,
                     clipboardCopier = SensitiveClipboardCopier { _, _ -> true },
-                    // The real graph: with no stored task it reads no network and no vault.
-                    buildBranchGraph = BuildBranchGraph(ApplicationProvider.getApplicationContext<Context>()),
+                    buildBranchGraph = graph,
                     sharedDeliveryText = sharedText,
                 )
             }
@@ -126,6 +171,36 @@ class BridgeNavHostLaunchTest {
 
     private fun string(id: Int): String =
         ApplicationProvider.getApplicationContext<Context>().getString(id)
+
+    private fun seedTask(
+        graph: BuildBranchGraph,
+        taskId: String,
+        title: String,
+    ) {
+        runBlocking {
+            graph.provisionedTaskRepository.create(
+                ProvisionedTaskRecord(
+                    taskId = taskId,
+                    provisioned = ProvisionedTask(
+                        taskId = taskId,
+                        executionId = "exec-$taskId",
+                        repository = "acme/widgets",
+                        branch = "bbranch/$taskId",
+                        title = title,
+                        baseCommitSha = "a".repeat(40),
+                        templateRevision = "1",
+                        contractDigest = "d".repeat(64),
+                        writtenPaths = listOf(".bbranch/tasks/$taskId/TASK.md"),
+                        deliverables = listOf(
+                            DeliverableStatus("outputs/out.txt", required = true, mediaType = "text/plain", state = "pending"),
+                        ),
+                        prompt = "Prompt for $taskId",
+                        state = ProvisioningState.PROVISIONED,
+                    ),
+                ),
+            )
+        }
+    }
 
     @Test
     fun `the launch screen shows service status and can start the bridge`() {
@@ -141,7 +216,6 @@ class BridgeNavHostLaunchTest {
         launch()
         composeRule.onNodeWithTag("nav_session_tab").performClick()
 
-        // The form scrolls, so each field is scrolled into view before it is checked.
         composeRule.onNodeWithTag("task_id_field").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("task_repository_field").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("task_submit_button").performScrollTo().assertIsDisplayed()
@@ -186,15 +260,157 @@ class BridgeNavHostLaunchTest {
         launch()
         composeRule.onNodeWithTag("nav_bbranch_tab").performClick()
 
-        composeRule.onNodeWithTag("bbranch_start_setup").performScrollTo().performClick()
+        composeRule.onNodeWithTag("bbranch_start_setup").performClick()
 
         composeRule.onNodeWithTag("bbranch_setup_screen").assertIsDisplayed()
     }
 
     @Test
-    fun `a text shared into the app opens the guided setup`() {
+    fun `sharing text with no open task and no provisioned tasks opens picker dialog`() {
         launch(sharedText = "--- BEGIN GITANA DELIVERY v1 ---")
 
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_shared_picker_dialog")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bbranch_shared_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_shared_picker_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_screen").assertDoesNotExist()
+    }
+
+    @Test
+    fun `shared text uses task picker when closed and routes directly while task screen is open`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val graph = BuildBranchGraph(
+            context = context,
+            dispatcher = UnconfinedTestDispatcher(),
+        ).also { graphs += it }
+        seedTask(graph, "task-one", "First task")
+        seedTask(graph, "task-two", "Second task")
+
+        var incomingShare by mutableStateOf<String?>("payload-for-one")
+        composeRule.setContent {
+            BridgeTheme {
+                BridgeNavHost(
+                    approvalDecider = NoApprovals(),
+                    auditPort = EmptyAudit(),
+                    setupPort = IdleSetup(),
+                    sessionFlowPort = IdleSession(),
+                    serviceHealth = MutableStateFlow(ServiceHealth()),
+                    serviceControl = control,
+                    clipboardCopier = SensitiveClipboardCopier { _, _ -> true },
+                    buildBranchGraph = graph,
+                    sharedDeliveryText = incomingShare,
+                    onSharedDeliveryTextConsumed = { incomingShare = null },
+                )
+            }
+        }
+
+        // With no open task, picker lists provisioned tasks instead of applying silently.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_shared_picker_task_task-one")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bbranch_shared_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_shared_picker_task_task-one").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Opens TaskScreen for task-one with shared text routed to Delivery intake.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_delivery_text_field")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bbranch_task_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_task_title").assertTextContains("First task")
+        composeRule.onNodeWithTag("bbranch_delivery_text_field").assertTextContains("payload-for-one", substring = true)
+
+        // While task-one is open, another incoming share routes straight to task-one with no picker.
+        incomingShare = "payload-while-open"
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_shared_picker_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_delivery_text_field").assertTextContains("payload-while-open", substring = true)
+
+        // Close task-one, then share again: picker must reappear rather than applying to last task.
+        composeRule.onNodeWithTag("bbranch_task_close").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_screen").assertIsDisplayed()
+
+        incomingShare = "payload-for-two"
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_shared_picker_task_task-two")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bbranch_shared_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_shared_picker_task_task-two").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_delivery_text_field")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bbranch_task_title").assertTextContains("Second task")
+        composeRule.onNodeWithTag("bbranch_delivery_text_field").assertTextContains("payload-for-two", substring = true)
+    }
+
+    @Test
+    fun `home routes provisioned task to task screen, wizard close keeps draft, and discard removes only draft`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val graph = BuildBranchGraph(
+            context = context,
+            dispatcher = UnconfinedTestDispatcher(),
+        ).also { graphs += it }
+        seedTask(graph, "task-prov", "Provisioned Home Task")
+        launch(graph = graph)
+
+        composeRule.onNodeWithTag("nav_bbranch_tab").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_home_item_task-prov")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Open wizard via pinned Create task button, enter data on step 1 -> step 2, and Close.
+        composeRule.onNodeWithTag("bbranch_start_setup").performClick()
         composeRule.onNodeWithTag("bbranch_setup_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_repository_field").performScrollTo().performTextInput("acme/widgets")
+        composeRule.onNodeWithTag("bbranch_setup_token_field").performScrollTo().performTextInput("ghp_secret")
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().performTextInput("Draft From Wizard")
+        composeRule.onNodeWithTag("bbranch_setup_close").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Home list keeps the draft alongside the provisioned task.
+        composeRule.onNodeWithTag("bbranch_screen").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Draft From Wizard")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bbranch_home_item_task-prov").assertIsDisplayed()
+
+        // Tapping the provisioned task opens TaskScreen; closing returns home.
+        composeRule.onNodeWithTag("bbranch_home_item_task-prov").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_task_screen")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bbranch_task_title").assertTextContains("Provisioned Home Task")
+        composeRule.onNodeWithTag("bbranch_task_close").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Tapping the draft reopens the wizard on step 2, then Discard inside wizard removes only that draft.
+        composeRule.onNodeWithText("Draft From Wizard").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_title_field").assertTextContains("Draft From Wizard")
+        composeRule.onNodeWithTag("bbranch_setup_discard").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_discard_draft_confirm").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_screen").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Draft From Wizard").let { nodes ->
+            assertEquals(0, nodes.fetchSemanticsNodes().size)
+        }
+        composeRule.onNodeWithTag("bbranch_home_item_task-prov").assertIsDisplayed()
     }
 }

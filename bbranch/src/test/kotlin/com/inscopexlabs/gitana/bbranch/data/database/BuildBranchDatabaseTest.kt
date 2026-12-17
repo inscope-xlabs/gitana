@@ -159,17 +159,112 @@ class BuildBranchDatabaseTest {
     }
 
     @Test
-    fun migrationHarness_openVersion1FromEmpty() {
-        // Harness: building the database applies schema version 1 with no destructive fallback.
-        // Future migrations must be registered explicitly; this test documents the entry point.
+    fun migrationHarness_openVersion2FromEmpty() {
+        // Replaces migrationHarness_openVersion1FromEmpty: building the database now opens schema v2
+        // with explicit migrations registered and no destructive fallback.
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val disk = Room.databaseBuilder(context, BuildBranchDatabase::class.java, "p22-harness.db")
+        val disk = Room.databaseBuilder(context, BuildBranchDatabase::class.java, "p22-harness-v2.db")
+            .addMigrations(BuildBranchDatabase.MIGRATION_1_2)
             .build()
         try {
-            assertEquals(1, disk.openHelper.readableDatabase.version)
+            assertEquals(2, disk.openHelper.readableDatabase.version)
         } finally {
             disk.close()
-            context.deleteDatabase("p22-harness.db")
+            context.deleteDatabase("p22-harness-v2.db")
+        }
+    }
+
+    @Test
+    fun migration_1_to_2_preservesExistingTasksAndAddsRecordVersionAndProvisionedTasks() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration-1-to-2.db"
+        context.deleteDatabase(dbName)
+
+        // Create a genuine schema v1 database using the exported 1.json SQL, then seed a v1 task row.
+        val schemaV1File = java.io.File("schemas/com.inscopexlabs.gitana.bbranch.data.database.BuildBranchDatabase/1.json")
+            .takeIf { it.exists() }
+            ?: java.io.File("bbranch/schemas/com.inscopexlabs.gitana.bbranch.data.database.BuildBranchDatabase/1.json")
+        val schemaRoot = com.inscopexlabs.gitana.bbranch.contract.Json.parse(schemaV1File.readText())
+            as com.inscopexlabs.gitana.bbranch.contract.JsonValue.Obj
+        val databaseObj = schemaRoot.fields["database"] as com.inscopexlabs.gitana.bbranch.contract.JsonValue.Obj
+        val entities = databaseObj.fields["entities"] as com.inscopexlabs.gitana.bbranch.contract.JsonValue.Arr
+
+        context.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null).use { rawDb ->
+            entities.items.forEach { entry ->
+                val entityObj = entry as com.inscopexlabs.gitana.bbranch.contract.JsonValue.Obj
+                val tableName = (entityObj.fields["tableName"] as com.inscopexlabs.gitana.bbranch.contract.JsonValue.Text).value
+                val createSql = (entityObj.fields["createSql"] as com.inscopexlabs.gitana.bbranch.contract.JsonValue.Text).value
+                    .replace("\${TABLE_NAME}", tableName)
+                rawDb.execSQL(createSql)
+                val indices = entityObj.fields["indices"] as? com.inscopexlabs.gitana.bbranch.contract.JsonValue.Arr
+                indices?.items?.forEach { idxEntry ->
+                    val idxObj = idxEntry as com.inscopexlabs.gitana.bbranch.contract.JsonValue.Obj
+                    val idxSql = (idxObj.fields["createSql"] as com.inscopexlabs.gitana.bbranch.contract.JsonValue.Text).value
+                        .replace("\${TABLE_NAME}", tableName)
+                    rawDb.execSQL(idxSql)
+                }
+            }
+            rawDb.execSQL(
+                """
+                INSERT INTO `tasks` (`task_id`, `profile`, `title`, `repository_id`, `repository_slug`, `base_sha`, `phase`, `archived`, `created_at_millis`, `updated_at_millis`)
+                VALUES ('task-v1', 'single_branch', 'Existing v1 task', NULL, 'acme/repo', '0123456789abcdef0123456789abcdef01234567', 'ACTIVE', 0, 1000, 2000)
+                """.trimIndent(),
+            )
+            rawDb.version = 1
+        }
+
+        val migrated = Room.databaseBuilder(context, BuildBranchDatabase::class.java, dbName)
+            .addMigrations(BuildBranchDatabase.MIGRATION_1_2)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            assertEquals(2, migrated.openHelper.readableDatabase.version)
+            val preserved = migrated.taskDao().getById("task-v1")!!
+            assertEquals("Existing v1 task", preserved.title)
+            assertEquals("ACTIVE", preserved.phase)
+            assertEquals(1L, preserved.recordVersion)
+
+            migrated.provisionedTaskDao().upsert(
+                ProvisionedTaskEntity(
+                    taskId = "task-v1",
+                    executionId = "exec-1",
+                    repository = "acme/repo",
+                    branch = "bbranch/task-v1",
+                    title = "Existing v1 task",
+                    baseCommitSha = preserved.baseSha,
+                    branchHeadSha = preserved.baseSha,
+                    templateRevision = "1",
+                    contractDigest = "d".repeat(64),
+                    writtenPathsJson = "[]",
+                    deliverablesJson = "[]",
+                    prompt = "handoff",
+                    provisioningState = "PROVISIONED",
+                    failure = null,
+                    frozenContractJson = null,
+                    selectedTransport = null,
+                    deliveryText = "",
+                    patchText = "",
+                    patchInputMethod = "PASTE",
+                    patchAttempt = 0,
+                    commitSha = "",
+                    uploadedBy = "",
+                    attestationJson = null,
+                    archiveLocation = null,
+                    archiveManifestJson = null,
+                    executionState = "READY",
+                    deliveryState = "PENDING",
+                    repositoryState = "BRANCH_CREATED",
+                    patchStatus = "NOT_RECEIVED",
+                    lastPatchMetadataJson = null,
+                    patchAuditEventsJson = "[]",
+                    stagedPatchFilesJson = "[]",
+                    updatedAtMillis = 2_000L,
+                ),
+            )
+            assertEquals("handoff", migrated.provisionedTaskDao().getById("task-v1")?.prompt)
+        } finally {
+            migrated.close()
+            context.deleteDatabase(dbName)
         }
     }
 
@@ -178,7 +273,7 @@ class BuildBranchDatabaseTest {
         // A stored version with no migration path must fail to open, never wipe the data.
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.openOrCreateDatabase(BuildBranchDatabase.NAME, Context.MODE_PRIVATE, null)
-            .use { it.version = 2 }
+            .use { it.version = 3 }
         val disk = BuildBranchDatabase.build(context)
         try {
             assertThrows(IllegalStateException::class.java) { disk.openHelper.readableDatabase }

@@ -34,6 +34,54 @@ data class TaskEntity(
     @ColumnInfo(name = "archived") val archived: Boolean,
     @ColumnInfo(name = "created_at_millis") val createdAtMillis: Long,
     @ColumnInfo(name = "updated_at_millis") val updatedAtMillis: Long,
+    @ColumnInfo(name = "record_version", defaultValue = "1") val recordVersion: Long = 1L,
+)
+
+@Entity(
+    tableName = "provisioned_tasks",
+    foreignKeys = [
+        ForeignKey(
+            entity = TaskEntity::class,
+            parentColumns = ["task_id"],
+            childColumns = ["task_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class ProvisionedTaskEntity(
+    @PrimaryKey @ColumnInfo(name = "task_id") val taskId: String,
+    @ColumnInfo(name = "execution_id") val executionId: String,
+    @ColumnInfo(name = "repository") val repository: String,
+    @ColumnInfo(name = "branch") val branch: String,
+    @ColumnInfo(name = "title") val title: String,
+    @ColumnInfo(name = "base_commit_sha") val baseCommitSha: String,
+    @ColumnInfo(name = "branch_head_sha") val branchHeadSha: String,
+    @ColumnInfo(name = "template_revision") val templateRevision: String,
+    @ColumnInfo(name = "contract_digest") val contractDigest: String,
+    @ColumnInfo(name = "written_paths_json") val writtenPathsJson: String,
+    @ColumnInfo(name = "deliverables_json") val deliverablesJson: String,
+    @ColumnInfo(name = "prompt") val prompt: String,
+    @ColumnInfo(name = "provisioning_state") val provisioningState: String,
+    @ColumnInfo(name = "failure") val failure: String?,
+    @ColumnInfo(name = "frozen_contract_json") val frozenContractJson: String?,
+    @ColumnInfo(name = "selected_transport") val selectedTransport: String?,
+    @ColumnInfo(name = "delivery_text") val deliveryText: String,
+    @ColumnInfo(name = "patch_text") val patchText: String,
+    @ColumnInfo(name = "patch_input_method") val patchInputMethod: String,
+    @ColumnInfo(name = "patch_attempt") val patchAttempt: Int,
+    @ColumnInfo(name = "commit_sha") val commitSha: String,
+    @ColumnInfo(name = "uploaded_by") val uploadedBy: String,
+    @ColumnInfo(name = "attestation_json") val attestationJson: String?,
+    @ColumnInfo(name = "archive_location") val archiveLocation: String?,
+    @ColumnInfo(name = "archive_manifest_json") val archiveManifestJson: String?,
+    @ColumnInfo(name = "execution_state") val executionState: String,
+    @ColumnInfo(name = "delivery_state") val deliveryState: String,
+    @ColumnInfo(name = "repository_state") val repositoryState: String,
+    @ColumnInfo(name = "patch_status") val patchStatus: String,
+    @ColumnInfo(name = "last_patch_metadata_json") val lastPatchMetadataJson: String?,
+    @ColumnInfo(name = "patch_audit_events_json") val patchAuditEventsJson: String,
+    @ColumnInfo(name = "staged_patch_files_json") val stagedPatchFilesJson: String,
+    @ColumnInfo(name = "updated_at_millis") val updatedAtMillis: Long,
 )
 
 @Entity(

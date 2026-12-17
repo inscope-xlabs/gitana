@@ -57,6 +57,7 @@ verification. Process death in between leaves a branch the app does not know.
 Drafts and published contracts persist. The provisioned task, task state, delivery outcome, attestation and commit SHA
 live in `TaskSetupUiState`, and loading a draft sets them to empty.
 **Closes when:** each survives a restart. Could be pulled into Phase 1 if the owner wants it sooner.
+**Progress (2026-12-16):** Workflow merge Stage 1 implemented Room schema v2 (`MIGRATION_1_2`, `record_version`, `provisioned_tasks`), `ProvisionedTaskRepository` (sole writer with optimistic concurrency), `BuildBranchGraph` database wiring, and `TaskSetupViewModel` persistence + reload re-validation. Workflow merge Stage 2 separated provisioned tasks onto `TaskScreen` / `TaskViewModel` backed solely by persisted repository records and frozen BTC 1.3 JSON, and cleaned Step 5 to a single **Provision task** action. Remains `Open` pending Stage 3, owner build, and physical-device restart verification.
 
 ### PIR-004: Name-only adoption
 `ContractProvisioner.createBranch`: if the branch exists, it records the step as done, then writes onto it.

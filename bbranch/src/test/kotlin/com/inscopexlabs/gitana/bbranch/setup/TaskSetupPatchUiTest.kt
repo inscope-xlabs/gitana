@@ -1,16 +1,22 @@
 package com.inscopexlabs.gitana.bbranch.setup
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.inscopexlabs.gitana.bbranch.application.InMemoryProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAdmissionService
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchApplicationService
@@ -18,6 +24,8 @@ import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
+import com.inscopexlabs.gitana.bbranch.ui.task.TaskScreen
+import com.inscopexlabs.gitana.bbranch.ui.task.TaskViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -26,7 +34,6 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -46,13 +53,16 @@ class TaskSetupPatchUiTest {
     val tempFolder = TemporaryFolder()
 
     private lateinit var port: FakeGitHubPort
+    private lateinit var repo: InMemoryProvisionedTaskRepository
+    private lateinit var journal: InMemoryOperationJournal
     private lateinit var viewModel: TaskSetupViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         port = FakeGitHubPort()
-        val journal = InMemoryOperationJournal()
+        repo = InMemoryProvisionedTaskRepository()
+        journal = InMemoryOperationJournal()
         val identity = FakeIdentityGenerator()
         viewModel = TaskSetupViewModel(
             savedStateHandle = SavedStateHandle(),
@@ -63,9 +73,7 @@ class TaskSetupPatchUiTest {
             tokenSource = InMemoryGitHubTokenSource(),
             identity = identity,
             provisioner = ContractProvisioner(port, journal, identity),
-            archive = VerifiedArchive(tempFolder.newFolder("archive"), Dispatchers.Main),
-            patchAdmission = PatchAdmissionService(port),
-            patchApplication = PatchApplicationService(port, journal),
+            provisionedTaskRepository = repo,
         )
     }
 
@@ -81,7 +89,6 @@ class TaskSetupPatchUiTest {
         }
         composeRule.waitForIdle()
 
-        // Walk through steps to Capabilities
         composeRule.onNodeWithTag("bbranch_setup_repository_field").performScrollTo().performTextInput("acme/widgets")
         composeRule.onNodeWithTag("bbranch_setup_token_field").performScrollTo().performTextInput("ghp_secret")
         composeRule.onNodeWithTag("bbranch_setup_test_connection").performScrollTo().performClick()
@@ -106,9 +113,28 @@ class TaskSetupPatchUiTest {
     }
 
     @Test
-    fun `patch intake blocks apply until admission succeeds and gates branch deletion until archive verified`() {
+    fun `provision opens TaskScreen where patch intake blocks apply until admission succeeds and confirms branch deletion`() {
+        var openedTaskViewModel by mutableStateOf<TaskViewModel?>(null)
         composeRule.setContent {
-            TaskSetupScreen(viewModel = viewModel)
+            val active = openedTaskViewModel
+            if (active == null) {
+                TaskSetupScreen(
+                    viewModel = viewModel,
+                    onProvisioned = { taskId ->
+                        openedTaskViewModel = TaskViewModel(
+                            taskId = taskId,
+                            savedStateHandle = SavedStateHandle(),
+                            provisionedTaskRepository = repo,
+                            gitHub = port,
+                            archive = VerifiedArchive(tempFolder.newFolder("archive"), Dispatchers.Main),
+                            patchAdmission = PatchAdmissionService(port),
+                            patchApplication = PatchApplicationService(port, journal),
+                        )
+                    },
+                )
+            } else {
+                TaskScreen(viewModel = active, onClose = { openedTaskViewModel = null })
+            }
         }
         composeRule.waitForIdle()
 
@@ -130,15 +156,17 @@ class TaskSetupPatchUiTest {
         composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // Publish and provision task branch
-        composeRule.onNodeWithTag("bbranch_setup_publish_button").performScrollTo().performClick()
+        // Single primary action Provision task freezes BTC 1.3, provisions branch, and opens TaskScreen
         composeRule.onNodeWithTag("bbranch_setup_provision_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        val task = viewModel.uiState.value.provisioned!!
+        composeRule.onNodeWithTag("bbranch_task_screen").assertIsDisplayed()
+        val taskVm = openedTaskViewModel!!
+        val task = taskVm.uiState.value.provisioned!!
         port.seedCommitFile(task.branchHeadSha, "src/Hello.kt", "package h\nval v = 1\n", task.branch)
 
-        // Apply button starts disabled and remains disabled after entering text until validation passes.
+        composeRule.onNodeWithTag("bbranch_task_tab_delivery").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("bbranch_patch_intake").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("bbranch_patch_trust_notice").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("bbranch_patch_apply").performScrollTo().assertIsNotEnabled()
@@ -155,35 +183,37 @@ class TaskSetupPatchUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bbranch_patch_apply").performScrollTo().assertIsNotEnabled()
 
-        // Validate patch -> preview appears, apply becomes enabled
         composeRule.onNodeWithTag("bbranch_patch_validate").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bbranch_patch_admitted_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("bbranch_patch_summary").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("bbranch_patch_apply").performScrollTo().assertIsEnabled()
 
-        // Inspect diff modal and close it
         composeRule.onNodeWithTag("bbranch_patch_preview_all").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bbranch_patch_diff_dialog").assertIsDisplayed()
-        composeRule.onNodeWithText("Close").performClick()
+        composeRule.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
         composeRule.waitForIdle()
 
-        // Apply patch atomically to task branch; branch deletion remains disabled until collected
         composeRule.onNodeWithTag("bbranch_patch_apply").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertEquals(SetupNotice.PATCH_APPLIED, viewModel.uiState.value.notice)
+        assertEquals(SetupNotice.PATCH_APPLIED, taskVm.uiState.value.notice)
+
+        composeRule.onNodeWithTag("bbranch_task_tab_details").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("bbranch_delete_branch").performScrollTo().assertIsNotEnabled()
 
-        // Collect and verify archive -> branch deletion unlocks
         composeRule.onNodeWithTag("bbranch_delivery_collect").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertEquals(SetupNotice.ARCHIVE_VERIFIED, viewModel.uiState.value.notice)
-        composeRule.onNodeWithTag("bbranch_delete_branch").performScrollTo().assertIsEnabled()
-
-        composeRule.onNodeWithTag("bbranch_delete_branch").performScrollTo().performClick()
+        assertEquals(SetupNotice.ARCHIVE_VERIFIED, taskVm.uiState.value.notice)
+        composeRule.onNodeWithTag("bbranch_delete_branch").performScrollTo().assertIsEnabled().performClick()
         composeRule.waitForIdle()
-        assertEquals(SetupNotice.BRANCH_DELETED, viewModel.uiState.value.notice)
+
+        composeRule.onNodeWithTag("bbranch_delete_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_delete_confirm_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(SetupNotice.BRANCH_DELETED, taskVm.uiState.value.notice)
         assertFalse(port.branches.containsKey(task.branch))
     }
 }

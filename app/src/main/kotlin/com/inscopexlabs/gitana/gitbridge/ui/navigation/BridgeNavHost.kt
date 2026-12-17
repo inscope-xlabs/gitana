@@ -1,17 +1,26 @@
 package com.inscopexlabs.gitana.gitbridge.ui.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,21 +32,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
 import com.inscopexlabs.gitana.bbranch.di.BuildBranchGraph
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupScreen
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupViewModel
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchScreen
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
-import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.ui.task.TaskScreen
+import com.inscopexlabs.gitana.bbranch.ui.task.TaskViewModel
 import com.inscopexlabs.gitana.bbranch.v31.ui.V31OperatorScreen
 import com.inscopexlabs.gitana.bbranch.v31.workflow.V31ViewModel
 import com.inscopexlabs.gitana.gitbridge.R
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalDecider
+import com.inscopexlabs.gitana.gitbridge.service.ServiceHealth
 import com.inscopexlabs.gitana.gitbridge.ui.approvals.ApprovalsScreen
 import com.inscopexlabs.gitana.gitbridge.ui.approvals.ApprovalsViewModel
 import com.inscopexlabs.gitana.gitbridge.ui.audit.AuditHistoryPort
@@ -50,12 +64,12 @@ import com.inscopexlabs.gitana.gitbridge.ui.session.SessionFlowViewModel
 import com.inscopexlabs.gitana.gitbridge.ui.setup.SetupPort
 import com.inscopexlabs.gitana.gitbridge.ui.setup.SetupScreen
 import com.inscopexlabs.gitana.gitbridge.ui.setup.SetupViewModel
-import com.inscopexlabs.gitana.gitbridge.service.ServiceHealth
 import com.inscopexlabs.gitana.gitbridge.ui.status.ServiceControl
 import com.inscopexlabs.gitana.gitbridge.ui.status.StatusScreen
 import com.inscopexlabs.gitana.gitbridge.ui.status.StatusViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import com.inscopexlabs.gitana.bbranch.R as BBranchR
 
 private enum class BridgeDestination {
     STATUS,
@@ -65,21 +79,12 @@ private enum class BridgeDestination {
     SETUP,
     BBRANCH,
     BBRANCH_SETUP,
+    BBRANCH_TASK,
     BBRANCH_OPERATOR,
 }
 
 /**
  * The application navigation shell.
- *
- * Standard 2 – Stage 4: The approvals ViewModel is obtained through
- *                       [viewModel], so it is kept in the owner's ViewModel store
- *                       and survives a configuration change instead of being
- *                       rebuilt with the composition. The pending state is
- *                       collected with [collectAsStateWithLifecycle], so the shell
- *                       stops observing when it is not visible.
- * Standard 2 – Stage 5: The decider is a parameter, so the shell is driven in
- *                       tests by a fake and the whole approval flow is covered by
- *                       a Compose UI test ([ApprovalsScreenTest]).
  */
 @Composable
 fun BridgeNavHost(
@@ -111,47 +116,62 @@ fun BridgeNavHost(
     val setupViewModel: SetupViewModel = viewModel(
         factory = viewModelFactory { initializer { SetupViewModel(setupPort) } },
     )
-    // The guided setup is a screen of its own. Its ViewModel is created with the shell, not
-    // on the first visit, because a text shared into the app has to reach it from anywhere.
-    // Creating it reads nothing: the wizard loads its draft only when it opens.
     val taskSetupViewModel: TaskSetupViewModel = viewModel(
         factory = viewModelFactory {
             initializer { buildBranchGraph.buildTaskSetupViewModel(createSavedStateHandle()) }
         },
     )
-    val setupState by taskSetupViewModel.uiState.collectAsStateWithLifecycle()
     val pending by approvalsViewModel.pendingApprovals.collectAsStateWithLifecycle()
     var destination by rememberSaveable { mutableStateOf(BridgeDestination.STATUS) }
-    // The draft the wizard opens: null starts a new task, an id resumes that draft.
     var setupDraftId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var operatorTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var operatorRepoOwner by rememberSaveable { mutableStateOf<String?>(null) }
     var operatorRepoName by rememberSaveable { mutableStateOf<String?>(null) }
-    // A text shared into the app, waiting until the wizard is open to receive it.
-    var pendingSharedText by remember { mutableStateOf<String?>(null) }
 
-    // A shared text goes to the task that is open in the wizard. The shell takes the wizard
-    // to that same draft, so the live task (branch, state, delivery) is kept.
+    // Shared text is routed only to a currently open task, or after explicit task selection.
+    var pendingSharedText by remember { mutableStateOf<String?>(null) }
+    var sharedTargetTaskId by remember { mutableStateOf<String?>(null) }
+    var sharedPickerVisible by remember { mutableStateOf(false) }
+    var availableProvisionedTasks by remember { mutableStateOf<List<ProvisionedTaskRecord>>(emptyList()) }
+
     LaunchedEffect(sharedDeliveryText) {
         val text = sharedDeliveryText ?: return@LaunchedEffect
-        pendingSharedText = text
-        setupDraftId = taskSetupViewModel.uiState.value.draft.id.takeIf { it.isNotBlank() }
-        destination = BridgeDestination.BBRANCH_SETUP
-        onSharedDeliveryTextConsumed()
-    }
-    LaunchedEffect(pendingSharedText, setupState.loaded, destination) {
-        val text = pendingSharedText ?: return@LaunchedEffect
-        if (destination == BridgeDestination.BBRANCH_SETUP && setupState.loaded) {
-            taskSetupViewModel.onSharedDeliveryText(text)
-            pendingSharedText = null
+        val openTaskId = activeTaskId?.takeIf {
+            destination == BridgeDestination.BBRANCH_TASK && it.isNotBlank()
         }
+        pendingSharedText = text
+        if (openTaskId != null) {
+            sharedTargetTaskId = openTaskId
+            sharedPickerVisible = false
+        } else {
+            sharedTargetTaskId = null
+            availableProvisionedTasks = runCatching {
+                buildBranchGraph.provisionedTaskRepository.listAll()
+            }.getOrDefault(emptyList())
+            sharedPickerVisible = true
+        }
+        onSharedDeliveryTextConsumed()
     }
 
     BackHandler(enabled = destination != BridgeDestination.STATUS) {
-        // Back from the wizard returns to the Build Branch screen, not to the status tab.
-        destination = when (destination) {
-            BridgeDestination.BBRANCH_SETUP, BridgeDestination.BBRANCH_OPERATOR -> BridgeDestination.BBRANCH
-            else -> BridgeDestination.STATUS
+        when (destination) {
+            BridgeDestination.BBRANCH_TASK -> {
+                activeTaskId = null
+                destination = BridgeDestination.BBRANCH
+            }
+            BridgeDestination.BBRANCH_SETUP -> {
+                taskSetupViewModel.closeAndKeepDraft {
+                    setupDraftId = null
+                    destination = BridgeDestination.BBRANCH
+                }
+            }
+            BridgeDestination.BBRANCH_OPERATOR -> {
+                destination = BridgeDestination.BBRANCH
+            }
+            else -> {
+                destination = BridgeDestination.STATUS
+            }
         }
     }
 
@@ -230,8 +250,20 @@ fun BridgeNavHost(
                 NavigationBarItem(
                     selected = destination == BridgeDestination.BBRANCH ||
                         destination == BridgeDestination.BBRANCH_SETUP ||
+                        destination == BridgeDestination.BBRANCH_TASK ||
                         destination == BridgeDestination.BBRANCH_OPERATOR,
-                    onClick = { destination = BridgeDestination.BBRANCH },
+                    onClick = {
+                        if (destination == BridgeDestination.BBRANCH_SETUP) {
+                            taskSetupViewModel.closeAndKeepDraft {
+                                setupDraftId = null
+                                activeTaskId = null
+                                destination = BridgeDestination.BBRANCH
+                            }
+                        } else {
+                            activeTaskId = null
+                            destination = BridgeDestination.BBRANCH
+                        }
+                    },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.ic_approval_notification),
@@ -260,8 +292,6 @@ fun BridgeNavHost(
                     clipboardCopier = clipboardCopier,
                 )
                 BridgeDestination.BBRANCH -> {
-                    // Created on the first visit, so that starting the app reads no Build Branch
-                    // task. The ViewModel store keeps it after that.
                     val buildBranchViewModel: BuildBranchViewModel = viewModel(
                         factory = viewModelFactory {
                             initializer { buildBranchGraph.buildViewModel(createSavedStateHandle()) }
@@ -277,6 +307,10 @@ fun BridgeNavHost(
                             setupDraftId = draftId
                             destination = BridgeDestination.BBRANCH_SETUP
                         },
+                        onOpenTask = { taskId ->
+                            activeTaskId = taskId
+                            destination = BridgeDestination.BBRANCH_TASK
+                        },
                         onOpenOperator = { taskId, owner, name ->
                             operatorTaskId = taskId
                             operatorRepoOwner = owner
@@ -288,8 +322,53 @@ fun BridgeNavHost(
                 BridgeDestination.BBRANCH_SETUP -> TaskSetupScreen(
                     viewModel = taskSetupViewModel,
                     draftId = setupDraftId,
-                    onFinished = { destination = BridgeDestination.BBRANCH },
+                    onClose = {
+                        setupDraftId = null
+                        destination = BridgeDestination.BBRANCH
+                    },
+                    onProvisioned = { taskId ->
+                        setupDraftId = null
+                        activeTaskId = taskId
+                        destination = BridgeDestination.BBRANCH_TASK
+                    },
                 )
+                BridgeDestination.BBRANCH_TASK -> {
+                    val taskId = activeTaskId
+                    if (taskId.isNullOrBlank()) {
+                        destination = BridgeDestination.BBRANCH
+                    } else {
+                        val taskViewModel: TaskViewModel = viewModel(
+                            key = "bbranch-task-$taskId",
+                            factory = viewModelFactory {
+                                initializer { buildBranchGraph.buildTaskViewModel(taskId, createSavedStateHandle()) }
+                            },
+                        )
+                        val taskState by taskViewModel.uiState.collectAsStateWithLifecycle()
+                        LaunchedEffect(
+                            pendingSharedText,
+                            sharedTargetTaskId,
+                            taskState.loaded,
+                            taskState.taskId,
+                            taskState.notFound,
+                        ) {
+                            val text = pendingSharedText ?: return@LaunchedEffect
+                            if (sharedTargetTaskId == taskId && taskState.loaded && taskState.taskId == taskId) {
+                                if (!taskState.notFound) {
+                                    taskViewModel.onSharedDeliveryText(text)
+                                }
+                                pendingSharedText = null
+                                sharedTargetTaskId = null
+                            }
+                        }
+                        TaskScreen(
+                            viewModel = taskViewModel,
+                            onClose = {
+                                activeTaskId = null
+                                destination = BridgeDestination.BBRANCH
+                            },
+                        )
+                    }
+                }
                 BridgeDestination.BBRANCH_OPERATOR -> {
                     val taskId = operatorTaskId
                     val owner = operatorRepoOwner
@@ -317,5 +396,61 @@ fun BridgeNavHost(
                 }
             }
         }
+    }
+
+    if (sharedPickerVisible && pendingSharedText != null) {
+        AlertDialog(
+            onDismissRequest = {
+                sharedPickerVisible = false
+                pendingSharedText = null
+                sharedTargetTaskId = null
+            },
+            modifier = Modifier.testTag("bbranch_shared_picker_dialog"),
+            title = { Text(stringResource(BBranchR.string.bbranch_shared_picker_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (availableProvisionedTasks.isEmpty()) {
+                        Text(
+                            text = stringResource(BBranchR.string.bbranch_shared_picker_empty),
+                            modifier = Modifier.testTag("bbranch_shared_picker_empty"),
+                        )
+                    } else {
+                        Text(stringResource(BBranchR.string.bbranch_shared_picker_body))
+                        availableProvisionedTasks.forEach { record ->
+                            val title = record.provisioned.title.ifBlank { record.taskId }
+                            OutlinedButton(
+                                onClick = {
+                                    sharedPickerVisible = false
+                                    sharedTargetTaskId = record.taskId
+                                    activeTaskId = record.taskId
+                                    destination = BridgeDestination.BBRANCH_TASK
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("bbranch_shared_picker_task_${record.taskId}"),
+                            ) {
+                                Text("$title · ${record.provisioned.repository} (${record.statusLabel().displayName})")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        sharedPickerVisible = false
+                        pendingSharedText = null
+                        sharedTargetTaskId = null
+                    },
+                    modifier = Modifier.testTag("bbranch_shared_picker_dismiss"),
+                ) {
+                    Text(stringResource(BBranchR.string.bbranch_cancel))
+                }
+            },
+        )
     }
 }

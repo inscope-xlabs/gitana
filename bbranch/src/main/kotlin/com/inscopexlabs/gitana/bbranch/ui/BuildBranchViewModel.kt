@@ -3,6 +3,8 @@ package com.inscopexlabs.gitana.bbranch.ui
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
+import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
@@ -20,6 +22,7 @@ import com.inscopexlabs.gitana.bbranch.model.RejectedOutput
 import com.inscopexlabs.gitana.bbranch.model.StoredArtifact
 import com.inscopexlabs.gitana.bbranch.setup.DraftSummary
 import com.inscopexlabs.gitana.bbranch.setup.InMemoryTaskSetupDraftStore
+import com.inscopexlabs.gitana.bbranch.setup.SetupStep
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchException
@@ -39,6 +42,26 @@ enum class BuildBranchCredentialNotice {
     /** The saved GitHub token and its Keystore key were deleted from the device. */
     TOKEN_REMOVED,
 }
+
+/** Whether a home screen entry opens the setup wizard or a provisioned task workspace. */
+enum class HomeTaskKind {
+    DRAFT,
+    PROVISIONED,
+}
+
+/**
+ * Unified home screen item representing either a local setup draft (including a published draft
+ * that was never provisioned) or a durable provisioned task.
+ */
+data class HomeTaskItem(
+    val id: String,
+    val title: String,
+    val repository: String,
+    val statusLabel: TaskStatusLabel,
+    val kind: HomeTaskKind,
+    val updatedAtMillis: Long,
+    val step: SetupStep? = null,
+)
 
 /**
  * The ViewModel of the Build Branch screen.
@@ -65,6 +88,7 @@ class BuildBranchViewModel(
     private val clipboard: BuildBranchClipboard,
     private val draftStore: TaskSetupDraftStore = InMemoryTaskSetupDraftStore(),
     private val credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
+    private val provisionedTaskRepository: ProvisionedTaskRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<BuildBranchUiState>(BuildBranchUiState.Loading)
@@ -151,6 +175,17 @@ class BuildBranchViewModel(
      */
     val drafts: StateFlow<List<DraftSummary>> = _drafts.asStateFlow()
 
+    private val _homeTasks = MutableStateFlow<List<HomeTaskItem>>(emptyList())
+
+    /**
+     * Unified newest-first list of local setup drafts (including published unprovisioned drafts)
+     * and durable provisioned tasks for the home screen (workflow merge Stage 3).
+     */
+    val homeTasks: StateFlow<List<HomeTaskItem>> = _homeTasks.asStateFlow()
+
+    private val _homeError = MutableStateFlow<String?>(null)
+    val homeError: StateFlow<String?> = _homeError.asStateFlow()
+
     private var view: BuildBranchTaskView? = null
     private var lastAction: (suspend () -> Unit)? = null
     private var running = false
@@ -159,14 +194,76 @@ class BuildBranchViewModel(
         viewModelScope.launch { credentialPersistence.load() }
         // The screen opens with the stored task, reconciled with the provider.
         viewModelScope.launch { restoreTask() }
-        viewModelScope.launch { refreshDrafts() }
+        viewModelScope.launch { reloadHomeItems() }
+    }
+
+    /** Reads the drafts of the guided setup and provisioned tasks again, newest first. */
+    fun refreshTasks() {
+        viewModelScope.launch {
+            reloadHomeItems()
+        }
     }
 
     /** Reads the drafts of the guided setup again, so that the list is up to date. */
     fun refreshDrafts() {
+        refreshTasks()
+    }
+
+    /**
+     * Removes only the local setup draft identified by [draftId]. Never deletes provisioned tasks
+     * or remote branches.
+     */
+    fun discardDraft(draftId: String) {
         viewModelScope.launch {
-            _drafts.value = runCatching { draftStore.list() }.getOrDefault(emptyList())
+            runCatching { draftStore.delete(draftId) }
+                .onSuccess { _homeError.value = null }
+                .onFailure { failure ->
+                    _homeError.value = failure.message ?: "The draft could not be discarded."
+                }
+            reloadHomeItems()
         }
+    }
+
+    fun dismissHomeError() {
+        _homeError.value = null
+    }
+
+    private suspend fun reloadHomeItems() {
+        val loadedDrafts = runCatching { draftStore.list() }.getOrDefault(emptyList())
+        val loadedProvisioned = runCatching {
+            provisionedTaskRepository?.listAll().orEmpty()
+        }.getOrDefault(emptyList())
+        val provisionedIds = loadedProvisioned.mapTo(mutableSetOf()) { it.taskId }
+
+        // A draft whose id has not been provisioned stays a Draft (even if publishedDigest != null).
+        val draftItems = loadedDrafts
+            .filter { it.id !in provisionedIds }
+            .map { summary ->
+                HomeTaskItem(
+                    id = summary.id,
+                    title = summary.title,
+                    repository = summary.repository,
+                    statusLabel = TaskStatusLabel.DRAFT,
+                    kind = HomeTaskKind.DRAFT,
+                    updatedAtMillis = summary.updatedAtMillis,
+                    step = summary.step,
+                )
+            }
+
+        val provisionedItems = loadedProvisioned.map { record ->
+            HomeTaskItem(
+                id = record.taskId,
+                title = record.provisioned.title,
+                repository = record.provisioned.repository,
+                statusLabel = record.statusLabel(),
+                kind = HomeTaskKind.PROVISIONED,
+                updatedAtMillis = maxOf(record.updatedAtMillis, record.createdAtMillis),
+            )
+        }
+
+        _drafts.value = loadedDrafts
+        _homeTasks.value = (draftItems + provisionedItems)
+            .sortedByDescending { it.updatedAtMillis }
     }
 
     /** Records the repository the operator typed, in the owner/name form. */

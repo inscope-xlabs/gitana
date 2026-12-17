@@ -3,14 +3,20 @@ package com.inscopexlabs.gitana.bbranch.ui
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onChildAt
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.inscopexlabs.gitana.bbranch.application.InMemoryProvisionedTaskRepository
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubFileEntry
@@ -23,6 +29,12 @@ import com.inscopexlabs.gitana.bbranch.github.TokenDeleteResult
 import com.inscopexlabs.gitana.bbranch.github.TokenReadResult
 import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchUiState
+import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
+import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
+import com.inscopexlabs.gitana.bbranch.setup.InMemoryTaskSetupDraftStore
+import com.inscopexlabs.gitana.bbranch.setup.SetupStep
+import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraft
+import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.storage.InMemoryArtifactStore
 import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
 import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
@@ -85,6 +97,8 @@ class BuildBranchScreenTest {
     private fun viewModel(
         tokenSource: GitHubTokenSource = InMemoryGitHubTokenSource(),
         credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
+        draftStore: TaskSetupDraftStore = InMemoryTaskSetupDraftStore(),
+        provisionedTaskRepository: ProvisionedTaskRepository? = null,
     ): BuildBranchViewModel {
         val coordinator = BuildBranchCoordinator(
             gitHub = provider,
@@ -100,11 +114,19 @@ class BuildBranchScreenTest {
             coordinator = coordinator,
             tokenSource = tokenSource,
             clipboard = { true },
+            draftStore = draftStore,
             credentialPersistence = credentialPersistence,
+            provisionedTaskRepository = provisionedTaskRepository,
         )
     }
 
+    private fun expandLegacyForm() {
+        composeRule.onNodeWithTag("bbranch_legacy_form_toggle").performClick()
+        composeRule.waitForIdle()
+    }
+
     private fun fillTheForm() {
+        expandLegacyForm()
         composeRule.onNodeWithTag("bbranch_repository_field").performTextInput("acme/widgets")
         composeRule.onNodeWithTag("bbranch_title_field").performTextInput("Describe the project")
         composeRule.onNodeWithTag("bbranch_objective_field").performTextInput("Write result.md.")
@@ -114,6 +136,9 @@ class BuildBranchScreenTest {
     fun `the empty state is shown when no task exists`() {
         composeRule.setContent { BuildBranchScreen(viewModel = viewModel()) }
 
+        composeRule.onNodeWithTag("bbranch_home_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_start_setup").assertIsDisplayed()
+        expandLegacyForm()
         composeRule.onNodeWithTag("bbranch_state_empty").performScrollTo().assertIsDisplayed()
     }
 
@@ -182,6 +207,7 @@ class BuildBranchScreenTest {
         )
         composeRule.setContent { BuildBranchScreen(viewModel = viewModel) }
         composeRule.waitForIdle()
+        expandLegacyForm()
 
         composeRule.onNodeWithTag("bbranch_token_field").performScrollTo().performTextInput("ghp_main_secret")
         composeRule.waitForIdle()
@@ -208,5 +234,147 @@ class BuildBranchScreenTest {
         assertEquals(null, store.savedToken)
         composeRule.onNodeWithTag("bbranch_credential_status").performScrollTo()
             .assertTextContains("No saved GitHub token", substring = true)
+    }
+
+    @Test
+    fun `home list displays drafts, published unprovisioned drafts as Draft, provisioned tasks, and routes taps`() {
+        val draftStore = InMemoryTaskSetupDraftStore()
+        val repo = InMemoryProvisionedTaskRepository(clock = { 250L })
+        kotlinx.coroutines.runBlocking {
+            draftStore.save(
+                TaskSetupDraft(
+                    id = "draft-1",
+                    repository = "acme/alpha",
+                    title = "Draft Alpha",
+                    step = SetupStep.TASK,
+                    updatedAtMillis = 100L,
+                ),
+            )
+            draftStore.save(
+                TaskSetupDraft(
+                    id = "draft-pub",
+                    repository = "acme/beta",
+                    title = "Published Only",
+                    step = SetupStep.REVIEW,
+                    publishedDigest = "c".repeat(64),
+                    updatedAtMillis = 300L,
+                ),
+            )
+            repo.create(
+                ProvisionedTaskRecord(
+                    taskId = "task-2",
+                    provisioned = ProvisionedTask(
+                        taskId = "task-2",
+                        executionId = "exec-2",
+                        repository = "acme/gamma",
+                        branch = "bbranch/task-2",
+                        title = "Provisioned Gamma",
+                        baseCommitSha = "a".repeat(40),
+                        templateRevision = "1",
+                        contractDigest = "d".repeat(64),
+                        writtenPaths = emptyList(),
+                        deliverables = emptyList(),
+                        prompt = "prompt",
+                        state = ProvisioningState.PROVISIONED,
+                    ),
+                ),
+            )
+        }
+
+        val openedDrafts = mutableListOf<String>()
+        val openedTasks = mutableListOf<String>()
+        val vm = viewModel(draftStore = draftStore, provisionedTaskRepository = repo)
+        composeRule.setContent {
+            BuildBranchScreen(
+                viewModel = vm,
+                onOpenDraft = { openedDrafts += it },
+                onOpenTask = { openedTasks += it },
+            )
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("draft-pub", "task-2", "draft-1"), vm.homeTasks.value.map { it.id })
+        composeRule.onNodeWithTag("bbranch_home_list").onChildAt(0).assertTextContains("Published Only", substring = true)
+        composeRule.onNodeWithTag("bbranch_home_list").onChildAt(1).assertTextContains("Provisioned Gamma", substring = true)
+
+        composeRule.onNodeWithTag("bbranch_home_title_draft-pub", useUnmergedTree = true).assertTextContains("Published Only")
+        composeRule.onNodeWithTag("bbranch_home_status_draft-pub", useUnmergedTree = true).assertTextContains("Draft")
+        composeRule.onNodeWithTag("bbranch_home_title_task-2", useUnmergedTree = true).assertTextContains("Provisioned Gamma")
+        composeRule.onNodeWithTag("bbranch_home_repo_task-2", useUnmergedTree = true).assertTextContains("acme/gamma")
+        composeRule.onNodeWithTag("bbranch_home_status_task-2", useUnmergedTree = true).assertTextContains("Provisioned")
+        composeRule.onNodeWithTag("bbranch_draft_discard_task-2").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_start_setup").assertIsDisplayed().assertTextContains("Create task")
+
+        composeRule.onNodeWithTag("bbranch_home_item_draft-pub").performClick()
+        composeRule.onNodeWithTag("bbranch_home_item_task-2").performClick()
+
+        composeRule.onNodeWithTag("bbranch_home_list").performScrollToNode(hasTestTag("bbranch_home_item_draft-1"))
+        composeRule.onNodeWithTag("bbranch_home_item_draft-1").assertIsDisplayed()
+
+        assertEquals(listOf("draft-pub"), openedDrafts)
+        assertEquals(listOf("task-2"), openedTasks)
+    }
+
+    @Test
+    fun `discard draft requires confirmation and removes only the confirmed local draft`() {
+        val draftStore = InMemoryTaskSetupDraftStore()
+        val repo = InMemoryProvisionedTaskRepository(clock = { 200L })
+        kotlinx.coroutines.runBlocking {
+            draftStore.save(
+                TaskSetupDraft(
+                    id = "draft-one",
+                    repository = "acme/one",
+                    title = "Discard Target",
+                    updatedAtMillis = 300L,
+                ),
+            )
+            draftStore.save(
+                TaskSetupDraft(
+                    id = "draft-two",
+                    repository = "acme/two",
+                    title = "Survivor Draft",
+                    updatedAtMillis = 100L,
+                ),
+            )
+            repo.create(
+                ProvisionedTaskRecord(
+                    taskId = "task-keep",
+                    provisioned = ProvisionedTask(
+                        taskId = "task-keep",
+                        executionId = "exec-keep",
+                        repository = "acme/keep",
+                        branch = "bbranch/task-keep",
+                        title = "Provisioned Survivor",
+                        baseCommitSha = "a".repeat(40),
+                        templateRevision = "1",
+                        contractDigest = "d".repeat(64),
+                        writtenPaths = emptyList(),
+                        deliverables = emptyList(),
+                        prompt = "prompt",
+                        state = ProvisioningState.PROVISIONED,
+                    ),
+                ),
+            )
+        }
+
+        val vm = viewModel(draftStore = draftStore, provisionedTaskRepository = repo)
+        composeRule.setContent { BuildBranchScreen(viewModel = vm) }
+        composeRule.waitForIdle()
+
+        // Open discard confirmation then cancel -> draft stays.
+        composeRule.onNodeWithTag("bbranch_draft_discard_draft-one").performClick()
+        composeRule.onNodeWithTag("bbranch_discard_draft_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_discard_draft_cancel").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_home_item_draft-one").assertIsDisplayed()
+
+        // Confirm discard -> only draft-one is removed.
+        composeRule.onNodeWithTag("bbranch_draft_discard_draft-one").performClick()
+        composeRule.onNodeWithTag("bbranch_discard_draft_confirm").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_home_item_draft-one").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_home_item_draft-two").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_home_item_task-keep").assertIsDisplayed()
     }
 }

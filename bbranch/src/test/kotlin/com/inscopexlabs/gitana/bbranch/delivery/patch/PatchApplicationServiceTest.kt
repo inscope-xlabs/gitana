@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.delivery.patch
 
 import androidx.lifecycle.SavedStateHandle
+import com.inscopexlabs.gitana.bbranch.application.InMemoryProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.ContractBlock
 import com.inscopexlabs.gitana.bbranch.contract.Deliverable
@@ -28,6 +29,7 @@ import com.inscopexlabs.gitana.bbranch.setup.InMemoryTemplateStore
 import com.inscopexlabs.gitana.bbranch.setup.SetupNotice
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupViewModel
 import com.inscopexlabs.gitana.bbranch.state.PatchDeliveryStatus
+import com.inscopexlabs.gitana.bbranch.ui.task.TaskViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -244,9 +246,10 @@ class PatchApplicationServiceTest {
         val port = FakeGitHubPort()
         val journal = InMemoryOperationJournal()
         val identity = FakeIdentityGenerator()
+        val repo = InMemoryProvisionedTaskRepository()
         val archiveDir = tempFolder.newFolder("archive")
         val verifiedArchive = VerifiedArchive(archiveDir, Dispatchers.Main)
-        val vm = TaskSetupViewModel(
+        val setupVm = TaskSetupViewModel(
             savedStateHandle = SavedStateHandle(),
             draftStore = InMemoryTaskSetupDraftStore(),
             publishedStore = InMemoryPublishedContractStore(),
@@ -255,25 +258,32 @@ class PatchApplicationServiceTest {
             tokenSource = InMemoryGitHubTokenSource(),
             identity = identity,
             provisioner = ContractProvisioner(port, journal, identity),
+            provisionedTaskRepository = repo,
+        )
+
+        setupVm.start(null)
+        setupVm.onRepositoryChanged("acme/widgets")
+        setupVm.onTokenChanged("ghp_token")
+        setupVm.testConnection()
+        setupVm.onTitleChanged("Patch greeting")
+        setupVm.onObjectiveChanged("Return a patch.")
+        setupVm.onSuccessCriterionAdded("The delivered file exists.")
+        setupVm.onDeliverableAdded("src/Hello.kt")
+        setupVm.onCapabilityChanged(AgentCapability.PATCH_ONLY)
+        setupVm.provision()
+
+        org.junit.Assert.assertNotNull(setupVm.uiState.value.failure?.toString() + " " + setupVm.uiState.value.issues, setupVm.uiState.value.provisioned)
+        val provisionedTask = setupVm.uiState.value.provisioned!!
+
+        val taskVm = TaskViewModel(
+            taskId = provisionedTask.taskId,
+            savedStateHandle = SavedStateHandle(),
+            provisionedTaskRepository = repo,
+            gitHub = port,
             archive = verifiedArchive,
             patchAdmission = PatchAdmissionService(port),
             patchApplication = PatchApplicationService(port, journal),
         )
-
-        vm.start(null)
-        vm.onRepositoryChanged("acme/widgets")
-        vm.onTokenChanged("ghp_token")
-        vm.testConnection()
-        vm.onTitleChanged("Patch greeting")
-        vm.onObjectiveChanged("Return a patch.")
-        vm.onSuccessCriterionAdded("The delivered file exists.")
-        vm.onDeliverableAdded("src/Hello.kt")
-        vm.onCapabilityChanged(AgentCapability.PATCH_ONLY)
-        vm.publish()
-        vm.provision()
-
-        org.junit.Assert.assertNotNull(vm.uiState.value.failure?.toString() + " " + vm.uiState.value.issues, vm.uiState.value.provisioned)
-        val provisionedTask = vm.uiState.value.provisioned!!
         port.seedCommitFile(provisionedTask.branchHeadSha, "src/Hello.kt", "package h\nfun hi() = 1\n", provisionedTask.branch)
 
         val patch = """
@@ -284,25 +294,25 @@ class PatchApplicationServiceTest {
             -fun hi() = 1
             +fun hi() = 2
         """.trimIndent() + "\n"
-        vm.onPatchTextChanged(patch, PatchInputMethod.PASTE)
-        vm.validatePatch()
-        assertEquals(PatchDeliveryStatus.PATCH_READY_FOR_REVIEW, vm.uiState.value.taskState.patchStatus)
+        taskVm.onPatchTextChanged(patch, PatchInputMethod.PASTE)
+        taskVm.validatePatch()
+        assertEquals(PatchDeliveryStatus.PATCH_READY_FOR_REVIEW, taskVm.uiState.value.taskState.patchStatus)
 
-        vm.applyPatch()
-        assertEquals(SetupNotice.PATCH_APPLIED, vm.uiState.value.notice)
-        assertEquals(PatchDeliveryStatus.PATCH_COMMITTED, vm.uiState.value.taskState.patchStatus)
+        taskVm.applyPatch()
+        assertEquals(SetupNotice.PATCH_APPLIED, taskVm.uiState.value.notice)
+        assertEquals(PatchDeliveryStatus.PATCH_COMMITTED, taskVm.uiState.value.taskState.patchStatus)
 
         // Branch deletion must stay blocked prior to archive verification.
-        vm.deleteTaskBranch()
-        assertEquals("ARCHIVE_NOT_VERIFIED", vm.uiState.value.failure?.code)
+        taskVm.deleteTaskBranch()
+        assertEquals("ARCHIVE_NOT_VERIFIED", taskVm.uiState.value.failure?.code)
         assertTrue(port.branches.containsKey(provisionedTask.branch))
 
-        vm.collectDelivery()
-        assertEquals(SetupNotice.ARCHIVE_VERIFIED, vm.uiState.value.notice)
-        assertEquals(PatchDeliveryStatus.ARTIFACTS_VERIFIED, vm.uiState.value.taskState.patchStatus)
+        taskVm.collectDelivery()
+        assertEquals(SetupNotice.ARCHIVE_VERIFIED, taskVm.uiState.value.notice)
+        assertEquals(PatchDeliveryStatus.ARTIFACTS_VERIFIED, taskVm.uiState.value.taskState.patchStatus)
 
-        vm.deleteTaskBranch()
-        assertEquals(SetupNotice.BRANCH_DELETED, vm.uiState.value.notice)
+        taskVm.deleteTaskBranch()
+        assertEquals(SetupNotice.BRANCH_DELETED, taskVm.uiState.value.notice)
         assertFalse(port.branches.containsKey(provisionedTask.branch))
     }
 }

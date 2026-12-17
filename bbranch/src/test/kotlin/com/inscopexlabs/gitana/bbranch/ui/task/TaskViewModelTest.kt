@@ -1,0 +1,373 @@
+package com.inscopexlabs.gitana.bbranch.ui.task
+
+import androidx.lifecycle.SavedStateHandle
+import com.inscopexlabs.gitana.bbranch.application.InMemoryProvisionedTaskRepository
+import com.inscopexlabs.gitana.bbranch.application.PilotTaskPhase
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
+import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
+import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
+import com.inscopexlabs.gitana.bbranch.contract.Transport
+import com.inscopexlabs.gitana.bbranch.delivery.GitDataCommitter
+import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAdmissionService
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchApplicationService
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchInputMethod
+import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
+import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
+import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
+import com.inscopexlabs.gitana.bbranch.setup.AgentCapability
+import com.inscopexlabs.gitana.bbranch.setup.FakeIdentityGenerator
+import com.inscopexlabs.gitana.bbranch.setup.InMemoryPublishedContractStore
+import com.inscopexlabs.gitana.bbranch.setup.InMemoryTaskSetupDraftStore
+import com.inscopexlabs.gitana.bbranch.setup.InMemoryTemplateStore
+import com.inscopexlabs.gitana.bbranch.setup.SetupNotice
+import com.inscopexlabs.gitana.bbranch.setup.TaskSetupViewModel
+import com.inscopexlabs.gitana.bbranch.state.DeliveryState
+import com.inscopexlabs.gitana.bbranch.state.ExecutionState
+import com.inscopexlabs.gitana.bbranch.state.PatchDeliveryStatus
+import com.inscopexlabs.gitana.bbranch.state.RepositoryState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TaskViewModelTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private val provider = FakeGitHubPort()
+    private val tokenSource = InMemoryGitHubTokenSource()
+    private val drafts = InMemoryTaskSetupDraftStore()
+    private val published = InMemoryPublishedContractStore()
+    private val templates = InMemoryTemplateStore()
+    private val identity = FakeIdentityGenerator()
+    private val repo = InMemoryProvisionedTaskRepository()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun provisionTask(
+        title: String = "Add the greeting",
+        deliverablePath: String = "outputs/result.txt",
+        capability: AgentCapability = AgentCapability.TEXT_ONLY,
+    ): String {
+        tokenSource.setToken("ghp_secret")
+        val setupVm = TaskSetupViewModel(
+            savedStateHandle = SavedStateHandle(),
+            draftStore = drafts,
+            publishedStore = published,
+            templateStore = templates,
+            gitHub = provider,
+            tokenSource = tokenSource,
+            identity = identity,
+            provisioner = ContractProvisioner(
+                gitHub = provider,
+                journal = InMemoryOperationJournal(),
+                identity = identity,
+            ),
+            provisionedTaskRepository = repo,
+        )
+        setupVm.start(null)
+        setupVm.onRepositoryChanged("acme/widgets")
+        setupVm.onTokenChanged("ghp_secret")
+        setupVm.onTitleChanged(title)
+        setupVm.onObjectiveChanged("Write the greeting service.")
+        setupVm.onSuccessCriterionAdded("The delivered file exists.")
+        setupVm.onDeliverableAdded(deliverablePath)
+        setupVm.onCapabilityChanged(capability)
+        setupVm.provision()
+        return setupVm.uiState.value.provisioned!!.taskId
+    }
+
+    private fun taskViewModel(
+        taskId: String,
+        archive: VerifiedArchive? = VerifiedArchive(tempFolder.newFolder()),
+    ): TaskViewModel = TaskViewModel(
+        taskId = taskId,
+        savedStateHandle = SavedStateHandle(),
+        provisionedTaskRepository = repo,
+        gitHub = provider,
+        clipboard = { true },
+        share = { _, _ -> true },
+        committer = GitDataCommitter(provider, InMemoryOperationJournal()),
+        archive = archive,
+        patchAdmission = PatchAdmissionService(provider),
+        patchApplication = PatchApplicationService(provider, InMemoryOperationJournal()),
+    )
+
+    @Test
+    fun `the instructions are copied and the execution stands at submitted`() = runTest {
+        val taskId = provisionTask()
+        val vm = taskViewModel(taskId)
+        advanceUntilIdle()
+
+        vm.copyInstructions()
+        advanceUntilIdle()
+
+        assertEquals(ProvisioningState.SUBMITTED, vm.uiState.value.provisioned?.state)
+        assertEquals(SetupNotice.INSTRUCTIONS_COPIED, vm.uiState.value.notice)
+        assertEquals(TaskStatusLabel.SUBMITTED, vm.uiState.value.taskStatusLabel)
+    }
+
+    @Test
+    fun `the agent is marked as started and then as working`() = runTest {
+        val taskId = provisionTask()
+        val vm = taskViewModel(taskId)
+        advanceUntilIdle()
+
+        vm.markAgentStarted()
+        advanceUntilIdle()
+        assertEquals(ProvisioningState.ACCEPTED, vm.uiState.value.provisioned?.state)
+
+        vm.markAgentStarted()
+        advanceUntilIdle()
+        assertEquals(ProvisioningState.RUNNING, vm.uiState.value.provisioned?.state)
+    }
+
+    @Test
+    fun `the delivery is checked against the stored frozen contract`() = runTest {
+        val taskId = provisionTask()
+        // Mutate draft after provisioning to confirm TaskViewModel ignores drafts and reads frozenContractJson.
+        val draft = drafts.load(taskId)!!
+        drafts.save(draft.copy(title = "Modified draft title"))
+
+        val vm = taskViewModel(taskId)
+        advanceUntilIdle()
+        val contract = vm.currentContract()!!
+        assertEquals("Add the greeting", contract.task.title)
+        assertNotNull(contract.frozenJson)
+
+        vm.onDeliveryTextChanged(envelopeOf(contract))
+        vm.validateDelivery()
+
+        val outcome = vm.uiState.value.deliveryOutcome
+        assertNotNull(outcome)
+        assertTrue(outcome!!.accepted)
+        assertEquals(1, outcome.files.size)
+        assertEquals(TaskPrimaryAction.COMMIT, vm.uiState.value.primaryAction)
+    }
+
+    @Test
+    fun `a refused delivery offers a correction prompt`() = runTest {
+        val taskId = provisionTask(deliverablePath = "src/main/kotlin/Hello.kt")
+        val vm = taskViewModel(taskId)
+        advanceUntilIdle()
+        val contract = vm.currentContract()!!
+
+        vm.onDeliveryTextChanged(envelopeOf(contract).replace("hello", "hello {"))
+        vm.validateDelivery()
+        vm.buildCorrectionPrompt()
+
+        val outcome = vm.uiState.value.deliveryOutcome
+        assertNotNull(outcome)
+        assertFalse(outcome!!.accepted)
+        assertNotNull(vm.uiState.value.correctionPrompt)
+        assertEquals(TaskPrimaryAction.CHECK_DELIVERY, vm.uiState.value.primaryAction)
+    }
+
+    @Test
+    fun `primary action advances across handoff, check, commit, and collect`() = runTest {
+        val archiveWorker = VerifiedArchive(
+            rootDirectory = tempFolder.newFolder(),
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+        )
+        val taskId = provisionTask()
+        val vm = taskViewModel(taskId, archive = archiveWorker)
+        advanceUntilIdle()
+        val contract = vm.currentContract()!!
+
+        assertEquals(TaskStatusLabel.PROVISIONED, vm.uiState.value.taskStatusLabel)
+        assertEquals(TaskPrimaryAction.COPY_HANDOFF, vm.uiState.value.primaryAction)
+
+        vm.onDeliveryTextChanged(envelopeOf(contract))
+        assertEquals(TaskStatusLabel.SUBMITTED, vm.uiState.value.taskStatusLabel)
+        assertEquals(TaskPrimaryAction.CHECK_DELIVERY, vm.uiState.value.primaryAction)
+
+        vm.validateDelivery()
+        assertEquals(TaskPrimaryAction.COMMIT, vm.uiState.value.primaryAction)
+
+        vm.commitDelivery()
+        advanceUntilIdle()
+        assertEquals(TaskStatusLabel.COMMITTED, vm.uiState.value.taskStatusLabel)
+        assertEquals(TaskPrimaryAction.COLLECT_FILES, vm.uiState.value.primaryAction)
+
+        vm.collectDelivery()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.primaryAction)
+    }
+
+    @Test
+    fun `input for task A never reaches task B`() = runTest {
+        val taskA = provisionTask(title = "Task A")
+        val taskB = provisionTask(title = "Task B")
+        assertNotEquals(taskA, taskB)
+
+        val vmA = taskViewModel(taskA)
+        val vmB = taskViewModel(taskB)
+        advanceUntilIdle()
+
+        vmA.onSharedDeliveryText("delivery payload belonging only to A")
+        advanceUntilIdle()
+
+        assertEquals("delivery payload belonging only to A", vmA.uiState.value.deliveryText)
+        assertEquals(TaskTab.DELIVERY, vmA.uiState.value.selectedTab)
+        assertEquals("", vmB.uiState.value.deliveryText)
+        assertEquals(TaskPrimaryAction.COPY_HANDOFF, vmB.uiState.value.primaryAction)
+    }
+
+    @Test
+    fun `provisioned progress, handoff, commit, archive, and branch deletion survive ViewModel restart`() = runTest {
+        val archiveWorker = VerifiedArchive(
+            rootDirectory = tempFolder.newFolder(),
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+        )
+        provider.authenticatedUser = "octocat"
+
+        val taskId = provisionTask(title = "Stage 2 survival task")
+        val vm1 = taskViewModel(taskId, archive = archiveWorker)
+        advanceUntilIdle()
+        assertNotNull(vm1.uiState.value.provisioned)
+        assertEquals(PilotTaskPhase.ACTIVE, vm1.uiState.value.taskPhase)
+        assertEquals(TaskStatusLabel.PROVISIONED, vm1.uiState.value.taskStatusLabel)
+
+        vm1.markAgentStarted()
+        advanceUntilIdle()
+        assertEquals(ProvisioningState.ACCEPTED, vm1.uiState.value.provisioned!!.state)
+        assertEquals(TaskStatusLabel.SUBMITTED, vm1.uiState.value.taskStatusLabel)
+
+        val vm2 = taskViewModel(taskId, archive = archiveWorker)
+        advanceUntilIdle()
+        assertEquals(ProvisioningState.ACCEPTED, vm2.uiState.value.provisioned!!.state)
+        assertEquals(vm1.uiState.value.provisioned!!.prompt, vm2.uiState.value.provisioned!!.prompt)
+        assertEquals(vm1.uiState.value.provisioned!!.writtenPaths, vm2.uiState.value.provisioned!!.writtenPaths)
+        assertEquals(TaskStatusLabel.SUBMITTED, vm2.uiState.value.taskStatusLabel)
+
+        vm2.onDeliveryTextChanged(envelopeOf(vm2.currentContract()!!))
+        vm2.validateDelivery()
+        vm2.commitDelivery()
+        advanceUntilIdle()
+        assertEquals(DeliveryState.DELIVERED, vm2.uiState.value.taskState.delivery)
+        assertEquals(TaskStatusLabel.COMMITTED, vm2.uiState.value.taskStatusLabel)
+
+        vm2.collectDelivery()
+        advanceUntilIdle()
+        assertTrue(vm2.uiState.value.archiveVerification?.verified == true)
+        assertEquals(PilotTaskPhase.COMPLETE, vm2.uiState.value.taskPhase)
+
+        vm2.deleteTaskBranch()
+        advanceUntilIdle()
+        assertEquals(RepositoryState.BRANCH_DELETED, vm2.uiState.value.taskState.repository)
+
+        val vm3 = taskViewModel(taskId, archive = archiveWorker)
+        advanceUntilIdle()
+        assertEquals(DeliveryState.DELIVERED, vm3.uiState.value.taskState.delivery)
+        assertEquals(ExecutionState.COMPLETED, vm3.uiState.value.taskState.execution)
+        assertEquals(RepositoryState.BRANCH_DELETED, vm3.uiState.value.taskState.repository)
+        assertTrue(vm3.uiState.value.archiveVerification?.verified == true)
+        assertEquals(vm2.uiState.value.commitSha, vm3.uiState.value.commitSha)
+        assertEquals(vm2.uiState.value.attestation, vm3.uiState.value.attestation)
+        assertEquals(PilotTaskPhase.COMPLETE, vm3.uiState.value.taskPhase)
+        assertEquals(TaskStatusLabel.COMMITTED, vm3.uiState.value.taskStatusLabel)
+    }
+
+    @Test
+    fun `uncommitted saved delivery is re-validated on reload and never trusts a saved accepted flag`() = runTest {
+        val taskId = provisionTask(title = "Revalidation task")
+        val saved = repo.load(taskId)!!
+        repo.update(
+            taskId = taskId,
+            expectedRecordVersion = saved.recordVersion,
+            eventKind = "tamper_for_test",
+            eventDetail = "Inject invalid payload with saved CHECKS_PASSED",
+        ) { current ->
+            current.copy(
+                deliveryText = "corrupted non-envelope delivery",
+                taskState = current.taskState.copy(delivery = DeliveryState.CHECKS_PASSED),
+            )
+        }
+
+        val vm2 = taskViewModel(taskId)
+        advanceUntilIdle()
+
+        assertNotNull(vm2.uiState.value.deliveryOutcome)
+        assertFalse(vm2.uiState.value.deliveryOutcome!!.accepted)
+        assertEquals(DeliveryState.CHECKS_FAILED, vm2.uiState.value.taskState.delivery)
+    }
+
+    @Test
+    fun `uncommitted saved patch is re-admitted on reload without trusting cached flag`() = runTest {
+        val taskId = provisionTask(
+            title = "Patch reload",
+            deliverablePath = "src/Hello.kt",
+            capability = AgentCapability.PATCH_ONLY,
+        )
+        val saved = repo.load(taskId)!!
+        repo.update(
+            taskId = taskId,
+            expectedRecordVersion = saved.recordVersion,
+            eventKind = "tamper_patch",
+            eventDetail = "Inject invalid patch with saved PATCH_READY_FOR_REVIEW",
+        ) { current ->
+            current.copy(
+                patchText = "not a valid diff",
+                patchInputMethod = PatchInputMethod.PASTE,
+                patchAttempt = 1,
+                taskState = current.taskState.copy(
+                    delivery = DeliveryState.CHECKS_PASSED,
+                    patchStatus = PatchDeliveryStatus.PATCH_READY_FOR_REVIEW,
+                ),
+            )
+        }
+
+        val vm2 = taskViewModel(taskId)
+        advanceUntilIdle()
+
+        assertNull(vm2.uiState.value.admittedPatch)
+        assertEquals(PatchDeliveryStatus.PATCH_REJECTED, vm2.uiState.value.taskState.patchStatus)
+        assertEquals(DeliveryState.CHECKS_FAILED, vm2.uiState.value.taskState.delivery)
+        assertEquals(Transport.UNIFIED_DIFF_V1, vm2.activeDeliveryTransport())
+    }
+}
+
+private fun envelopeOf(contract: BuildTaskContract): String {
+    val path = contract.delivery.requiredArtifacts[0].path
+    val manifest = "{\"files\":[{\"path\":\"" + path + "\",\"media_type\":\"text/plain\"}]}"
+    return listOf(
+        "--- BEGIN GITANA DELIVERY v1 ---",
+        "contract: " + contract.contract.name,
+        "contract_version: " + contract.contract.version,
+        "contract_digest: " + contract.digest(),
+        "task_id: " + contract.task.taskId,
+        "execution_id: " + contract.task.executionId,
+        "manifest: " + manifest,
+        "--- FILE " + path + " ---",
+        "hello",
+        "--- END FILE " + path + " ---",
+        "--- END GITANA DELIVERY v1 ---",
+    ).joinToString("\n")
+}

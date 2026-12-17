@@ -263,4 +263,125 @@ class TaskSetupScreenTest {
         composeRule.onNodeWithTag("bbranch_setup_credential_status").performScrollTo()
             .assertTextContains("No saved GitHub token", substring = true)
     }
+
+    @Test
+    fun `step 5 shows only summary, view contract, back, and single primary button provision task`() {
+        val viewModel = viewModel()
+        composeRule.setContent {
+            TaskSetupScreen(viewModel = viewModel)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_repository_field").performScrollTo().performTextInput("acme/widgets")
+        composeRule.onNodeWithTag("bbranch_setup_token_field").performScrollTo().performTextInput("ghp_secret")
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().performTextInput("Step 5 cleanup")
+        composeRule.onNodeWithTag("bbranch_setup_objective_field").performScrollTo().performTextInput("Verify clean review step.")
+        viewModel.onSuccessCriterionAdded("File delivered.")
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("bbranch_setup_new_path_field").performScrollTo().performTextInput("outputs/result.txt")
+        composeRule.onNodeWithTag("bbranch_setup_add_file_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_review_repository").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_view_contract").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_back").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_provision_button").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("bbranch_setup_publish_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_setup_finish").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_provisioned").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_delivery_intake").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_patch_intake").assertDoesNotExist()
+    }
+
+    @Test
+    fun `close button appears on every wizard step and keeps the saved draft`() {
+        val viewModel = viewModel()
+        var closedCount = 0
+        composeRule.setContent {
+            TaskSetupScreen(
+                viewModel = viewModel,
+                onClose = { closedCount += 1 },
+            )
+        }
+        composeRule.waitForIdle()
+
+        // Step 1: REPOSITORY
+        composeRule.onNodeWithTag("bbranch_setup_close").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_repository_field").performScrollTo().performTextInput("acme/widgets")
+        composeRule.onNodeWithTag("bbranch_setup_token_field").performScrollTo().performTextInput("ghp_secret")
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Step 2: TASK
+        composeRule.onNodeWithTag("bbranch_setup_close").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().performTextInput("Draft kept on close")
+        composeRule.onNodeWithTag("bbranch_setup_objective_field").performScrollTo().performTextInput("Produce output.")
+        viewModel.onSuccessCriterionAdded("Output exists.")
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Step 3: DELIVERABLES
+        composeRule.onNodeWithTag("bbranch_setup_close").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_new_path_field").performScrollTo().performTextInput("outputs/out.txt")
+        composeRule.onNodeWithTag("bbranch_setup_add_file_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Step 4: CAPABILITIES
+        composeRule.onNodeWithTag("bbranch_setup_close").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Step 5: REVIEW
+        composeRule.onNodeWithTag("bbranch_setup_close").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, closedCount)
+        val saved = kotlinx.coroutines.runBlocking { drafts.list() }
+        assertEquals(1, saved.size)
+        assertEquals("Draft kept on close", saved.first().title)
+        assertEquals(SetupStep.REVIEW, saved.first().step)
+    }
+
+    @Test
+    fun `discard draft in wizard requires confirmation and removes only the open draft`() {
+        kotlinx.coroutines.runBlocking {
+            drafts.save(
+                TaskSetupDraft(
+                    id = "other-draft",
+                    repository = "acme/other",
+                    title = "Other draft stays",
+                    updatedAtMillis = 50L,
+                ),
+            )
+        }
+        val viewModel = viewModel()
+        var closedCount = 0
+        composeRule.setContent {
+            TaskSetupScreen(
+                viewModel = viewModel,
+                onClose = { closedCount += 1 },
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_title_field")
+        val openDraftId = viewModel.uiState.value.draft.id
+        composeRule.onNodeWithTag("bbranch_setup_discard").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_discard_draft_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_discard_draft_confirm").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, closedCount)
+        val remaining = kotlinx.coroutines.runBlocking { drafts.list() }.map { it.id }
+        assertTrue(openDraftId !in remaining)
+        assertEquals(listOf("other-draft"), remaining)
+    }
 }

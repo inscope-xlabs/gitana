@@ -26,6 +26,30 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE profile = :profile ORDER BY updated_at_millis DESC")
     suspend fun listByProfile(profile: String): List<TaskEntity>
 
+    @Query(
+        """
+        UPDATE tasks
+        SET title = :title,
+            repository_slug = :repositorySlug,
+            base_sha = :baseSha,
+            phase = :phase,
+            archived = :archived,
+            updated_at_millis = :updatedAtMillis,
+            record_version = record_version + 1
+        WHERE task_id = :taskId AND record_version = :expectedRecordVersion
+        """,
+    )
+    suspend fun updateIfVersionMatches(
+        taskId: String,
+        title: String,
+        repositorySlug: String,
+        baseSha: String,
+        phase: String,
+        archived: Boolean,
+        updatedAtMillis: Long,
+        expectedRecordVersion: Long,
+    ): Int
+
     @Query("DELETE FROM tasks WHERE task_id = :taskId")
     suspend fun deleteById(taskId: String)
 }
@@ -169,4 +193,19 @@ interface TaskRelationshipDao {
 
     @Query("SELECT * FROM task_relationships WHERE relationship_type = 'requires' AND related_task_id = :requiredTaskId")
     suspend fun listDependentsOf(requiredTaskId: String): List<TaskRelationshipEntity>
+}
+
+@Dao
+interface ProvisionedTaskDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ProvisionedTaskEntity)
+
+    @Query("SELECT * FROM provisioned_tasks WHERE task_id = :taskId LIMIT 1")
+    suspend fun getById(taskId: String): ProvisionedTaskEntity?
+
+    @Query("SELECT * FROM provisioned_tasks ORDER BY updated_at_millis DESC")
+    suspend fun listAll(): List<ProvisionedTaskEntity>
+
+    @Query("DELETE FROM provisioned_tasks WHERE task_id = :taskId")
+    suspend fun deleteById(taskId: String)
 }

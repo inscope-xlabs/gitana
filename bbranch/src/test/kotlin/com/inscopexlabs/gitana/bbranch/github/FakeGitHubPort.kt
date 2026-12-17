@@ -26,6 +26,9 @@ class FakeGitHubPort(
     /** When this is set, every call fails with it. */
     var failure: Throwable? = null
 
+    /** When this is set, branch creation and file writes fail with it (reads still succeed). */
+    var writeFailure: Throwable? = null
+
     /** The branches that exist, mapped to their commit. */
     val branches = linkedMapOf<String, String>()
 
@@ -88,6 +91,7 @@ class FakeGitHubPort(
     ): GitHubBranch {
         recordCall("createBranch", repository)
         failure?.let { throw it }
+        writeFailure?.let { throw it }
         branches[branchKey(repository, branch)] = baseSha
         return GitHubBranch(branch, baseSha)
     }
@@ -100,6 +104,7 @@ class FakeGitHubPort(
     ): GitHubFileEntry {
         recordCall("writeFile", repository)
         failure?.let { throw it }
+        writeFailure?.let { throw it }
         val bytes = content.toByteArray(Charsets.UTF_8)
         files[key(repository, branch, path)] = bytes
         writtenFiles += path

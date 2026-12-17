@@ -21,6 +21,7 @@ words. **A is always the proposed default.** Do not put secrets in this file.
 | D-06 | Are both delivery profiles in the pilot? | Yes | P0.2 | Decided |
 | D-07 | Retention for `single_branch` tasks? | Until the operator deletes | P6.5 | Decided |
 | D-08 | What happens to the earlier Build Branch plans? | Close them; keep specifications and registers | — | Decided |
+| D-09 | Pull workflow merge forward ahead of full P3/P5? | Parts of P3.3, P5.1, P5.2 and P5.3 pulled forward | Stage 1–5 (PIR-003) | Decided |
 
 ## Entries
 
@@ -107,6 +108,15 @@ migrate existing gaps to v2 pilot addendums so as to realise a single implementa
 Takes effect when the owner merges the change that records it. It authorises no work package and does not by itself
 change the status of specification v2. Disposition: [plan-closure.md](plan-closure.md).
 
+### D-09: Workflow merge pulled forward
+
+- **A.** Pull forward parts of **P3.3**, **P5.1**, **P5.2** and **P5.3** under the [pre-phase workflow merge plan](pre-phase-workflow-merge-plan.md) so the wizard ends at provisioning, post-provision actions run on a dedicated task screen, and progress persists in Room across restarts (`PIR-003`).
+- **B.** Wait for full `P0.2`, `P3.1`, and `P4` before persisting guided-setup progress or uniting the screens.
+
+**Answer:** A  
+**Date:** 2026-12-16  
+**Notes:** Owner decision dated 2026-12-16 ([pre-phase-workflow-merge-plan.md](pre-phase-workflow-merge-plan.md)): parts of P3.3, P5.1, P5.2 and P5.3 are pulled forward; full transition rules (`P3.1`), recovery/reconciliation (`P4`), and `v3.1` remain out of scope until later phases.
+
 ## Related authorisations
 
 Separate from the decisions above. Blank means **not authorised**.
@@ -115,7 +125,7 @@ Separate from the decisions above. Blank means **not authorised**.
 |---|---|---|---|
 | AUTH-1 | Implement Phase 0 documents | YES | 2026-12-12 |
 | AUTH-2 | Implement Phase 1 | P1.1, P1.2, P1.3: YES | 2026-12-12 |
-| AUTH-3 | Implement later phases (name them) | P2.1, P2.2, P2.3, P2.4: YES (2026-12-13); P2.5, P2.6: YES (2026-12-14); P2.7: YES | 2026-12-15 |
+| AUTH-3 | Implement later phases (name them) | P2.1, P2.2, P2.3, P2.4: YES (2026-12-13); P2.5, P2.6: YES (2026-12-14); P2.7: YES (2026-12-15); Pre-phase workflow merge Stage 1 (parts of P3.3, P5.1, P5.2, P5.3): YES | 2026-12-16 |
 | AUTH-4 | Add approved dependencies | YES | 2026-12-12 |
 | AUTH-5 | Merge without separate approval | NO | 2026-12-12 |
 | AUTH-6 | Live GitHub or device operations by an agent | YES | 2026-12-12 |

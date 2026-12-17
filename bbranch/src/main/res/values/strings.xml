@@ -201,7 +201,7 @@
     <string name="bbranch_setup_notice_template">The template was applied to the task.</string>
     <string name="bbranch_setup_notice_template_saved">The template was saved.</string>
     <string name="bbranch_setup_notice_contract">The contract was published and frozen.</string>
-    <string name="bbranch_setup_provision">Provision the branch</string>
+    <string name="bbranch_setup_provision">Provision task</string>
     <string name="bbranch_setup_provision_help">The branch is created, the contract, the task sheet and the inputs are written onto it, and every file is read back.</string>
     <string name="bbranch_setup_provisioned_heading">The task branch</string>
     <string name="bbranch_setup_state_label">Execution</string>
@@ -248,6 +248,33 @@
     <string name="bbranch_setup_notice_branch_deleted">Collected — branch deleted. The files remain on the device.</string>
     <string name="bbranch_setup_notice_tier_a_accepted">The changes of the agent passed the policy of the task.</string>
     <string name="bbranch_setup_notice_tier_a_refused">The changes of the agent broke the policy of the task.</string>
+
+    <!-- Task screen & host shared delivery routing (workflow merge Stage 2) -->
+    <string name="bbranch_task_loading">Loading task…</string>
+    <string name="bbranch_task_not_found">This provisioned task could not be found.</string>
+    <string name="bbranch_task_tab_handoff">Handoff</string>
+    <string name="bbranch_task_tab_delivery">Delivery</string>
+    <string name="bbranch_task_tab_details">Details</string>
+    <string name="bbranch_task_primary_copy_handoff">Copy handoff</string>
+    <string name="bbranch_task_primary_check_delivery">Check delivery</string>
+    <string name="bbranch_task_primary_commit">Commit</string>
+    <string name="bbranch_task_primary_collect_files">Collect files</string>
+    <string name="bbranch_task_details_deliverables_heading">Deliverables</string>
+    <string name="bbranch_task_details_contract_heading">Frozen contract</string>
+    <string name="bbranch_task_details_digest_label">Contract digest</string>
+    <string name="bbranch_task_details_actions_heading">Collection and cleanup</string>
+    <string name="bbranch_shared_picker_title">Send shared text to which task?</string>
+    <string name="bbranch_shared_picker_body">Choose the provisioned task whose delivery intake should receive the shared text.</string>
+    <string name="bbranch_shared_picker_empty">No provisioned task is open or saved yet. Provision a task first before sharing delivery text.</string>
+
+    <!-- Home task list & draft management (workflow merge Stage 3) -->
+    <string name="bbranch_home_empty">No tasks or drafts yet. Tap Create task below to set up a task.</string>
+    <string name="bbranch_home_untitled">Untitled task</string>
+    <string name="bbranch_home_repository_unset">Repository not set yet</string>
+    <string name="bbranch_discard_draft_title">Discard local draft?</string>
+    <string name="bbranch_discard_draft_body">This removes only the local draft for %1$s on this device. Provisioned tasks and remote GitHub branches are not affected.</string>
+    <string name="bbranch_home_legacy_show">Show legacy single-task form</string>
+    <string name="bbranch_home_legacy_hide">Hide legacy single-task form</string>
 
     <!-- Patch delivery (POC v2 unified_diff_v1) -->
     <string name="bbranch_setup_capability_patch_only">It can return a patch</string>

@@ -2,6 +2,9 @@ package com.inscopexlabs.gitana.bbranch.di
 
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
+import com.inscopexlabs.gitana.bbranch.application.RoomProvisionedTaskRepository
+import com.inscopexlabs.gitana.bbranch.data.database.BuildBranchDatabase
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubClient
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
@@ -40,6 +43,7 @@ import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboardReader
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchShare
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
+import com.inscopexlabs.gitana.bbranch.ui.task.TaskViewModel
 import com.inscopexlabs.gitana.bbranch.v31.delivery.StructuralAcceptanceRunner
 import com.inscopexlabs.gitana.bbranch.v31.github.GitHubDeliveryBranchCommitter
 import com.inscopexlabs.gitana.bbranch.v31.github.GitHubOperatorIdentityVerifier
@@ -86,10 +90,19 @@ class BuildBranchGraph(
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     v31Adapters: V31Adapters? = null,
     secureTokenStore: SecureTokenStore? = null,
+    database: BuildBranchDatabase? = null,
 ) {
 
     private val appContext: Context = context.applicationContext
     private val graphScope = CoroutineScope(SupervisorJob() + dispatcher)
+
+    /** Room database for Build Branch orchestration state (migrated explicitly, never destructive). */
+    val database: BuildBranchDatabase = database ?: BuildBranchDatabase.build(appContext)
+
+    /** Single persistence boundary for provisioned task progress (Stage 1 / PIR-003). */
+    val provisionedTaskRepository: ProvisionedTaskRepository = RoomProvisionedTaskRepository(
+        database = this.database,
+    )
 
     private val tokenStore: SecureTokenStore = secureTokenStore ?: FileSecureTokenStore(
         rootDirectory = File(appContext.noBackupFilesDir, "bbranch"),
@@ -250,6 +263,7 @@ class BuildBranchGraph(
         clipboard = clipboard,
         draftStore = drafts,
         credentialPersistence = credentialPersistence,
+        provisionedTaskRepository = provisionedTaskRepository,
     )
 
     /**
@@ -268,6 +282,21 @@ class BuildBranchGraph(
         tokenSource = tokenSource,
         identity = identity,
         provisioner = provisioner,
+        credentialPersistence = credentialPersistence,
+        provisionedTaskRepository = provisionedTaskRepository,
+    )
+
+    /**
+     * Builds the ViewModel for a single provisioned task screen, keyed by [taskId].
+     */
+    fun buildTaskViewModel(
+        taskId: String,
+        savedStateHandle: SavedStateHandle,
+    ): TaskViewModel = TaskViewModel(
+        taskId = taskId,
+        savedStateHandle = savedStateHandle,
+        provisionedTaskRepository = provisionedTaskRepository,
+        gitHub = gitHub,
         clipboard = clipboard,
         share = share,
         clipboardReader = clipboardReader,

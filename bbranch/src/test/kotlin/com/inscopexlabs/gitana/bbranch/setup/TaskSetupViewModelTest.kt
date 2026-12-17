@@ -1,11 +1,14 @@
 package com.inscopexlabs.gitana.bbranch.setup
 
 import androidx.lifecycle.SavedStateHandle
+import com.inscopexlabs.gitana.bbranch.application.InMemoryProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.contract.ContractIssueCode
-import com.inscopexlabs.gitana.bbranch.contract.string
-import com.inscopexlabs.gitana.bbranch.contract.obj
-import com.inscopexlabs.gitana.bbranch.contract.asObject
+import com.inscopexlabs.gitana.bbranch.contract.Json
 import com.inscopexlabs.gitana.bbranch.contract.Transport
+import com.inscopexlabs.gitana.bbranch.contract.asObject
+import com.inscopexlabs.gitana.bbranch.contract.obj
+import com.inscopexlabs.gitana.bbranch.contract.sha256Hex
+import com.inscopexlabs.gitana.bbranch.contract.string
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
@@ -104,6 +107,7 @@ class TaskSetupViewModelTest {
         historyStore: RepositoryHistoryStore? = null,
         tokenSource: GitHubTokenSource = this.tokenSource,
         credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
+        provisionedTaskRepository: com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository? = null,
     ) = TaskSetupViewModel(
         savedStateHandle = savedStateHandle,
         draftStore = drafts,
@@ -118,9 +122,8 @@ class TaskSetupViewModelTest {
             journal = InMemoryOperationJournal(),
             identity = identity,
         ),
-        clipboard = { true },
-        share = { _, _ -> true },
         credentialPersistence = credentialPersistence,
+        provisionedTaskRepository = provisionedTaskRepository,
     )
 
     @Test
@@ -155,7 +158,6 @@ class TaskSetupViewModelTest {
         assertEquals("ghp_secret_value", tokenSource.currentToken())
         val stored = drafts.load("task-0000000001")
         assertNotNull(stored)
-        // The draft has no field for a token at all, so the token cannot reach the store.
         assertEquals("", stored!!.title)
         assertEquals("", stored.repository)
         assertEquals("", stored.objective)
@@ -194,7 +196,6 @@ class TaskSetupViewModelTest {
         viewModel.start(null)
 
         viewModel.onSuccessCriterionAdded("The delivered file exists.")
-
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
         val deliverable = viewModel.uiState.value.draft.deliverables[0]
@@ -210,7 +211,6 @@ class TaskSetupViewModelTest {
         viewModel.start(null)
 
         viewModel.onSuccessCriterionAdded("The delivered file exists.")
-
         viewModel.onDeliverableAdded("notes.unknown")
 
         val deliverable = viewModel.uiState.value.draft.deliverables[0]
@@ -230,7 +230,7 @@ class TaskSetupViewModelTest {
     }
 
     @Test
-    fun `a contract with a problem is not published`() = runTest {
+    fun `a contract with a problem is not frozen or provisioned`() = runTest {
         val viewModel = viewModel()
         viewModel.start(null)
         viewModel.onRepositoryChanged("acme/widgets")
@@ -238,18 +238,21 @@ class TaskSetupViewModelTest {
         viewModel.onTitleChanged("Add the greeting")
         viewModel.onObjectiveChanged("Write the greeting service.")
 
-        viewModel.publish()
+        viewModel.provision()
 
         val state = viewModel.uiState.value
         assertNull(state.published)
+        assertNull(state.provisioned)
+        assertNull(state.provisionedTaskIdToOpen)
         assertEquals("CONTRACT_INVALID", state.failure?.code)
         assertTrue(state.issues.any { it.code == ContractIssueCode.NO_DELIVERABLES.name })
         assertTrue(state.issues.any { it.step == SetupStep.DELIVERABLES })
     }
 
     @Test
-    fun `a valid contract is published and frozen with its digest`() = runTest {
-        val viewModel = viewModel()
+    fun `provision freezes as BTC 1_3 with verified operator, provisions branch, saves to repo, and emits taskId`() = runTest {
+        val repo = InMemoryProvisionedTaskRepository()
+        val viewModel = viewModel(provisionedTaskRepository = repo)
         viewModel.start(null)
         viewModel.onRepositoryChanged("acme/widgets")
         viewModel.onTokenChanged("ghp_secret")
@@ -258,46 +261,35 @@ class TaskSetupViewModelTest {
         viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
-        viewModel.publish()
+        viewModel.provision()
+        advanceUntilIdle()
 
         val state = viewModel.uiState.value
         assertNotNull(state.failure?.toString(), state.published)
-        assertEquals(64, state.published!!.digest.length)
-        assertEquals(state.published!!.digest, published.load("task-0000000001")?.digest)
-        assertEquals(SetupNotice.CONTRACT_PUBLISHED, state.notice)
-        assertEquals(state.published!!.digest, drafts.load("task-0000000001")?.publishedDigest)
-    }
-
-    @Test
-    fun `a published contract is BTC 1_3 with the verified operator and a stable digest`() = runTest {
-        val viewModel = viewModel()
-        viewModel.start(null)
-        viewModel.onRepositoryChanged("acme/widgets")
-        viewModel.onTokenChanged("ghp_secret")
-        viewModel.onTitleChanged("Add the greeting")
-        viewModel.onObjectiveChanged("Write the greeting service.")
-        viewModel.onSuccessCriterionAdded("The delivered file exists.")
-        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
-
-        viewModel.publish()
-
-        assertNotNull(viewModel.uiState.value.failure?.toString(), viewModel.uiState.value.published)
-        val published = viewModel.uiState.value.published!!
-        val document = com.inscopexlabs.gitana.bbranch.contract.Json.parse(published.contractJson).asObject()!!
+        assertNotNull(state.provisioned)
+        val publishedContract = state.published!!
+        val document = Json.parse(publishedContract.contractJson).asObject()!!
         assertEquals("1.3", document.obj("contract")?.string("version"))
         assertEquals("github:9876543:operator", document.obj("contract")?.string("created_by"))
         assertEquals(
-            com.inscopexlabs.gitana.bbranch.contract.sha256Hex(published.contractJson.toByteArray(Charsets.UTF_8)),
-            published.digest,
+            sha256Hex(publishedContract.contractJson.toByteArray(Charsets.UTF_8)),
+            publishedContract.digest,
         )
-        // Rebuilding the contract must keep the stored bytes and the digest (CON-7).
-        assertEquals(published.digest, viewModel.currentContract().digest())
-        assertEquals(published.contractJson, viewModel.currentContract().canonicalJson())
+        assertEquals(publishedContract.digest, state.provisioned!!.contractDigest)
+        assertEquals("bbranch/task-0000000001", state.provisioned!!.branch)
+        assertEquals(ProvisioningState.PROVISIONED, state.provisioned!!.state)
+        assertEquals("task-0000000001", state.provisionedTaskIdToOpen)
+        assertTrue(provider.branches.containsKey("bbranch/task-0000000001"))
+        assertTrue(provider.files.keys.any { it.endsWith("/TASK.md") })
+
+        val persisted = repo.load("task-0000000001")
+        assertNotNull(persisted)
+        assertEquals(publishedContract.contractJson, persisted!!.frozenContractJson)
     }
 
     @Test
     fun `a task frozen before BTC 1_3 opens read-only and is not frozen again`() = runTest {
-        val legacy = com.inscopexlabs.gitana.bbranch.setup.PublishedContract(
+        val legacy = PublishedContract(
             taskId = "task-0000000001",
             repository = "acme/widgets",
             branch = "bbranch/task-0000000001",
@@ -307,23 +299,31 @@ class TaskSetupViewModelTest {
             publishedAtMillis = 1L,
         )
         published.save(legacy)
+        drafts.save(
+            TaskSetupDraft(
+                id = "task-0000000001",
+                executionId = "exec-0000000002",
+                repository = "acme/widgets",
+                title = "Add the greeting",
+                objective = "Write the greeting service.",
+                successCriteria = listOf("The delivered file exists."),
+                deliverables = listOf(DraftDeliverable(path = "src/main/kotlin/Hello.kt")),
+                publishedDigest = legacy.digest,
+                step = SetupStep.REVIEW,
+            ),
+        )
         val viewModel = viewModel()
-        viewModel.start(null)
-        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.start("task-0000000001")
         viewModel.onTokenChanged("ghp_secret")
-        viewModel.onTitleChanged("Add the greeting")
-        viewModel.onObjectiveChanged("Write the greeting service.")
-        viewModel.onSuccessCriterionAdded("The delivered file exists.")
-        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
 
-        viewModel.publish()
+        viewModel.provision()
 
         assertEquals("LEGACY_READ_ONLY", viewModel.uiState.value.failure?.code)
         assertEquals(legacy, published.load("task-0000000001"))
     }
 
     @Test
-    fun `without a verified operator the contract is not frozen`() = runTest {
+    fun `without a verified operator the contract is not frozen and stays on step 5`() = runTest {
         provider.userFailure = IllegalStateException("The provider is unreachable.")
         val viewModel = viewModel()
         viewModel.start(null)
@@ -333,13 +333,62 @@ class TaskSetupViewModelTest {
         viewModel.onObjectiveChanged("Write the greeting service.")
         viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+        viewModel.goTo(SetupStep.REVIEW)
 
-        viewModel.publish()
+        viewModel.provision()
+        advanceUntilIdle()
 
         val state = viewModel.uiState.value
+        assertEquals(SetupStep.REVIEW, state.step)
         assertNull(state.published)
+        assertNull(state.provisioned)
+        assertNull(state.provisionedTaskIdToOpen)
         assertEquals("OPERATOR_NOT_VERIFIED", state.failure?.code)
         assertNull(published.load("task-0000000001"))
+    }
+
+    @Test
+    fun `provision failure stays on step 5 and any subsequent edit clears publishedDigest`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Original title")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+        viewModel.goTo(SetupStep.REVIEW)
+
+        // Freeze succeeds (verified user & base SHA readable), then fail branch creation.
+        provider.writeFailure = GitHubProviderException(500, "Branch write failed")
+        viewModel.provision()
+        advanceUntilIdle()
+
+        val failedState = viewModel.uiState.value
+        assertEquals(SetupStep.REVIEW, failedState.step)
+        assertNotNull(failedState.failure)
+        assertNull(failedState.provisioned)
+        assertNull(failedState.provisionedTaskIdToOpen)
+        val priorDigest = failedState.draft.publishedDigest
+        assertNotNull(priorDigest)
+
+        // Editing any field after failed provision clears publishedDigest so old frozen bytes are never reused.
+        viewModel.onTitleChanged("Updated title after failure")
+        val editedState = viewModel.uiState.value
+        assertNull(editedState.draft.publishedDigest)
+        assertNull(editedState.published)
+        assertNull(drafts.load(editedState.draft.id)?.publishedDigest)
+
+        // Retry with fixed provider freezes fresh bytes matching the updated title.
+        provider.writeFailure = null
+        viewModel.provision()
+        advanceUntilIdle()
+
+        val recoveredState = viewModel.uiState.value
+        assertNotNull(recoveredState.provisioned)
+        assertEquals("Updated title after failure", recoveredState.published?.title)
+        assertTrue(recoveredState.draft.publishedDigest != priorDigest)
+        assertEquals(recoveredState.draft.id, recoveredState.provisionedTaskIdToOpen)
     }
 
     @Test
@@ -400,108 +449,6 @@ class TaskSetupViewModelTest {
     }
 
     @Test
-    fun `the task branch is provisioned from the frozen contract`() = runTest {
-        val viewModel = viewModel()
-        viewModel.start(null)
-        viewModel.onRepositoryChanged("acme/widgets")
-        viewModel.onTokenChanged("ghp_secret")
-        viewModel.onTitleChanged("Add the greeting")
-        viewModel.onObjectiveChanged("Write the greeting service.")
-        viewModel.onSuccessCriterionAdded("The delivered file exists.")
-        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
-
-        viewModel.provision()
-
-        val provisioned = viewModel.uiState.value.provisioned
-        assertNotNull(provisioned)
-        assertEquals("bbranch/task-0000000001", provisioned!!.branch)
-        assertEquals(ProvisioningState.PROVISIONED, provisioned.state)
-        assertEquals(64, provisioned.contractDigest.length)
-        assertTrue(provider.branches.containsKey("bbranch/task-0000000001"))
-        assertTrue(provider.files.keys.any { it.endsWith("/TASK.md") })
-    }
-
-    @Test
-    fun `the instructions are copied and the execution stands at submitted`() = runTest {
-        val viewModel = viewModel()
-        viewModel.start(null)
-        viewModel.onRepositoryChanged("acme/widgets")
-        viewModel.onTokenChanged("ghp_secret")
-        viewModel.onTitleChanged("Add the greeting")
-        viewModel.onObjectiveChanged("Write the greeting service.")
-        viewModel.onSuccessCriterionAdded("The delivered file exists.")
-        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
-        viewModel.provision()
-
-        viewModel.copyInstructions()
-
-        assertEquals(ProvisioningState.SUBMITTED, viewModel.uiState.value.provisioned?.state)
-        assertEquals(SetupNotice.INSTRUCTIONS_COPIED, viewModel.uiState.value.notice)
-    }
-
-    @Test
-    fun `the agent is marked as started and then as working`() = runTest {
-        val viewModel = viewModel()
-        viewModel.start(null)
-        viewModel.onRepositoryChanged("acme/widgets")
-        viewModel.onTokenChanged("ghp_secret")
-        viewModel.onTitleChanged("Add the greeting")
-        viewModel.onObjectiveChanged("Write the greeting service.")
-        viewModel.onSuccessCriterionAdded("The delivered file exists.")
-        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
-        viewModel.provision()
-
-        viewModel.markAgentStarted()
-        assertEquals(ProvisioningState.ACCEPTED, viewModel.uiState.value.provisioned?.state)
-
-        viewModel.markAgentStarted()
-        assertEquals(ProvisioningState.RUNNING, viewModel.uiState.value.provisioned?.state)
-    }
-
-    @Test
-    fun `the delivery is checked against the frozen contract`() = runTest {
-        val viewModel = viewModel()
-        viewModel.start(null)
-        viewModel.onRepositoryChanged("acme/widgets")
-        viewModel.onTokenChanged("ghp_secret")
-        viewModel.onTitleChanged("Add the greeting")
-        viewModel.onObjectiveChanged("Write the greeting service.")
-        viewModel.onSuccessCriterionAdded("The delivered file exists.")
-        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
-        val contract = viewModel.currentContract()
-
-        viewModel.onDeliveryTextChanged(envelopeOf(contract))
-        viewModel.validateDelivery()
-
-        val outcome = viewModel.uiState.value.deliveryOutcome
-        assertNotNull(outcome)
-        assertTrue(outcome!!.accepted)
-        assertEquals(1, outcome.files.size)
-    }
-
-    @Test
-    fun `a refused delivery offers a correction prompt`() = runTest {
-        val viewModel = viewModel()
-        viewModel.start(null)
-        viewModel.onRepositoryChanged("acme/widgets")
-        viewModel.onTokenChanged("ghp_secret")
-        viewModel.onTitleChanged("Add the greeting")
-        viewModel.onObjectiveChanged("Write the greeting service.")
-        viewModel.onSuccessCriterionAdded("The delivered file exists.")
-        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
-        val contract = viewModel.currentContract()
-
-        viewModel.onDeliveryTextChanged(envelopeOf(contract).replace("hello", "hello {"))
-        viewModel.validateDelivery()
-        viewModel.buildCorrectionPrompt()
-
-        val outcome = viewModel.uiState.value.deliveryOutcome
-        assertNotNull(outcome)
-        assertTrue(!outcome!!.accepted)
-        assertNotNull(viewModel.uiState.value.correctionPrompt)
-    }
-
-    @Test
     fun `a new draft shows nothing of the task that was open before`() = runTest {
         val viewModel = viewModel()
         viewModel.start(null)
@@ -511,9 +458,8 @@ class TaskSetupViewModelTest {
         viewModel.onObjectiveChanged("Write the greeting service.")
         viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
-        viewModel.provision()
         viewModel.goTo(SetupStep.REVIEW)
-        viewModel.onDeliveryTextChanged("the reply of the first agent")
+        viewModel.provision()
         assertNotNull(viewModel.uiState.value.provisioned)
 
         viewModel.start(null)
@@ -521,14 +467,13 @@ class TaskSetupViewModelTest {
         val state = viewModel.uiState.value
         assertTrue(state.draft.id != "task-0000000001")
         assertNull(state.provisioned)
-        assertEquals("", state.deliveryText)
-        assertNull(state.deliveryOutcome)
-        // The step of the first task is not carried over to the new one.
+        assertNull(state.published)
+        assertNull(state.provisionedTaskIdToOpen)
         assertEquals(SetupStep.REPOSITORY, state.step)
     }
 
     @Test
-    fun `coming back to the draft that is open keeps its live task`() = runTest {
+    fun `coming back to the draft that is open keeps its live draft edits`() = runTest {
         val viewModel = viewModel()
         viewModel.start(null)
         viewModel.onRepositoryChanged("acme/widgets")
@@ -537,18 +482,14 @@ class TaskSetupViewModelTest {
         viewModel.onObjectiveChanged("Write the greeting service.")
         viewModel.onSuccessCriterionAdded("The delivered file exists.")
         viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
-        viewModel.provision()
-        viewModel.goTo(SetupStep.REVIEW)
-        viewModel.onDeliveryTextChanged("the reply of the agent")
+        viewModel.goTo(SetupStep.DELIVERABLES)
 
-        // The shell opens the same draft again, for example for a text shared into the app.
         viewModel.start("task-0000000001")
 
         val state = viewModel.uiState.value
         assertEquals("task-0000000001", state.draft.id)
-        assertNotNull(state.provisioned)
-        assertEquals("the reply of the agent", state.deliveryText)
-        assertEquals(SetupStep.REVIEW, state.step)
+        assertEquals("Add the greeting", state.draft.title)
+        assertEquals(SetupStep.DELIVERABLES, state.step)
     }
 
     @Test
@@ -689,31 +630,54 @@ class TaskSetupViewModelTest {
         assertEquals("GITHUB_AUTH_FAILED", vm.uiState.value.failure?.code)
         assertFalse(vm.uiState.value.failure!!.retryable)
         assertEquals(CredentialStatus.REJECTED_BY_GITHUB, vm.uiState.value.credentialStatus)
-        // Stored record is retained for explicit replacement/removal instead of silent deletion.
         assertEquals(0, store.deleteCount)
         assertTrue(vm.uiState.value.hasSavedToken)
     }
-}
 
-/**
- * The envelope of a delivery that matches the contract.
- */
-private fun envelopeOf(contract: com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract): String {
-    val path = contract.delivery.requiredArtifacts[0].path
-    val manifest = "{\"files\":[{\"path\":\"" + path + "\",\"media_type\":\"text/plain\"}]}"
-    return listOf(
-        "--- BEGIN GITANA DELIVERY v1 ---",
-        "contract: " + contract.contract.name,
-        "contract_version: " + contract.contract.version,
-        "contract_digest: " + contract.digest(),
-        "task_id: " + contract.task.taskId,
-        "execution_id: " + contract.task.executionId,
-        "manifest: " + manifest,
-        "--- FILE " + path + " ---",
-        "hello",
-        "--- END FILE " + path + " ---",
-        "--- END GITANA DELIVERY v1 ---",
-    ).joinToString("\n")
+    @Test
+    fun `closeAndKeepDraft saves the active draft and allows resuming at the saved step`() = runTest {
+        val vm = viewModel()
+        vm.start(null)
+        vm.onRepositoryChanged("acme/widgets")
+        vm.onTitleChanged("Closed draft")
+        vm.goTo(SetupStep.DELIVERABLES)
+
+        var closed = false
+        vm.closeAndKeepDraft { closed = true }
+        advanceUntilIdle()
+
+        assertTrue(closed)
+        assertFalse(vm.uiState.value.loaded)
+        val stored = drafts.load("task-0000000001")
+        assertNotNull(stored)
+        assertEquals("Closed draft", stored!!.title)
+        assertEquals(SetupStep.DELIVERABLES, stored.step)
+
+        vm.start("task-0000000001")
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.loaded)
+        assertEquals(SetupStep.DELIVERABLES, vm.uiState.value.step)
+        assertEquals("Closed draft", vm.uiState.value.draft.title)
+    }
+
+    @Test
+    fun `discardDraftAndClose deletes only that draft and leaves other drafts and provisioned tasks intact`() = runTest {
+        drafts.save(TaskSetupDraft(id = "other-draft", title = "Keep me"))
+        val repo = InMemoryProvisionedTaskRepository()
+        val vm = viewModel(provisionedTaskRepository = repo)
+        vm.start(null)
+        val activeId = vm.uiState.value.draft.id
+        vm.onTitleChanged("Draft to discard")
+
+        var closed = false
+        vm.discardDraftAndClose { closed = true }
+        advanceUntilIdle()
+
+        assertTrue(closed)
+        assertNull(drafts.load(activeId))
+        assertEquals("Keep me", drafts.load("other-draft")?.title)
+        assertFalse(vm.uiState.value.loaded)
+    }
 }
 
 /**

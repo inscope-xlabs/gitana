@@ -1,36 +1,34 @@
 package com.inscopexlabs.gitana.bbranch.setup
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.inscopexlabs.gitana.bbranch.R
-import com.inscopexlabs.gitana.bbranch.contract.Transport
-import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchInputMethod
 import com.inscopexlabs.gitana.bbranch.setup.steps.CapabilitiesStep
 import com.inscopexlabs.gitana.bbranch.setup.steps.DeliverablesStep
 import com.inscopexlabs.gitana.bbranch.setup.steps.RepositoryStep
@@ -40,50 +38,30 @@ import com.inscopexlabs.gitana.bbranch.setup.steps.TaskStep
 /**
  * The screen of the guided setup.
  *
- * The screen draws the five steps of the wizard and dispatches the operator actions. It
- * holds no state of its own; the ViewModel owns the draft and the problems of the draft.
- *
- * Standard 1, Stage 2: the state is collected with [collectAsStateWithLifecycle], the
- * loading, empty, error and success states are all rendered, and every operator action is
- * dispatched as a call on the ViewModel.
- * Standard 1, Stage 3: the problems of the contract are shown on the step that owns them,
- * and every failure is shown with its plain message.
+ * The screen draws the five steps of the wizard and dispatches the operator actions. On step 5
+ * (Review), the single primary action is Provision task, which freezes the contract, provisions
+ * the branch, persists the provisioned task, and notifies [onProvisioned].
  */
 @Composable
 fun TaskSetupScreen(
     viewModel: TaskSetupViewModel,
     draftId: String? = null,
     modifier: Modifier = Modifier,
-    onFinished: () -> Unit = {},
+    onClose: () -> Unit = {},
+    onProvisioned: (String) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val token by viewModel.token.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null) {
-            return@rememberLauncherForActivityResult
-        }
-        val text = runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-        }.getOrNull()
-        if (text != null) {
-            viewModel.onDeliveryTextChanged(text)
-        }
-    }
-    val patchFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null) {
-            return@rememberLauncherForActivityResult
-        }
-        val text = runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-        }.getOrNull()
-        if (text != null) {
-            viewModel.onPatchTextChanged(text, PatchInputMethod.FILE_PICKER)
-        }
-    }
+    var discardDialogVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(draftId) {
         viewModel.start(draftId)
+    }
+
+    LaunchedEffect(state.provisionedTaskIdToOpen) {
+        val taskId = state.provisionedTaskIdToOpen ?: return@LaunchedEffect
+        viewModel.consumeProvisionedTaskToOpen()
+        onProvisioned(taskId)
     }
 
     Column(
@@ -94,10 +72,50 @@ fun TaskSetupScreen(
             .testTag("bbranch_setup_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = stringResource(R.string.bbranch_setup_title),
-            style = MaterialTheme.typography.headlineSmall,
-        )
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.bbranch_setup_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = { viewModel.closeAndKeepDraft(onClose) },
+                    enabled = !state.busy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("bbranch_setup_close"),
+                ) {
+                    Text(stringResource(R.string.bbranch_close))
+                }
+            }
+            if (state.loaded && state.draft.id.isNotBlank() && state.provisioned == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = { discardDialogVisible = true },
+                        enabled = !state.busy,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("bbranch_setup_discard"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.bbranch_setup_discard),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
         Text(
             text = stringResource(
                 R.string.bbranch_setup_progress,
@@ -114,6 +132,13 @@ fun TaskSetupScreen(
                 .fillMaxWidth()
                 .testTag("bbranch_setup_progress_bar"),
         )
+        if (state.busy) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bbranch_setup_busy"),
+            )
+        }
 
         state.notice?.let { notice ->
             Text(
@@ -225,48 +250,9 @@ fun TaskSetupScreen(
                     draft = state.draft,
                     contract = contract,
                     issues = TaskSetupValidation.issuesIn(state.issues, SetupStep.REVIEW),
-                    published = state.published,
                     contractPreview = state.contractPreview,
-                    busy = state.busy,
-                    provisioned = state.provisioned,
-                    taskState = state.taskState,
-                    attestation = state.attestation,
-                    commitSha = state.commitSha,
-                    archiveVerification = state.archiveVerification,
-                    deliveryText = state.deliveryText,
-                    deliveryOutcome = state.deliveryOutcome,
-                    correctionPrompt = state.correctionPrompt,
                     onViewContract = viewModel::viewContract,
                     onHideContract = viewModel::hideContract,
-                    onPublish = viewModel::publish,
-                    onProvision = viewModel::provision,
-                    onCopyInstructions = viewModel::copyInstructions,
-                    onShareInstructions = viewModel::shareInstructions,
-                    onMarkAgentStarted = viewModel::markAgentStarted,
-                    onOpenBranch = { url -> openUrl(context, url) },
-                    onDeliveryTextChanged = viewModel::onDeliveryTextChanged,
-                    onPasteFromClipboard = viewModel::pasteFromClipboard,
-                    onChooseFile = { filePicker.launch("text/*") },
-                    onValidateDelivery = viewModel::validateDelivery,
-                    onBuildCorrectionPrompt = viewModel::buildCorrectionPrompt,
-                    onClearDelivery = viewModel::clearDelivery,
-                    onCommitDelivery = viewModel::commitDelivery,
-                    onCollectDelivery = viewModel::collectDelivery,
-                    onDeleteBranch = viewModel::deleteTaskBranch,
-                    onRefreshTierA = viewModel::refreshTierA,
-                    activeTransport = viewModel.activeDeliveryTransport(contract),
-                    patchText = state.patchText,
-                    patchInputMethod = state.patchInputMethod,
-                    admittedPatch = state.admittedPatch,
-                    patchRejections = state.patchRejections,
-                    patchAuditEvents = state.patchAuditEvents,
-                    onTransportSelected = viewModel::onTransportSelected,
-                    onPatchTextChanged = viewModel::onPatchTextChanged,
-                    onPastePatch = viewModel::pastePatchFromClipboard,
-                    onChoosePatchFile = { patchFilePicker.launch("*/*") },
-                    onValidatePatch = viewModel::validatePatch,
-                    onClearPatch = viewModel::clearPatch,
-                    onApplyPatch = viewModel::applyPatch,
                 )
             }
         }
@@ -278,7 +264,10 @@ fun TaskSetupScreen(
             if (state.step.previous() != null) {
                 OutlinedButton(
                     onClick = viewModel::back,
-                    modifier = Modifier.testTag("bbranch_setup_back"),
+                    enabled = !state.busy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("bbranch_setup_back"),
                 ) {
                     Text(stringResource(R.string.bbranch_setup_back))
                 }
@@ -286,25 +275,68 @@ fun TaskSetupScreen(
             if (state.step.next() != null) {
                 Button(
                     onClick = viewModel::next,
-                    modifier = Modifier.testTag("bbranch_setup_next"),
+                    enabled = !state.busy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("bbranch_setup_next"),
                 ) {
                     Text(stringResource(R.string.bbranch_setup_next))
                 }
             } else {
                 Button(
-                    onClick = onFinished,
-                    modifier = Modifier.testTag("bbranch_setup_finish"),
+                    onClick = viewModel::provision,
+                    enabled = !state.busy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("bbranch_setup_provision_button"),
                 ) {
-                    Text(stringResource(R.string.bbranch_setup_finish))
+                    Text(stringResource(R.string.bbranch_setup_provision))
                 }
             }
         }
     }
+
+    if (discardDialogVisible) {
+        val draftTitle = state.draft.title.trim().ifEmpty { stringResource(R.string.bbranch_home_untitled) }
+        AlertDialog(
+            onDismissRequest = { discardDialogVisible = false },
+            modifier = Modifier.testTag("bbranch_discard_draft_dialog"),
+            title = { Text(stringResource(R.string.bbranch_discard_draft_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.bbranch_discard_draft_body,
+                        draftTitle,
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        discardDialogVisible = false
+                        viewModel.discardDraftAndClose(onClose)
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("bbranch_discard_draft_confirm"),
+                ) {
+                    Text(stringResource(R.string.bbranch_setup_discard))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { discardDialogVisible = false },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("bbranch_discard_draft_cancel"),
+                ) {
+                    Text(stringResource(R.string.bbranch_cancel))
+                }
+            },
+        )
+    }
 }
 
-/**
- * The string resource of the name of the step.
- */
 private fun stepString(step: SetupStep): Int = when (step) {
     SetupStep.REPOSITORY -> R.string.bbranch_setup_step_repository
     SetupStep.TASK -> R.string.bbranch_setup_step_task
@@ -313,15 +345,9 @@ private fun stepString(step: SetupStep): Int = when (step) {
     SetupStep.REVIEW -> R.string.bbranch_setup_step_review
 }
 
-/**
- * The name of the step, as the operator sees it.
- */
 @Composable
 private fun stepName(step: SetupStep): String = stringResource(stepString(step))
 
-/**
- * The message of the last successful operation.
- */
 @Composable
 private fun noticeText(notice: SetupNotice): String = when (notice) {
     SetupNotice.DRAFT_SAVED -> stringResource(R.string.bbranch_setup_notice_draft_saved)
@@ -343,11 +369,4 @@ private fun noticeText(notice: SetupNotice): String = when (notice) {
     SetupNotice.PATCH_APPLIED -> stringResource(R.string.bbranch_setup_notice_patch_applied)
     SetupNotice.TOKEN_SAVED -> stringResource(R.string.bbranch_credential_notice_saved)
     SetupNotice.TOKEN_REMOVED -> stringResource(R.string.bbranch_credential_notice_removed)
-}
-
-/** Opens the address of the branch on the provider. */
-private fun openUrl(context: Context, url: String) {
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-    }
 }

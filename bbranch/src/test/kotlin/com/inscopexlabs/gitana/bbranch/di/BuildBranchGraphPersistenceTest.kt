@@ -4,20 +4,30 @@ import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.inscopexlabs.gitana.bbranch.application.PilotTaskPhase
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
+import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
+import com.inscopexlabs.gitana.bbranch.data.database.BuildBranchDatabase
 import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.PersistentGitHubTokenSource
 import com.inscopexlabs.gitana.bbranch.github.TokenKeyException
 import com.inscopexlabs.gitana.bbranch.github.TokenKeyProvider
+import com.inscopexlabs.gitana.bbranch.provision.DeliverableStatus
+import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
+import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
 import com.inscopexlabs.gitana.bbranch.setup.RepositoryHistoryStatus
 import com.inscopexlabs.gitana.bbranch.setup.SetupNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -223,5 +233,86 @@ class BuildBranchGraphPersistenceTest {
         // any credentials under normal backed-up filesDir.
         assertFalse(File(context.filesDir, "bbranch/credentials/github_token.enc").exists())
         assertTrue(graph.tokenSource is PersistentGitHubTokenSource)
+        assertEquals(2, graph.database.openHelper.readableDatabase.version)
+        graph.database.close()
+    }
+
+    @Test
+    fun `recreating BuildBranchGraph restores provisioned task progress from Room database`() = runTest {
+        context.deleteDatabase(BuildBranchDatabase.NAME)
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val tokenDir = folder.newFolder()
+        val keyProvider = SoftwareKeyProvider()
+
+        val firstGraph = BuildBranchGraph(
+            context = context,
+            dispatcher = dispatcher,
+            secureTokenStore = com.inscopexlabs.gitana.bbranch.github.FileSecureTokenStore(
+                rootDirectory = tokenDir,
+                dispatcher = dispatcher,
+                keyProvider = keyProvider,
+            ),
+        )
+        val setup1 = firstGraph.buildTaskSetupViewModel(SavedStateHandle())
+        setup1.start(null)
+        advanceUntilIdle()
+
+        val taskId = setup1.uiState.value.draft.id
+        setup1.onRepositoryChanged("acme/widgets")
+        setup1.onTitleChanged("Persisted graph task")
+        setup1.onObjectiveChanged("Survive graph recreation")
+        firstGraph.provisionedTaskRepository.create(
+            ProvisionedTaskRecord(
+                taskId = taskId,
+                provisioned = ProvisionedTask(
+                    taskId = taskId,
+                    executionId = setup1.uiState.value.draft.executionId,
+                    repository = "acme/widgets",
+                    branch = "bbranch/$taskId",
+                    title = "Persisted graph task",
+                    baseCommitSha = "a".repeat(40),
+                    templateRevision = "1",
+                    contractDigest = "d".repeat(64),
+                    writtenPaths = listOf(".bbranch/tasks/$taskId/TASK.md"),
+                    deliverables = listOf(
+                        DeliverableStatus(
+                            path = ".bbranch/tasks/$taskId/outputs/out.md",
+                            required = true,
+                            mediaType = "text/markdown",
+                            state = "pending",
+                        ),
+                    ),
+                    prompt = "Prompt text for $taskId",
+                    state = ProvisioningState.PROVISIONED,
+                ),
+            ),
+        )
+        firstGraph.database.close()
+
+        val secondGraph = BuildBranchGraph(
+            context = context,
+            dispatcher = dispatcher,
+            secureTokenStore = com.inscopexlabs.gitana.bbranch.github.FileSecureTokenStore(
+                rootDirectory = tokenDir,
+                dispatcher = dispatcher,
+                keyProvider = keyProvider,
+            ),
+        )
+        try {
+            val taskVm = secondGraph.buildTaskViewModel(taskId, SavedStateHandle())
+            val loadedState = withContext(Dispatchers.Default.limitedParallelism(1)) {
+                withTimeout(5_000L) {
+                    taskVm.uiState.first { it.loaded && it.taskId == taskId }
+                }
+            }
+
+            assertEquals("Prompt text for $taskId", loadedState.provisioned?.prompt)
+            assertEquals(ProvisioningState.PROVISIONED, loadedState.provisioned?.state)
+            assertEquals(PilotTaskPhase.ACTIVE, loadedState.taskPhase)
+            assertEquals(TaskStatusLabel.PROVISIONED, loadedState.taskStatusLabel)
+        } finally {
+            secondGraph.database.close()
+            context.deleteDatabase(BuildBranchDatabase.NAME)
+        }
     }
 }

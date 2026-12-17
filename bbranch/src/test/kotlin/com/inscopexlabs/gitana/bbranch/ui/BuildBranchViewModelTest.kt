@@ -1,5 +1,9 @@
 package com.inscopexlabs.gitana.bbranch.ui
 
+import com.inscopexlabs.gitana.bbranch.application.InMemoryProvisionedTaskRepository
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
+import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchRecovery
 import com.inscopexlabs.gitana.bbranch.storage.InMemoryTaskRecordStore
 import androidx.lifecycle.SavedStateHandle
@@ -20,6 +24,12 @@ import com.inscopexlabs.gitana.bbranch.model.BuildBranchErrorCode
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchLifecycle
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchNotice
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchUiState
+import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
+import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
+import com.inscopexlabs.gitana.bbranch.setup.InMemoryTaskSetupDraftStore
+import com.inscopexlabs.gitana.bbranch.setup.SetupStep
+import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraft
+import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.storage.InMemoryArtifactStore
 import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
 import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
@@ -101,6 +111,8 @@ class BuildBranchViewModelTest {
     private fun TestScope.newViewModel(
         tokenSource: GitHubTokenSource = this@BuildBranchViewModelTest.tokenSource,
         credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
+        draftStore: TaskSetupDraftStore = InMemoryTaskSetupDraftStore(),
+        provisionedTaskRepository: ProvisionedTaskRepository? = null,
         clipboard: (String) -> Boolean = { true },
     ): BuildBranchViewModel {
         val coordinator = BuildBranchCoordinator(
@@ -119,7 +131,9 @@ class BuildBranchViewModelTest {
             coordinator = coordinator,
             tokenSource = tokenSource,
             clipboard = { text -> clipboard(text) },
+            draftStore = draftStore,
             credentialPersistence = credentialPersistence,
+            provisionedTaskRepository = provisionedTaskRepository,
         )
     }
 
@@ -448,5 +462,115 @@ class BuildBranchViewModelTest {
         assertEquals(CredentialStatus.REJECTED_BY_GITHUB, viewModel.credentialStatus.value)
         assertTrue(viewModel.hasSavedToken.value)
         assertEquals(0, store.deleteCount)
+    }
+
+    @Test
+    fun `homeTasks sorts newest first, deduplicates provisioned tasks, and keeps published unprovisioned draft as Draft`() = runTest {
+        val draftStore = InMemoryTaskSetupDraftStore()
+        var now = 200L
+        val repo = InMemoryProvisionedTaskRepository(clock = { now })
+
+        draftStore.save(
+            TaskSetupDraft(
+                id = "draft-old",
+                repository = "acme/alpha",
+                title = "Old draft",
+                step = SetupStep.TASK,
+                updatedAtMillis = 100L,
+            ),
+        )
+        draftStore.save(
+            TaskSetupDraft(
+                id = "draft-published-unprovisioned",
+                repository = "acme/beta",
+                title = "Published not provisioned",
+                step = SetupStep.REVIEW,
+                publishedDigest = "d".repeat(64),
+                updatedAtMillis = 300L,
+            ),
+        )
+        // Matching draft for provisioned task-mid should NOT create a duplicate Draft entry.
+        draftStore.save(
+            TaskSetupDraft(
+                id = "task-mid",
+                repository = "acme/gamma",
+                title = "Stale draft copy",
+                publishedDigest = "e".repeat(64),
+                updatedAtMillis = 150L,
+            ),
+        )
+        repo.create(
+            ProvisionedTaskRecord(
+                taskId = "task-mid",
+                provisioned = ProvisionedTask(
+                    taskId = "task-mid",
+                    executionId = "exec-mid",
+                    repository = "acme/gamma",
+                    branch = "bbranch/task-mid",
+                    title = "Provisioned mid",
+                    baseCommitSha = "a".repeat(40),
+                    templateRevision = "1",
+                    contractDigest = "e".repeat(64),
+                    writtenPaths = emptyList(),
+                    deliverables = emptyList(),
+                    prompt = "prompt",
+                    state = ProvisioningState.PROVISIONED,
+                ),
+                createdAtMillis = 200L,
+                updatedAtMillis = 200L,
+            ),
+        )
+
+        val viewModel = newViewModel(draftStore = draftStore, provisionedTaskRepository = repo)
+        advanceUntilIdle()
+
+        val items = viewModel.homeTasks.value
+        assertEquals(listOf("draft-published-unprovisioned", "task-mid", "draft-old"), items.map { it.id })
+        assertEquals(HomeTaskKind.DRAFT, items[0].kind)
+        assertEquals(TaskStatusLabel.DRAFT, items[0].statusLabel)
+        assertEquals(HomeTaskKind.PROVISIONED, items[1].kind)
+        assertEquals(TaskStatusLabel.PROVISIONED, items[1].statusLabel)
+        assertEquals(HomeTaskKind.DRAFT, items[2].kind)
+        assertEquals(TaskStatusLabel.DRAFT, items[2].statusLabel)
+    }
+
+    @Test
+    fun `discardDraft deletes only that local draft and keeps other drafts and provisioned tasks`() = runTest {
+        val draftStore = InMemoryTaskSetupDraftStore()
+        val repo = InMemoryProvisionedTaskRepository(clock = { 500L })
+
+        draftStore.save(TaskSetupDraft(id = "draft-delete", title = "Delete me", updatedAtMillis = 100L))
+        draftStore.save(TaskSetupDraft(id = "draft-keep", title = "Keep me", updatedAtMillis = 200L))
+        repo.create(
+            ProvisionedTaskRecord(
+                taskId = "task-prov",
+                provisioned = ProvisionedTask(
+                    taskId = "task-prov",
+                    executionId = "exec-prov",
+                    repository = "acme/widgets",
+                    branch = "bbranch/task-prov",
+                    title = "Provisioned stays",
+                    baseCommitSha = "a".repeat(40),
+                    templateRevision = "1",
+                    contractDigest = "f".repeat(64),
+                    writtenPaths = emptyList(),
+                    deliverables = emptyList(),
+                    prompt = "prompt",
+                    state = ProvisioningState.PROVISIONED,
+                ),
+            ),
+        )
+
+        val viewModel = newViewModel(draftStore = draftStore, provisionedTaskRepository = repo)
+        advanceUntilIdle()
+
+        viewModel.discardDraft("draft-delete")
+        advanceUntilIdle()
+
+        assertEquals(null, draftStore.load("draft-delete"))
+        assertEquals("Keep me", draftStore.load("draft-keep")?.title)
+        assertEquals("Provisioned stays", repo.load("task-prov")?.provisioned?.title)
+        assertEquals(listOf("task-prov", "draft-keep"), viewModel.homeTasks.value.map { it.id })
+        assertTrue(provider.calls.none { it.contains("delete") })
     }
 }
