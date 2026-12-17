@@ -367,5 +367,14 @@
     <string name="v31_operator_no">no</string>
     <string name="v31_operator_open_controls">Operator controls (sign-off, conflict, rebuild)</string>
 
+
+    <!-- Copy icon buttons (handoff, contract, validation) -->
+    <string name="bbranch_copy_content_description">Copy to clipboard</string>
+    <string name="bbranch_copy_contract">Copy contract</string>
+    <string name="bbranch_copy_validation_report">Copy validation report</string>
+    <string name="bbranch_copy_correction_prompt">Copy correction prompt</string>
+    <string name="bbranch_notice_contract_copied">The contract was copied to the clipboard.</string>
+    <string name="bbranch_notice_validation_copied">The validation report was copied to the clipboard.</string>
+    <string name="bbranch_notice_correction_copied">The correction prompt was copied to the clipboard.</string>
 </resources>
 
