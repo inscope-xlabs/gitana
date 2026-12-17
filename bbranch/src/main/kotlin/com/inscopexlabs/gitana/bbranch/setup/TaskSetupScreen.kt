@@ -273,6 +273,7 @@ fun TaskSetupScreen(
                     contractPreview = state.contractPreview,
                     onViewContract = viewModel::viewContract,
                     onHideContract = viewModel::hideContract,
+                    onCopyContract = viewModel::copyContract,
                 )
             }
         }
