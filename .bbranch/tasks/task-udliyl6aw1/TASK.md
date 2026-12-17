@@ -4,7 +4,7 @@
 
 **Execution id:** exec-qmwggl0p3o
 
-**Contract digest:** cdb0ab69cb4d74da108e982902173378eed278c015d111f365bc090b04a4b2c6
+**Contract digest:** 03a49623a255ab69094217286994f45af1df84b1f0331a1042b2472e4c7b669e
 
 **Read first:** `AGENTS.md`, in the same folder as this file.
 
@@ -18,7 +18,7 @@ Test task. Create only bbranch-test/stage4.md with exactly this content:
 
 # Stage 4 test
 
-This is version ONE of the note.
+This is version TWO of the note.
 
 ## Files to deliver
 
