@@ -190,6 +190,19 @@ fun deriveStatusLabel(
 }
 
 /**
+ * Immutable contract revision row stored in `contract_revisions` (CON-7).
+ */
+data class ContractRevisionRecord(
+    val taskId: String,
+    val revision: Int,
+    val digest: String,
+    val contractJson: String,
+    val frozen: Boolean,
+    val wireVersion: String,
+    val createdAtMillis: Long,
+)
+
+/**
  * The single persistence boundary and sole writer for provisioned task state (Stage 1 / PIR-003).
  *
  * Every mutation checks the expected `record_version` for optimistic concurrency and refuses
@@ -200,6 +213,8 @@ interface ProvisionedTaskRepository {
     suspend fun load(taskId: String): ProvisionedTaskRecord?
 
     suspend fun listAll(): List<ProvisionedTaskRecord>
+
+    suspend fun listContractRevisions(taskId: String): List<ContractRevisionRecord>
 
     suspend fun create(
         record: ProvisionedTaskRecord,
@@ -234,6 +249,19 @@ class RoomProvisionedTaskRepository(
         database.provisionedTaskDao().listAll().mapNotNull { row ->
             val task = database.taskDao().getById(row.taskId) ?: return@mapNotNull null
             row.toRecord(task)
+        }
+
+    override suspend fun listContractRevisions(taskId: String): List<ContractRevisionRecord> =
+        database.contractRevisionDao().listByTask(taskId).map { entity ->
+            ContractRevisionRecord(
+                taskId = entity.taskId,
+                revision = entity.revision,
+                digest = entity.digest,
+                contractJson = entity.canonicalBytes.toString(Charsets.UTF_8),
+                frozen = entity.frozen,
+                wireVersion = entity.wireVersion,
+                createdAtMillis = entity.createdAtMillis,
+            )
         }
 
     override suspend fun create(
@@ -432,21 +460,24 @@ class RoomProvisionedTaskRepository(
         )
 
         val frozenJson = record.frozenContractJson
-        if (!frozenJson.isNullOrBlank() &&
-            database.contractRevisionDao().getByDigest(provisioned.contractDigest) == null &&
-            database.contractRevisionDao().get(record.taskId, 1) == null
-        ) {
+        val existingRevisions = database.contractRevisionDao().listByTask(record.taskId)
+        val matchingRevision = existingRevisions.firstOrNull { it.digest == provisioned.contractDigest }
+        val activeRevisionNumber = if (!frozenJson.isNullOrBlank() && matchingRevision == null) {
+            val nextRevision = (existingRevisions.maxOfOrNull { it.revision } ?: 0) + 1
             database.contractRevisionDao().insert(
                 ContractRevisionEntity(
                     taskId = record.taskId,
-                    revision = 1,
+                    revision = nextRevision,
                     digest = provisioned.contractDigest,
                     canonicalBytes = frozenJson.toByteArray(Charsets.UTF_8),
                     frozen = ProvisionedTaskCodecs.isFrozenContract(frozenJson),
                     wireVersion = ProvisionedTaskCodecs.extractContractWireVersion(frozenJson),
-                    createdAtMillis = createdAtMillis,
+                    createdAtMillis = if (nextRevision > 1) updatedAtMillis else createdAtMillis,
                 ),
             )
+            nextRevision
+        } else {
+            matchingRevision?.revision ?: (existingRevisions.maxOfOrNull { it.revision } ?: 1)
         }
 
         val attemptState = mapAttemptState(provisioned.state, record.taskState)
@@ -458,7 +489,7 @@ class RoomProvisionedTaskRepository(
                     attemptId = provisioned.executionId,
                     attemptNumber = 1,
                     state = attemptState,
-                    contractRevision = 1,
+                    contractRevision = activeRevisionNumber,
                     contractDigest = provisioned.contractDigest,
                     issueBaseSha = provisioned.baseCommitSha,
                     assuranceLevel = "W3",
@@ -466,10 +497,15 @@ class RoomProvisionedTaskRepository(
                     updatedAtMillis = updatedAtMillis,
                 ),
             )
-        } else if (existingAttempt.state != attemptState) {
+        } else if (existingAttempt.state != attemptState ||
+            existingAttempt.contractRevision != activeRevisionNumber ||
+            existingAttempt.contractDigest != provisioned.contractDigest
+        ) {
             database.executionAttemptDao().update(
                 existingAttempt.copy(
                     state = attemptState,
+                    contractRevision = activeRevisionNumber,
+                    contractDigest = provisioned.contractDigest,
                     updatedAtMillis = updatedAtMillis,
                 ),
             )
@@ -602,6 +638,7 @@ class InMemoryProvisionedTaskRepository(
 
     private val mutex = Mutex()
     private val records = linkedMapOf<String, ProvisionedTaskRecord>()
+    private val revisions = linkedMapOf<String, MutableList<ContractRevisionRecord>>()
 
     override suspend fun load(taskId: String): ProvisionedTaskRecord? = mutex.withLock {
         records[taskId]
@@ -609,6 +646,10 @@ class InMemoryProvisionedTaskRepository(
 
     override suspend fun listAll(): List<ProvisionedTaskRecord> = mutex.withLock {
         records.values.sortedByDescending { it.updatedAtMillis }
+    }
+
+    override suspend fun listContractRevisions(taskId: String): List<ContractRevisionRecord> = mutex.withLock {
+        revisions[taskId].orEmpty().sortedByDescending { it.revision }
     }
 
     override suspend fun create(
@@ -629,13 +670,15 @@ class InMemoryProvisionedTaskRepository(
             patchText = record.patchText,
             archiveVerified = record.taskState.execution == ExecutionState.COMPLETED,
         )
+        val createdAt = record.createdAtMillis.takeIf { it > 0L } ?: now
         val created = record.copy(
             recordVersion = 1L,
             phase = phase,
-            createdAtMillis = record.createdAtMillis.takeIf { it > 0L } ?: now,
+            createdAtMillis = createdAt,
             updatedAtMillis = now,
         )
         records[record.taskId] = created
+        recordRevisionIfNeeded(created, createdAt)
         created
     }
 
@@ -672,6 +715,27 @@ class InMemoryProvisionedTaskRepository(
             updatedAtMillis = now,
         )
         records[taskId] = updated
+        recordRevisionIfNeeded(updated, now)
         updated
+    }
+
+    private fun recordRevisionIfNeeded(
+        record: ProvisionedTaskRecord,
+        timestampMillis: Long,
+    ) {
+        val frozenJson = record.frozenContractJson?.takeIf { it.isNotBlank() } ?: return
+        val digest = record.provisioned.contractDigest
+        val list = revisions.getOrPut(record.taskId) { mutableListOf() }
+        if (list.any { it.digest == digest }) return
+        val nextRevision = (list.maxOfOrNull { it.revision } ?: 0) + 1
+        list += ContractRevisionRecord(
+            taskId = record.taskId,
+            revision = nextRevision,
+            digest = digest,
+            contractJson = frozenJson,
+            frozen = ProvisionedTaskCodecs.isFrozenContract(frozenJson),
+            wireVersion = ProvisionedTaskCodecs.extractContractWireVersion(frozenJson),
+            createdAtMillis = timestampMillis,
+        )
     }
 }

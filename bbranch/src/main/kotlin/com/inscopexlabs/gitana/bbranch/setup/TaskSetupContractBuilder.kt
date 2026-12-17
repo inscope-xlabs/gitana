@@ -181,6 +181,104 @@ object TaskSetupContractBuilder {
     /** The digest of the content of an input. */
     fun digestOf(content: String): String = sha256Hex(content.toByteArray(Charsets.UTF_8))
 
+    /**
+     * Reconstructs a [TaskSetupDraft] copy from a provisioned task's frozen contract (Stage 4).
+     *
+     * Derived fields (approvedWritePaths, deniedPaths, transport overrides) are kept empty when
+     * they match the computed defaults so subsequent edits in the wizard update cleanly.
+     */
+    fun fromFrozenRecord(
+        record: com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord,
+        loadedInputContents: Map<String, String> = emptyMap(),
+    ): TaskSetupDraft {
+        val frozenJson = record.frozenContractJson?.takeIf { it.isNotBlank() }
+        val contract = frozenJson?.let { BuildTaskContract.parse(it).contract }
+        if (contract == null) {
+            return TaskSetupDraft(
+                id = record.taskId,
+                executionId = record.provisioned.executionId,
+                repository = record.provisioned.repository,
+                title = record.provisioned.title,
+                deliverables = record.provisioned.deliverables.map { item ->
+                    DraftDeliverable(
+                        path = item.path,
+                        required = item.required,
+                        mediaType = item.mediaType.takeIf { it.isNotBlank() },
+                    )
+                },
+                step = SetupStep.REPOSITORY,
+                publishedDigest = null,
+            )
+        }
+
+        val capability = inferCapability(contract.delivery.transport)
+        val defaultTransport = transport(TaskSetupDraft(id = contract.task.taskId, capability = capability))
+        val transportMatchesDefault =
+            contract.delivery.transport.allowed == defaultTransport.allowed &&
+                contract.delivery.transport.preferred == defaultTransport.preferred &&
+                contract.delivery.transport.fallbackOrder == defaultTransport.fallbackOrder
+
+        val deliverablePaths = contract.delivery.requiredArtifacts.map { it.path.trim() }.filter { it.isNotEmpty() }.distinct()
+        val approvedMatchesDefault = contract.policy.approvedWritePaths == deliverablePaths
+        val deniedMatchesDefault = contract.policy.deniedPaths == PolicyBlock.DEFAULT_DENIED_PATHS
+
+        return TaskSetupDraft(
+            id = contract.task.taskId,
+            executionId = contract.task.executionId,
+            repository = contract.repository.repository.ifBlank { record.provisioned.repository },
+            title = contract.task.title,
+            objective = contract.task.objective,
+            description = contract.task.description,
+            successCriteria = contract.task.successCriteria,
+            deliverables = contract.delivery.requiredArtifacts.map { deliverable ->
+                DraftDeliverable(
+                    path = deliverable.path,
+                    required = deliverable.required,
+                    description = deliverable.description,
+                    mediaType = deliverable.mediaType,
+                    validator = deliverable.validation.firstOrNull(),
+                    encoding = deliverable.encoding,
+                    maxBytes = deliverable.maxBytes,
+                )
+            },
+            inputs = contract.inputs.map { input ->
+                val text = loadedInputContents[input.path].orEmpty()
+                DraftInput(
+                    id = input.id,
+                    path = input.path,
+                    content = text,
+                    digest = input.digest,
+                )
+            },
+            capability = capability,
+            executionMaxDurationSeconds = contract.execution.maxDurationSeconds,
+            executionMaxAttempts = contract.execution.maxAttempts,
+            transportAllowed = if (transportMatchesDefault) emptyList() else contract.delivery.transport.allowed,
+            transportPreferred = if (transportMatchesDefault) "" else contract.delivery.transport.preferred,
+            transportFallbackOrder = if (transportMatchesDefault) emptyList() else contract.delivery.transport.fallbackOrder,
+            approvedWritePaths = if (approvedMatchesDefault) emptyList() else contract.policy.approvedWritePaths,
+            deniedPaths = if (deniedMatchesDefault) emptyList() else contract.policy.deniedPaths,
+            step = SetupStep.REPOSITORY,
+            publishedDigest = null,
+        )
+    }
+
+    private fun inferCapability(transport: TransportBlock): AgentCapability {
+        val allowed = transport.allowed
+        val preferred = transport.preferred
+        return when {
+            preferred == Transport.UNIFIED_DIFF_V1 || allowed == listOf(Transport.UNIFIED_DIFF_V1) ->
+                AgentCapability.PATCH_ONLY
+            preferred == Transport.GIT_PUSH && Transport.GIT_PUSH in allowed ->
+                AgentCapability.RUNS_GIT
+            allowed == listOf(Transport.STRUCTURED_TEXT_V1) ->
+                AgentCapability.TEXT_ONLY
+            Transport.GIT_PUSH in allowed && Transport.STRUCTURED_TEXT_V1 in allowed ->
+                AgentCapability.UNSURE
+            else -> AgentCapability.TEXT_ONLY
+        }
+    }
+
     /** The revision of the layout of the task files that this Gitana writes. */
     const val TEMPLATE_REVISION: String = "bbranch-task-layout/1.1"
 }

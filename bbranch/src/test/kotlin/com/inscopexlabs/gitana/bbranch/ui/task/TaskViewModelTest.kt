@@ -7,12 +7,15 @@ import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
 import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.Transport
+import com.inscopexlabs.gitana.bbranch.delivery.DeliveryRejectionCode
 import com.inscopexlabs.gitana.bbranch.delivery.EffectiveDiffChecker
 import com.inscopexlabs.gitana.bbranch.delivery.GitDataCommitter
 import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAdmissionOutcome
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAdmissionService
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchApplicationService
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchInputMethod
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchRejectionCode
 import com.inscopexlabs.gitana.bbranch.github.ChangedFile
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.InMemoryGitHubTokenSource
@@ -414,6 +417,85 @@ class TaskViewModelTest {
 
         assertEquals("TIER_A_VIOLATION", vm.uiState.value.failure?.code)
         assertEquals(DeliveryState.CHECKS_FAILED, vm.uiState.value.taskState.delivery)
+    }
+
+    @Test
+    fun `delivery prepared against revision 1 digest is rejected once task updates to revision 2`() = runTest {
+        tokenSource.setToken("ghp_secret")
+        val setupVm = TaskSetupViewModel(
+            savedStateHandle = SavedStateHandle(),
+            draftStore = drafts,
+            publishedStore = published,
+            templateStore = templates,
+            gitHub = provider,
+            tokenSource = tokenSource,
+            identity = identity,
+            provisioner = ContractProvisioner(provider, InMemoryOperationJournal(), identity),
+            provisionedTaskRepository = repo,
+        )
+        setupVm.start(null)
+        setupVm.onRepositoryChanged("acme/widgets")
+        setupVm.onTokenChanged("ghp_secret")
+        setupVm.onTitleChanged("Greeting v1")
+        setupVm.onObjectiveChanged("Deliver output file.")
+        setupVm.onSuccessCriterionAdded("File exists.")
+        setupVm.onDeliverableAdded("outputs/result.txt")
+        setupVm.onCapabilityChanged(AgentCapability.TEXT_ONLY)
+        setupVm.provision()
+        advanceUntilIdle()
+        val taskId = setupVm.uiState.value.provisioned!!.taskId
+
+        val taskVm = taskViewModel(taskId)
+        advanceUntilIdle()
+        val rev1Contract = taskVm.currentContract()!!
+        val staleRev1Envelope = envelopeOf(rev1Contract)
+
+        // Update the task to contract revision 2
+        val editVm = TaskSetupViewModel(
+            savedStateHandle = SavedStateHandle(),
+            draftStore = drafts,
+            publishedStore = published,
+            templateStore = templates,
+            gitHub = provider,
+            tokenSource = tokenSource,
+            identity = identity,
+            provisioner = ContractProvisioner(provider, InMemoryOperationJournal(), identity),
+            provisionedTaskRepository = repo,
+        )
+        editVm.start(null, editTaskId = taskId)
+        advanceUntilIdle()
+        editVm.onTitleChanged("Greeting v2")
+        editVm.updateTask()
+        advanceUntilIdle()
+
+        // Reload TaskViewModel as BridgeNavHost does after onProvisioned return
+        taskVm.reload()
+        advanceUntilIdle()
+        assertEquals(SetupNotice.TASK_UPDATED, taskVm.uiState.value.notice)
+        val rev2Contract = taskVm.currentContract()!!
+        assertNotEquals(rev1Contract.digest(), rev2Contract.digest())
+
+        // Delivery quoting revision 1 digest must be rejected
+        taskVm.onDeliveryTextChanged(staleRev1Envelope)
+        taskVm.validateDelivery()
+        val rev1Outcome = taskVm.uiState.value.deliveryOutcome!!
+        assertFalse(rev1Outcome.accepted)
+        assertTrue(rev1Outcome.rejections.any { it.code == DeliveryRejectionCode.REJECTED_CONTRACT_MISMATCH })
+        assertEquals(DeliveryState.CHECKS_FAILED, taskVm.uiState.value.taskState.delivery)
+
+        // Delivery quoting revision 2 digest is accepted
+        taskVm.onDeliveryTextChanged(envelopeOf(rev2Contract))
+        taskVm.validateDelivery()
+        assertTrue(taskVm.uiState.value.deliveryOutcome!!.accepted)
+
+        // Patch admission against revision 1 contract against updated revision 2 task is rejected
+        val patchOutcome = PatchAdmissionService(provider).admit(
+            rawPatchText = "--- /dev/null\n+++ b/outputs/result.txt\n@@ -0,0 +1 @@\n+hello\n",
+            inputMethod = PatchInputMethod.PASTE,
+            contract = rev1Contract,
+            provisionedTask = taskVm.uiState.value.provisioned,
+        ) as PatchAdmissionOutcome.Rejected
+        assertEquals(PatchRejectionCode.PATCH_CONTRACT_MISMATCH, patchOutcome.rejections.first().code)
     }
 }
 

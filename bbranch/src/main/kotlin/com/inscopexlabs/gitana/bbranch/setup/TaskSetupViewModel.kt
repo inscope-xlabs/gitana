@@ -29,8 +29,15 @@ import com.inscopexlabs.gitana.bbranch.github.TokenDeleteResult
 import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
+import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
+import com.inscopexlabs.gitana.bbranch.provision.TaskUpdatePreconditions
+import com.inscopexlabs.gitana.bbranch.provision.TaskUpdateRefusal
+import com.inscopexlabs.gitana.bbranch.provision.TaskUpdateRefusalReason
+import com.inscopexlabs.gitana.bbranch.provision.TaskUpdateRefusedException
+import com.inscopexlabs.gitana.bbranch.state.DeliveryState
 import com.inscopexlabs.gitana.bbranch.state.ExecutionState
+import com.inscopexlabs.gitana.bbranch.state.PatchDeliveryStatus
 import com.inscopexlabs.gitana.bbranch.state.RepositoryState
 import com.inscopexlabs.gitana.bbranch.state.TaskState
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
@@ -67,6 +74,9 @@ enum class SetupNotice {
 
     /** The task branch was provisioned from the frozen contract. */
     TASK_PROVISIONED,
+
+    /** The provisioned task was updated with a new contract revision and voiding handoff. */
+    TASK_UPDATED,
 
     /** The agent instructions were copied to the clipboard. */
     INSTRUCTIONS_COPIED,
@@ -149,14 +159,22 @@ data class TaskSetupUiState(
     val taskPhase: String = PilotTaskPhase.DRAFT,
     val taskStatusLabel: TaskStatusLabel = TaskStatusLabel.DRAFT,
     val provisionedTaskIdToOpen: String? = null,
-)
+    val editingTaskId: String? = null,
+    val editingBaseSha: String = "",
+    val editingBranch: String = "",
+    val editingBranchHeadSha: String = "",
+    val updateRefusal: TaskUpdateRefusal? = null,
+) {
+    val isEditingProvisioned: Boolean
+        get() = editingTaskId != null
+}
 
 /**
  * The ViewModel of the guided setup wizard.
  *
  * Owns draft creation/editing, repository checks, validation, contract freeze (BTC 1.3),
- * branch provisioning, and persistence of the newly provisioned task to [ProvisionedTaskRepository].
- * Everything after provisioning lives on `TaskViewModel` / `TaskScreen` keyed by `taskId`.
+ * branch provisioning, updating an existing provisioned task to a new contract revision,
+ * and persistence of the provisioned task to [ProvisionedTaskRepository].
  */
 class TaskSetupViewModel(
     private val savedStateHandle: SavedStateHandle,
@@ -172,6 +190,7 @@ class TaskSetupViewModel(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
     private val provisionedTaskRepository: ProvisionedTaskRepository? = null,
+    private val operationJournal: OperationJournal? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TaskSetupUiState())
@@ -218,13 +237,113 @@ class TaskSetupViewModel(
     }
 
     /**
-     * Opens the wizard on [draftId], or creates a new draft when [draftId] is null.
+     * Opens the wizard on [draftId], on a copy of provisioned [editTaskId], or creates a new draft when both are null.
      */
-    fun start(draftId: String?) {
+    fun start(draftId: String?, editTaskId: String? = null) {
         viewModelScope.launch {
             val current = _state.value
+            if (editTaskId != null) {
+                if (current.loaded && current.editingTaskId == editTaskId && current.draft.id == editTaskId) {
+                    return@launch
+                }
+                val record = runCatching { provisionedTaskRepository?.load(editTaskId) }.getOrNull()
+                val historySnapshot = loadRepositoryHistorySnapshot()
+                if (record == null) {
+                    val missing = TaskUpdateRefusal(
+                        reason = TaskUpdateRefusalReason.TASK_NOT_FOUND,
+                        message = "The provisioned task '$editTaskId' could not be found.",
+                    )
+                    savedStateHandle[KEY_EDIT_TASK] = editTaskId
+                    savedStateHandle.remove<String>(KEY_DRAFT)
+                    _state.value = _state.value.copy(
+                        loaded = true,
+                        editingTaskId = editTaskId,
+                        editingBaseSha = "",
+                        editingBranch = "",
+                        editingBranchHeadSha = "",
+                        updateRefusal = missing,
+                        failure = SetupFailure(missing.reason.code, missing.message, retryable = false),
+                        step = SetupStep.REPOSITORY,
+                        repositoryHistory = historySnapshot.entries,
+                        repositoryHistoryStatus = historySnapshot.status,
+                        repositoryHistoryErrorMessage = historySnapshot.errorMessage,
+                    )
+                    refreshLists(includeHistory = false)
+                    recompute()
+                    return@launch
+                }
+
+                val parsedContract = record.frozenContractJson
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { BuildTaskContract.parse(it).contract }
+                val repoParts = record.provisioned.repository.split("/")
+                val loadedInputContents = linkedMapOf<String, String>()
+                if (parsedContract != null && repoParts.size == 2 && repoParts[0].isNotBlank() && repoParts[1].isNotBlank()) {
+                    val repoRef = RepositoryRef(repoParts[0], repoParts[1])
+                    val taskDir = identity.taskDirectory(record.taskId)
+                    parsedContract.inputs.forEach { input ->
+                        val bytes = runCatching {
+                            gitHub.downloadFile(repoRef, record.provisioned.branch, "$taskDir/inputs/${input.path}")
+                        }.getOrNull()
+                        if (bytes != null) {
+                            loadedInputContents[input.path] = bytes.toString(Charsets.UTF_8)
+                        }
+                    }
+                }
+
+                val copyDraft = TaskSetupContractBuilder.fromFrozenRecord(record, loadedInputContents)
+                val resumed = savedStateHandle.get<String>(KEY_EDIT_TASK) == editTaskId
+                val savedStep = if (resumed) {
+                    savedStateHandle.get<String>(KEY_STEP)?.let { name ->
+                        SetupStep.entries.firstOrNull { it.wireName == name }
+                    }
+                } else {
+                    null
+                }
+                val step = savedStep ?: SetupStep.REPOSITORY
+                savedStateHandle[KEY_EDIT_TASK] = editTaskId
+                savedStateHandle[KEY_STEP] = step.wireName
+                savedStateHandle.remove<String>(KEY_DRAFT)
+
+                _state.value = _state.value.copy(
+                    draft = copyDraft,
+                    step = step,
+                    issues = emptyList(),
+                    access = null,
+                    busy = false,
+                    contractPreview = null,
+                    published = null,
+                    provisioned = null,
+                    uploadedBy = record.uploadedBy,
+                    taskPhase = record.phase,
+                    taskStatusLabel = record.statusLabel(),
+                    provisionedTaskIdToOpen = null,
+                    editingTaskId = editTaskId,
+                    editingBaseSha = record.provisioned.baseCommitSha,
+                    editingBranch = record.provisioned.branch,
+                    editingBranchHeadSha = record.provisioned.branchHeadSha,
+                    updateRefusal = null,
+                    loaded = true,
+                    notice = null,
+                    failure = null,
+                    repositoryHistory = historySnapshot.entries,
+                    repositoryHistoryStatus = historySnapshot.status,
+                    repositoryHistoryErrorMessage = historySnapshot.errorMessage,
+                )
+                refreshLists(includeHistory = false)
+                recompute()
+                return@launch
+            }
+
+            savedStateHandle.remove<String>(KEY_EDIT_TASK)
             val existing = draftId?.let { id -> draftStore.load(id) }
-            if (draftId != null && current.loaded && current.draft.id == draftId && current.provisioned == null && existing != null) {
+            if (draftId != null &&
+                current.loaded &&
+                !current.isEditingProvisioned &&
+                current.draft.id == draftId &&
+                current.provisioned == null &&
+                existing != null
+            ) {
                 return@launch
             }
             val loadedProvisioned = if (existing == null && draftId != null) {
@@ -304,6 +423,11 @@ class TaskSetupViewModel(
                     TaskStatusLabel.DRAFT
                 },
                 provisionedTaskIdToOpen = null,
+                editingTaskId = null,
+                editingBaseSha = "",
+                editingBranch = "",
+                editingBranchHeadSha = "",
+                updateRefusal = null,
                 loaded = true,
                 notice = SetupNotice.DRAFT_SAVED,
                 failure = null,
@@ -313,7 +437,9 @@ class TaskSetupViewModel(
             )
             refreshLists(includeHistory = false)
             recompute()
-            saves.trySend(draft)
+            if (loadedProvisioned == null) {
+                saves.trySend(draft)
+            }
         }
     }
 
@@ -401,9 +527,15 @@ class TaskSetupViewModel(
         }
     }
 
-    fun onRepositoryChanged(value: String) = update { it.copy(repository = value) }
+    fun onRepositoryChanged(value: String) {
+        if (_state.value.isEditingProvisioned) return
+        update { it.copy(repository = value) }
+    }
 
-    fun onRepositorySelected(repository: String) = update { it.copy(repository = repository) }
+    fun onRepositorySelected(repository: String) {
+        if (_state.value.isEditingProvisioned) return
+        update { it.copy(repository = repository) }
+    }
 
     fun onHistoryEntryDeleted(repository: String) {
         val store = repositoryHistory ?: return
@@ -865,6 +997,244 @@ class TaskSetupViewModel(
         }
     }
 
+    /**
+     * Updates an already-provisioned task to a new contract revision (CON-7) on the same branch,
+     * issuing a new handoff that voids the previous one.
+     *
+     * Refuses when the delivery is committed, an external operation is unfinished, or the remote
+     * branch head does not match the recorded head; offers [copyAsNewTask] instead.
+     */
+    fun updateTask() {
+        val editingId = _state.value.editingTaskId ?: return
+        val worker = provisioner ?: return
+        val repo = provisionedTaskRepository ?: run {
+            report(
+                SetupFailure(
+                    "UPDATE_UNAVAILABLE",
+                    "The task repository is not configured, so updates cannot be saved.",
+                    retryable = false,
+                ),
+            )
+            return
+        }
+
+        val state = _state.value
+        val draft = state.draft
+        val contract = currentContract()
+        val issues = validator.validate(contract)
+        if (issues.isNotEmpty()) {
+            _state.value = state.copy(
+                issues = TaskSetupValidation.issues(
+                    draft = draft,
+                    hasToken = effectiveHasToken(),
+                    contractIssues = issues,
+                    credentialStatus = state.credentialStatus,
+                    hasUnsavedTokenInput = state.hasUnsavedTokenInput,
+                ),
+            )
+            report(SetupFailure("CONTRACT_INVALID", "The contract still has problems. They are shown on their step."))
+            return
+        }
+
+        viewModelScope.launch {
+            _state.value = _state.value.copy(
+                busy = true,
+                failure = null,
+                updateRefusal = null,
+                provisionedTaskIdToOpen = null,
+            )
+            credentialPersistence.awaitLoaded()
+
+            val record = runCatching { repo.load(editingId) }.getOrNull()
+            if (record == null) {
+                val missing = TaskUpdateRefusal(
+                    reason = TaskUpdateRefusalReason.TASK_NOT_FOUND,
+                    message = "The provisioned task '$editingId' could not be found. Copy as a new task instead.",
+                )
+                _state.value = _state.value.copy(
+                    busy = false,
+                    updateRefusal = missing,
+                    failure = SetupFailure(missing.reason.code, missing.message, retryable = false),
+                )
+                recompute()
+                return@launch
+            }
+
+            val refusal = TaskUpdatePreconditions.evaluate(record, gitHub, operationJournal)
+            if (refusal != null) {
+                _state.value = _state.value.copy(
+                    busy = false,
+                    updateRefusal = refusal,
+                    failure = SetupFailure(refusal.reason.code, refusal.message, retryable = false),
+                )
+                recompute()
+                return@launch
+            }
+
+            val currentDraft = _state.value.draft
+            val pinnedContract = TaskSetupContractBuilder.build(
+                draft = currentDraft,
+                executionId = record.provisioned.executionId,
+                branch = record.provisioned.branch,
+                baseRevision = record.provisioned.baseCommitSha,
+            )
+            val frozenJson = freezeAsBtc13(pinnedContract)
+            if (frozenJson == null) {
+                _state.value = _state.value.copy(busy = false)
+                recompute()
+                return@launch
+            }
+
+            val frozenBaseSha = runCatching {
+                Json.parse(frozenJson).asObject()?.obj("repository")?.string("base_sha")
+            }.getOrNull().orEmpty().ifBlank { record.provisioned.baseCommitSha }
+            val frozenContract = pinnedContract.copy(
+                contract = ContractBlock(version = "1.3"),
+                repository = pinnedContract.repository.copy(baseRevision = frozenBaseSha),
+                frozenJson = frozenJson,
+            )
+
+            val revisions = runCatching { repo.listContractRevisions(record.taskId) }.getOrDefault(emptyList())
+            val nextRevision = maxOf(2, (revisions.maxOfOrNull { it.revision } ?: 1) + 1)
+            val inputs = currentDraft.inputs
+                .filter { input ->
+                    input.content.isNotEmpty() ||
+                        input.digest == null ||
+                        input.digest == TaskSetupContractBuilder.digestOf(input.content)
+                }
+                .associate { input -> input.path to input.content }
+
+            runCatching {
+                worker.update(
+                    contract = frozenContract,
+                    expectedBranchHeadSha = record.provisioned.branchHeadSha,
+                    revision = nextRevision,
+                    previousDigestVoided = record.provisioned.contractDigest,
+                    previousWrittenPaths = record.provisioned.writtenPaths,
+                    inputs = inputs,
+                )
+            }.onSuccess { updatedTask ->
+                credentialPersistence.clearRejectedState()
+                val persistResult = runCatching {
+                    repo.update(
+                        taskId = record.taskId,
+                        expectedRecordVersion = record.recordVersion,
+                        eventKind = "contract_updated",
+                        eventDetail = "Updated contract to revision $nextRevision",
+                    ) { existing ->
+                        existing.copy(
+                            phase = PilotTaskPhase.ACTIVE,
+                            provisioned = updatedTask,
+                            taskState = TaskState(
+                                execution = ExecutionState.READY,
+                                delivery = DeliveryState.PENDING,
+                                repository = RepositoryState.BRANCH_CREATED,
+                                patchStatus = PatchDeliveryStatus.NOT_RECEIVED,
+                            ),
+                            frozenContractJson = frozenJson,
+                            deliveryText = "",
+                            patchText = "",
+                            patchAttempt = 0,
+                            lastPatchMetadata = null,
+                            stagedPatchFiles = emptyList(),
+                            attestation = null,
+                            archive = null,
+                        )
+                    }
+                }
+                if (persistResult.isFailure) {
+                    _state.value = _state.value.copy(busy = false)
+                    report(
+                        SetupFailure(
+                            "TASK_PROGRESS_NOT_SAVED",
+                            "The updated task contract could not be saved: " +
+                                persistResult.exceptionOrNull()?.message,
+                        ),
+                    )
+                    recompute()
+                    return@onSuccess
+                }
+                savedStateHandle.remove<String>(KEY_EDIT_TASK)
+                savedStateHandle.remove<String>(KEY_DRAFT)
+                savedStateHandle.remove<String>(KEY_STEP)
+                _state.value = _state.value.copy(
+                    provisioned = updatedTask,
+                    published = null,
+                    editingTaskId = null,
+                    editingBaseSha = "",
+                    editingBranch = "",
+                    editingBranchHeadSha = "",
+                    updateRefusal = null,
+                    notice = SetupNotice.TASK_UPDATED,
+                    busy = false,
+                    provisionedTaskIdToOpen = updatedTask.taskId,
+                )
+                refreshLists()
+                recompute()
+            }.onFailure { failure ->
+                _state.value = _state.value.copy(busy = false)
+                if (failure is TaskUpdateRefusedException) {
+                    _state.value = _state.value.copy(
+                        updateRefusal = failure.refusal,
+                        failure = SetupFailure(failure.refusal.reason.code, failure.refusal.message, retryable = false),
+                    )
+                } else {
+                    reportProviderFailure(
+                        fallbackCode = "TASK_NOT_UPDATED",
+                        fallbackPrefix = "The task could not be updated: ",
+                        failure = failure,
+                    )
+                }
+                recompute()
+            }
+        }
+    }
+
+    /**
+     * Converts the current wizard values (typically after an update refusal) into a brand-new
+     * editable local draft with a fresh [taskId] and [executionId], unlocking repository selection.
+     */
+    fun copyAsNewTask() {
+        viewModelScope.launch {
+            val newTaskId = identity.newTaskId()
+            val newExecutionId = identity.newExecutionId(newTaskId)
+            val source = _state.value.draft
+            val copied = source.copy(
+                id = newTaskId,
+                executionId = newExecutionId,
+                step = SetupStep.REPOSITORY,
+                publishedDigest = null,
+                updatedAtMillis = clock(),
+            )
+            runCatching { draftStore.save(copied) }
+                .onFailure { failure ->
+                    report(SetupFailure("DRAFT_NOT_SAVED", "The copied draft could not be saved: " + failure.message))
+                    return@launch
+                }
+            savedStateHandle.remove<String>(KEY_EDIT_TASK)
+            savedStateHandle[KEY_DRAFT] = copied.id
+            savedStateHandle[KEY_STEP] = SetupStep.REPOSITORY.wireName
+            _state.value = _state.value.copy(
+                draft = copied,
+                step = SetupStep.REPOSITORY,
+                editingTaskId = null,
+                editingBaseSha = "",
+                editingBranch = "",
+                editingBranchHeadSha = "",
+                updateRefusal = null,
+                failure = null,
+                published = null,
+                provisioned = null,
+                contractPreview = null,
+                provisionedTaskIdToOpen = null,
+                loaded = true,
+                notice = SetupNotice.DRAFT_SAVED,
+            )
+            refreshLists(includeHistory = false)
+            recompute()
+        }
+    }
+
     /** Shows the canonical document of the contract. */
     fun viewContract() {
         _state.value = _state.value.copy(contractPreview = currentContract().canonicalJson())
@@ -920,11 +1290,20 @@ class TaskSetupViewModel(
 
     /**
      * Flushes the current local draft to [draftStore] and invokes [onClosed] so Closing on any
-     * wizard step returns home while keeping the draft.
+     * wizard step returns home while keeping the draft. When editing a provisioned task without
+     * updating, nothing is persisted or modified.
      */
     fun closeAndKeepDraft(onClosed: () -> Unit) {
         val current = _state.value
         viewModelScope.launch {
+            if (current.isEditingProvisioned) {
+                savedStateHandle.remove<String>(KEY_EDIT_TASK)
+                savedStateHandle.remove<String>(KEY_DRAFT)
+                savedStateHandle.remove<String>(KEY_STEP)
+                _state.value = TaskSetupUiState()
+                onClosed()
+                return@launch
+            }
             if (current.loaded && current.draft.id.isNotBlank() && current.provisioned == null) {
                 runCatching { draftStore.save(current.draft) }
                     .onFailure { failure ->
@@ -999,12 +1378,18 @@ class TaskSetupViewModel(
 
     fun currentContract(): BuildTaskContract {
         val state = _state.value
-        val headSha = state.access?.headSha?.takeIf { it.isNotBlank() }
-            ?: state.provisioned?.baseCommitSha.orEmpty()
+        val headSha = if (state.isEditingProvisioned && state.editingBaseSha.isNotBlank()) {
+            state.editingBaseSha
+        } else {
+            state.access?.headSha?.takeIf { it.isNotBlank() }
+                ?: state.provisioned?.baseCommitSha.orEmpty()
+        }
+        val branchOverride = state.editingBranch.takeIf { state.isEditingProvisioned && it.isNotBlank() }
         return buildContractFor(
             draft = state.draft,
             published = state.published,
             headSha = headSha,
+            branchOverride = branchOverride,
         )
     }
 
@@ -1013,11 +1398,12 @@ class TaskSetupViewModel(
         published: PublishedContract?,
         headSha: String,
         frozenJsonOverride: String? = null,
+        branchOverride: String? = null,
     ): BuildTaskContract {
         val built = TaskSetupContractBuilder.build(
             draft = draft,
             executionId = draft.executionId,
-            branch = "bbranch/" + draft.id,
+            branch = branchOverride ?: ("bbranch/" + draft.id),
             baseRevision = headSha,
         )
         val frozen = published
@@ -1140,18 +1526,26 @@ class TaskSetupViewModel(
         clearFrozen: Boolean = true,
         block: (TaskSetupDraft) -> TaskSetupDraft,
     ) {
-        val raw = block(_state.value.draft)
+        val current = _state.value
+        val raw = block(current.draft)
         val updated = if (clearFrozen) {
             raw.copy(publishedDigest = null, updatedAtMillis = clock())
         } else {
             raw.copy(updatedAtMillis = clock())
         }
         _state.value = if (clearFrozen) {
-            _state.value.copy(draft = updated, published = null)
+            current.copy(
+                draft = updated,
+                published = null,
+                updateRefusal = null,
+                failure = if (current.isEditingProvisioned) null else current.failure,
+            )
         } else {
-            _state.value.copy(draft = updated)
+            current.copy(draft = updated)
         }
-        saves.trySend(updated)
+        if (!current.isEditingProvisioned) {
+            saves.trySend(updated)
+        }
         recompute()
     }
 
@@ -1294,5 +1688,6 @@ class TaskSetupViewModel(
     companion object {
         const val KEY_STEP: String = "bbranch_setup_step"
         const val KEY_DRAFT: String = "bbranch_setup_draft"
+        const val KEY_EDIT_TASK: String = "bbranch_setup_edit_task"
     }
 }

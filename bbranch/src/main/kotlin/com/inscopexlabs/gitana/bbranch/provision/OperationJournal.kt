@@ -144,6 +144,7 @@ class InMemoryOperationJournal : OperationJournal {
     private val failures = linkedMapOf<String, String>()
     private val unknown = linkedMapOf<String, String>()
     private val intents = linkedMapOf<String, OperationIntent>()
+    private val recordedIntents = linkedMapOf<String, OperationIntent>()
     private val dispositions = linkedMapOf<String, OperationDisposition>()
 
     override suspend fun isDone(operationId: String): Boolean = operations.containsKey(operationId)
@@ -171,6 +172,7 @@ class InMemoryOperationJournal : OperationJournal {
 
     override suspend fun recordIntent(intent: OperationIntent) {
         intents[intent.operationId] = intent
+        recordedIntents[intent.operationId] = intent
         failures.remove(intent.operationId)
         unknown.remove(intent.operationId)
     }
@@ -215,18 +217,24 @@ class InMemoryOperationJournal : OperationJournal {
                 outcomeAtMillis = null,
             )
         }
-        operations.filterKeys { key ->
-            intents[key]?.taskId == taskId || key.contains(taskId)
-        }.forEach { (id, det) ->
+        val allTerminals = linkedMapOf<String, Pair<OperationOutcomeState, String>>()
+        operations.forEach { (id, det) -> allTerminals[id] = OperationOutcomeState.SUCCEEDED to det }
+        failures.forEach { (id, det) -> allTerminals[id] = OperationOutcomeState.FAILED to det }
+        unknown.forEach { (id, det) -> allTerminals[id] = OperationOutcomeState.OUTCOME_UNKNOWN to det }
+        allTerminals.filterKeys { key ->
+            recordedIntents[key]?.taskId == taskId || key.contains(taskId)
+        }.forEach { (id, pair) ->
+            val (st, det) = pair
             if (result.none { it.operationId == id }) {
+                val meta = recordedIntents[id]
                 result += OperationRecord(
                     operationId = id,
                     taskId = taskId,
-                    operationType = intents[id]?.operationType?.wireName ?: "unknown",
-                    state = OperationOutcomeState.SUCCEEDED,
+                    operationType = meta?.operationType?.wireName ?: "unknown",
+                    state = st,
                     disposition = dispositions[id],
                     detail = det,
-                    intentAtMillis = intents[id]?.recordedAtMillis,
+                    intentAtMillis = meta?.recordedAtMillis,
                     outcomeAtMillis = null,
                 )
             }

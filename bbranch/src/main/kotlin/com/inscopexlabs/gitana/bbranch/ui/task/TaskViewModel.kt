@@ -305,6 +305,8 @@ class TaskViewModel(
                 )
             }
 
+            val contractUpdatedOnReload = _state.value.provisioned != null &&
+                _state.value.provisioned?.contractDigest != loadedRecord.provisioned.contractDigest
             setStateWithDerived(
                 _state.value.copy(
                     taskId = loadedRecord.taskId,
@@ -334,6 +336,7 @@ class TaskViewModel(
                     persistedStagedPatchFiles = loadedRecord.stagedPatchFiles,
                     recordVersion = loadedRecord.recordVersion,
                     taskPhase = loadedRecord.phase,
+                    notice = if (contractUpdatedOnReload) SetupNotice.TASK_UPDATED else _state.value.notice,
                     failure = null,
                 ),
             )

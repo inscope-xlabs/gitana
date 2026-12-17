@@ -284,6 +284,7 @@ class BuildBranchGraph(
         provisioner = provisioner,
         credentialPersistence = credentialPersistence,
         provisionedTaskRepository = provisionedTaskRepository,
+        operationJournal = journal,
     )
 
     /**

@@ -276,6 +276,14 @@
     <string name="bbranch_home_legacy_show">Show legacy single-task form</string>
     <string name="bbranch_home_legacy_hide">Hide legacy single-task form</string>
 
+    <!-- Edit and update provisioned task (workflow merge Stage 4) -->
+    <string name="bbranch_edit_task_title">Edit task</string>
+    <string name="bbranch_task_edit">Edit task</string>
+    <string name="bbranch_setup_update">Update task</string>
+    <string name="bbranch_setup_copy_as_new">Copy as new task</string>
+    <string name="bbranch_setup_repository_readonly_help">Repository cannot be changed when updating an existing provisioned task. Copy as new task to target another repository.</string>
+    <string name="bbranch_setup_notice_task_updated">Updated task files on the branch and issued a new handoff that voids the previous one.</string>
+
     <!-- Patch delivery (POC v2 unified_diff_v1) -->
     <string name="bbranch_setup_capability_patch_only">It can return a patch</string>
     <string name="bbranch_setup_capability_patch_help">Patch delivery lets a text agent return a standard unified diff against the pinned base commit. Structured text sends full file bodies in an envelope instead.</string>

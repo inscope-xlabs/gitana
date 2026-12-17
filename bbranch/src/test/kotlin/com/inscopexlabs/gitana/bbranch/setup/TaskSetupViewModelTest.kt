@@ -24,8 +24,13 @@ import com.inscopexlabs.gitana.bbranch.github.TokenReadResult
 import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
+import com.inscopexlabs.gitana.bbranch.provision.FileOperationJournal
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationIntent
+import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationType
 import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
+import com.inscopexlabs.gitana.bbranch.provision.TaskUpdateRefusalReason
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -108,6 +113,7 @@ class TaskSetupViewModelTest {
         tokenSource: GitHubTokenSource = this.tokenSource,
         credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
         provisionedTaskRepository: com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository? = null,
+        journal: OperationJournal = InMemoryOperationJournal(),
     ) = TaskSetupViewModel(
         savedStateHandle = savedStateHandle,
         draftStore = drafts,
@@ -119,11 +125,12 @@ class TaskSetupViewModelTest {
         identity = identity,
         provisioner = ContractProvisioner(
             gitHub = provider,
-            journal = InMemoryOperationJournal(),
+            journal = journal,
             identity = identity,
         ),
         credentialPersistence = credentialPersistence,
         provisionedTaskRepository = provisionedTaskRepository,
+        operationJournal = journal,
     )
 
     @Test
@@ -677,6 +684,211 @@ class TaskSetupViewModelTest {
         assertNull(drafts.load(activeId))
         assertEquals("Keep me", drafts.load("other-draft")?.title)
         assertFalse(vm.uiState.value.loaded)
+    }
+
+    @Test
+    fun `edit mode loads frozen copy without saving draft, locks repository, and close leaves task unchanged`() = runTest {
+        val repo = InMemoryProvisionedTaskRepository()
+        val setupVm = viewModel(provisionedTaskRepository = repo)
+        setupVm.start(null)
+        setupVm.onRepositoryChanged("acme/widgets")
+        setupVm.onTokenChanged("ghp_secret")
+        setupVm.onTitleChanged("Original title")
+        setupVm.onObjectiveChanged("Original objective")
+        setupVm.onSuccessCriterionAdded("Original criterion")
+        setupVm.onDeliverableAdded("outputs/result.txt")
+        setupVm.provision()
+        advanceUntilIdle()
+        val taskId = setupVm.uiState.value.provisioned!!.taskId
+        val beforeRecord = repo.load(taskId)!!
+        val draftsBefore = drafts.list().size
+
+        val editVm = viewModel(provisionedTaskRepository = repo)
+        editVm.start(draftId = null, editTaskId = taskId)
+        advanceUntilIdle()
+
+        assertTrue(editVm.uiState.value.isEditingProvisioned)
+        assertEquals(SetupStep.REPOSITORY, editVm.uiState.value.step)
+        assertEquals("acme/widgets", editVm.uiState.value.draft.repository)
+        assertEquals("Original title", editVm.uiState.value.draft.title)
+        assertEquals(draftsBefore, drafts.list().size)
+
+        // Repository edits are ignored in edit mode
+        editVm.onRepositoryChanged("other/repo")
+        editVm.onRepositorySelected("other/repo")
+        assertEquals("acme/widgets", editVm.uiState.value.draft.repository)
+
+        // Mutate editable fields in memory, then Close without updating
+        editVm.onTitleChanged("Edited unsaved title")
+        var closed = false
+        editVm.closeAndKeepDraft { closed = true }
+        advanceUntilIdle()
+
+        assertTrue(closed)
+        assertEquals(beforeRecord, repo.load(taskId))
+        assertEquals(draftsBefore, drafts.list().size)
+    }
+
+    @Test
+    fun `updateTask creates revision 2 keeping revision 1, rewrites same branch, and emits voiding handoff`() = runTest {
+        val repo = InMemoryProvisionedTaskRepository()
+        val vm = viewModel(provisionedTaskRepository = repo)
+        vm.start(null)
+        vm.onRepositoryChanged("acme/widgets")
+        vm.onTokenChanged("ghp_secret")
+        vm.onTitleChanged("Initial title")
+        vm.onObjectiveChanged("Initial objective")
+        vm.onSuccessCriterionAdded("Initial criterion")
+        vm.onDeliverableAdded("outputs/v1.txt")
+        vm.provision()
+        advanceUntilIdle()
+        val taskId = vm.uiState.value.provisioned!!.taskId
+        val rev1Record = repo.load(taskId)!!
+        val rev1Digest = rev1Record.provisioned.contractDigest
+        val rev1Head = rev1Record.provisioned.branchHeadSha
+
+        // Simulate existing pasted delivery that should be cleared when contract is superseded
+        repo.update(
+            taskId = taskId,
+            expectedRecordVersion = rev1Record.recordVersion,
+            eventKind = "delivery_pasted",
+            eventDetail = "Uncommitted v1 delivery",
+        ) { it.copy(deliveryText = "stale v1 delivery") }
+
+        val editVm = viewModel(provisionedTaskRepository = repo)
+        editVm.start(draftId = null, editTaskId = taskId)
+        advanceUntilIdle()
+        editVm.onTitleChanged("Revised title")
+        editVm.onObjectiveChanged("Revised objective")
+        editVm.goTo(SetupStep.REVIEW)
+
+        editVm.updateTask()
+        advanceUntilIdle()
+
+        val state = editVm.uiState.value
+        assertNull(state.failure?.toString(), state.failure)
+        assertNull(state.updateRefusal)
+        assertFalse(state.isEditingProvisioned)
+        assertEquals(SetupNotice.TASK_UPDATED, state.notice)
+        assertEquals(taskId, state.provisionedTaskIdToOpen)
+
+        val revisions = repo.listContractRevisions(taskId)
+        assertEquals(listOf(2, 1), revisions.map { it.revision })
+        assertEquals(rev1Digest, revisions[1].digest)
+        assertTrue(revisions[0].digest != rev1Digest)
+
+        val updated = repo.load(taskId)!!
+        assertEquals("Revised title", updated.provisioned.title)
+        assertEquals(revisions[0].digest, updated.provisioned.contractDigest)
+        assertEquals(rev1Record.provisioned.branch, updated.provisioned.branch)
+        assertTrue(updated.provisioned.branchHeadSha != rev1Head)
+        assertTrue(updated.provisioned.prompt.contains(rev1Digest))
+        assertTrue(updated.provisioned.prompt.contains("VOID"))
+        assertEquals("", updated.deliveryText)
+        assertEquals(1, provider.calls.count { it == "createBranch" })
+    }
+
+    @Test
+    fun `updateTask refuses committed delivery, unfinished intent, unknown restart outcome, moved head, and missing branch and offers copyAsNewTask`() = runTest {
+        val repo = InMemoryProvisionedTaskRepository()
+        val journalDir = tempFolder.newFolder("journal")
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val fileJournal = FileOperationJournal(journalDir, dispatcher)
+        val setupVm = viewModel(provisionedTaskRepository = repo, journal = fileJournal)
+        setupVm.start(null)
+        setupVm.onRepositoryChanged("acme/widgets")
+        setupVm.onTokenChanged("ghp_secret")
+        setupVm.onTitleChanged("Base task")
+        setupVm.onObjectiveChanged("Original objective")
+        setupVm.onSuccessCriterionAdded("Criterion 1")
+        setupVm.onDeliverableAdded("outputs/out.txt")
+        setupVm.provision()
+        advanceUntilIdle()
+        val taskId = setupVm.uiState.value.provisioned!!.taskId
+        val branch = setupVm.uiState.value.provisioned!!.branch
+        val headV1 = setupVm.uiState.value.provisioned!!.branchHeadSha
+
+        // 1. Refuses when remote branch head moved
+        provider.seedBranch(RepositoryRef("acme", "widgets"), branch, "b".repeat(40))
+        val movedVm = viewModel(provisionedTaskRepository = repo, journal = fileJournal)
+        movedVm.start(null, editTaskId = taskId)
+        movedVm.onTitleChanged("Attempt after moved head")
+        movedVm.updateTask()
+        advanceUntilIdle()
+        assertEquals(TaskUpdateRefusalReason.BRANCH_HEAD_MISMATCH, movedVm.uiState.value.updateRefusal?.reason)
+        assertEquals(1, repo.listContractRevisions(taskId).size)
+
+        // Copy as new task after refusal unlocks repository and creates a brand-new local draft
+        movedVm.copyAsNewTask()
+        advanceUntilIdle()
+        val copiedState = movedVm.uiState.value
+        assertFalse(copiedState.isEditingProvisioned)
+        assertNull(copiedState.updateRefusal)
+        assertNull(copiedState.failure)
+        assertEquals(SetupStep.REPOSITORY, copiedState.step)
+        assertNull(copiedState.draft.publishedDigest)
+        assertTrue(copiedState.draft.id != taskId)
+        assertEquals("Attempt after moved head", copiedState.draft.title)
+        movedVm.onRepositoryChanged("acme/other-repo")
+        assertEquals("acme/other-repo", movedVm.uiState.value.draft.repository)
+
+        // 2. Refuses when remote branch is missing
+        provider.branches.remove(branch)
+        val missingVm = viewModel(provisionedTaskRepository = repo, journal = fileJournal)
+        missingVm.start(null, editTaskId = taskId)
+        missingVm.onTitleChanged("Attempt missing branch")
+        missingVm.updateTask()
+        advanceUntilIdle()
+        assertEquals(TaskUpdateRefusalReason.BRANCH_MISSING, missingVm.uiState.value.updateRefusal?.reason)
+
+        // Restore branch head for subsequent journal & committed delivery refusal checks
+        provider.seedBranch(RepositoryRef("acme", "widgets"), branch, headV1)
+
+        // 3a. Refuses when OperationJournal has a pending intent
+        fileJournal.recordIntent(
+            OperationIntent(
+                operationId = "commit-$taskId-pending",
+                taskId = taskId,
+                operationType = OperationType.COMMIT,
+                repository = "acme/widgets",
+                branch = branch,
+                baseSha = headV1,
+                recordedAtMillis = 100L,
+            ),
+        )
+        val intentVm = viewModel(provisionedTaskRepository = repo, journal = fileJournal)
+        intentVm.start(null, editTaskId = taskId)
+        intentVm.onTitleChanged("Attempt during pending intent")
+        intentVm.updateTask()
+        advanceUntilIdle()
+        assertEquals(TaskUpdateRefusalReason.UNFINISHED_OPERATION, intentVm.uiState.value.updateRefusal?.reason)
+
+        // 3b. Refuses when a new journal instance marks the interrupted intent as OUTCOME_UNKNOWN
+        val restartedJournal = FileOperationJournal(journalDir, dispatcher)
+        restartedJournal.markUncertainOnRestart()
+        val unknownVm = viewModel(provisionedTaskRepository = repo, journal = restartedJournal)
+        unknownVm.start(null, editTaskId = taskId)
+        unknownVm.onTitleChanged("Attempt after unknown restart")
+        unknownVm.updateTask()
+        advanceUntilIdle()
+        assertEquals(TaskUpdateRefusalReason.UNFINISHED_OPERATION, unknownVm.uiState.value.updateRefusal?.reason)
+
+        // 4. Refuses when delivery is already committed
+        val currentRecord = repo.load(taskId)!!
+        repo.update(
+            taskId = taskId,
+            expectedRecordVersion = currentRecord.recordVersion,
+            eventKind = "delivery_committed",
+            eventDetail = "Committed",
+        ) { it.copy(commitSha = "c".repeat(40)) }
+        val cleanJournal = InMemoryOperationJournal()
+        val committedVm = viewModel(provisionedTaskRepository = repo, journal = cleanJournal)
+        committedVm.start(null, editTaskId = taskId)
+        committedVm.onTitleChanged("Attempt after commit")
+        committedVm.updateTask()
+        advanceUntilIdle()
+        assertEquals(TaskUpdateRefusalReason.DELIVERY_COMMITTED, committedVm.uiState.value.updateRefusal?.reason)
+        assertEquals(1, repo.listContractRevisions(taskId).size)
     }
 }
 

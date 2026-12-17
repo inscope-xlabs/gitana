@@ -1,9 +1,15 @@
 package com.inscopexlabs.gitana.bbranch.provision
 
+import com.inscopexlabs.gitana.bbranch.application.PilotTaskPhase
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
-import com.inscopexlabs.gitana.bbranch.contract.Transport
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.TreeEntry
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.state.DeliveryState
+import com.inscopexlabs.gitana.bbranch.state.ExecutionState
+import com.inscopexlabs.gitana.bbranch.state.PatchDeliveryStatus
+import com.inscopexlabs.gitana.bbranch.state.RepositoryState
 import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 
 /**
@@ -80,6 +86,114 @@ class ContractProvisioner(
                 )
             },
             prompt = AgentHandoffPromptBuilder.buildForContract(contract, currentHeadSha),
+            state = ProvisioningState.PROVISIONED,
+            branchHeadSha = currentHeadSha,
+        )
+    }
+
+    /**
+     * Rewrites the task files on the existing task branch for a new contract revision (CON-7)
+     * in one atomic commit on top of [expectedBranchHeadSha], verifies every written file,
+     * and issues a new handoff that explicitly states the old handoff is void.
+     */
+    suspend fun update(
+        contract: BuildTaskContract,
+        expectedBranchHeadSha: String,
+        revision: Int,
+        previousDigestVoided: String,
+        previousWrittenPaths: List<String> = emptyList(),
+        inputs: Map<String, String> = emptyMap(),
+    ): ProvisionedTask {
+        val reference = repositoryRef(contract)
+        val branch = contract.repository.branch.ifBlank { identity.branchName(contract.task.taskId) }
+        val taskDirectory = identity.taskDirectory(contract.task.taskId)
+
+        val liveHead = gitHub.readBranchHead(reference, branch)
+            ?: throw TaskUpdateRefusedException(
+                TaskUpdateRefusal(
+                    reason = TaskUpdateRefusalReason.BRANCH_MISSING,
+                    message = "The task branch $branch no longer exists on ${reference.fullName}.",
+                ),
+            )
+        if (expectedBranchHeadSha.isBlank() || liveHead != expectedBranchHeadSha) {
+            throw TaskUpdateRefusedException(
+                TaskUpdateRefusal(
+                    reason = TaskUpdateRefusalReason.BRANCH_HEAD_MISMATCH,
+                    message = "The remote branch head ($liveHead) is not the recorded head ($expectedBranchHeadSha).",
+                ),
+            )
+        }
+
+        val files = linkedMapOf<String, String>()
+        files[taskDirectory + "/contract.json"] = TaskFileRenderer.renderContract(contract)
+        files[taskDirectory + "/task.json"] = TaskFileRenderer.renderTaskJson(contract)
+        files[taskDirectory + "/TASK.md"] = TaskFileRenderer.renderTaskMarkdown(contract)
+        files[taskDirectory + "/" + TaskFileRenderer.AGENTS_FILE_NAME] = TaskFileRenderer.renderAgentsMarkdown()
+        contract.inputs.forEach { input ->
+            val targetPath = taskDirectory + "/inputs/" + input.path
+            val content = inputs[input.path]
+                ?: runCatching { gitHub.downloadFile(reference, branch, targetPath).toString(Charsets.UTF_8) }.getOrNull()
+                ?: return@forEach
+            files[targetPath] = content
+        }
+        val deletedInputPaths = previousWrittenPaths
+            .filter { it.startsWith(taskDirectory + "/inputs/") && it !in files.keys }
+
+        val operationId = operationId(contract.task.taskId, "update-r$revision")
+        recordIntent(operationId, contract.task.taskId, OperationType.COMMIT, reference, branch, expectedBranchHeadSha)
+
+        val entries = mutableListOf<TreeEntry>()
+        files.forEach { (path, content) ->
+            val blobSha = gitHub.createBlob(reference, content.toByteArray(Charsets.UTF_8))
+            entries += TreeEntry(path = path, mode = FILE_MODE, type = "blob", sha = blobSha)
+        }
+        deletedInputPaths.forEach { path ->
+            entries += TreeEntry(path = path, mode = FILE_MODE, type = "blob", sha = null)
+        }
+        val baseTreeSha = gitHub.readCommitTree(reference, expectedBranchHeadSha)
+        val treeSha = gitHub.createTree(reference, baseTreeSha, entries)
+        val commitSha = gitHub.createCommit(
+            repository = reference,
+            message = "Build Branch update ${contract.task.taskId} revision $revision",
+            treeSha = treeSha,
+            parents = listOf(expectedBranchHeadSha),
+        )
+        gitHub.updateRef(reference, branch, commitSha)
+
+        files.forEach { (path, content) ->
+            verifyFile(reference, branch, path, content)
+        }
+
+        val currentHeadSha = gitHub.readBranchHead(reference, branch) ?: commitSha
+        journal.record(
+            operationId,
+            "updated task contract revision $revision at commit $currentHeadSha",
+        )
+        val base = contract.repository.baseRevision.ifBlank { currentHeadSha }
+        return ProvisionedTask(
+            taskId = contract.task.taskId,
+            executionId = contract.task.executionId,
+            repository = contract.repository.repository,
+            branch = branch,
+            title = contract.task.title,
+            baseCommitSha = base,
+            templateRevision = contract.repository.templateRevision,
+            contractDigest = contract.digest(),
+            writtenPaths = files.keys.toList(),
+            deliverables = contract.delivery.requiredArtifacts.map { deliverable ->
+                DeliverableStatus(
+                    path = deliverable.path,
+                    required = deliverable.required,
+                    mediaType = deliverable.mediaType.orEmpty(),
+                    state = "pending",
+                )
+            },
+            prompt = AgentHandoffPromptBuilder.buildForContract(
+                contract = contract,
+                baseCommitSha = currentHeadSha,
+                contractRevision = revision,
+                supersededDigest = previousDigestVoided,
+            ),
             state = ProvisioningState.PROVISIONED,
             branchHeadSha = currentHeadSha,
         )
@@ -279,5 +393,108 @@ class ContractProvisioner(
         const val WRITE_COMMIT_PREFIX: String = "the file was written at commit "
         private const val WRITE_DETAIL_FALLBACK: String = "the file was written"
         private const val MAX_COMMIT_WALK_DEPTH: Int = 100
+        private const val FILE_MODE: String = "100644"
+    }
+}
+
+/**
+ * Why updating an already-provisioned task must be refused and offered as a copy instead.
+ */
+enum class TaskUpdateRefusalReason(val code: String) {
+    DELIVERY_COMMITTED("UPDATE_REFUSED_DELIVERY_COMMITTED"),
+    UNFINISHED_OPERATION("UPDATE_REFUSED_UNFINISHED_OPERATION"),
+    BRANCH_HEAD_MISMATCH("UPDATE_REFUSED_BRANCH_HEAD_MISMATCH"),
+    BRANCH_MISSING("UPDATE_REFUSED_BRANCH_MISSING"),
+    PROVIDER_UNREACHABLE("UPDATE_REFUSED_PROVIDER_UNREACHABLE"),
+    TASK_NOT_FOUND("UPDATE_REFUSED_TASK_NOT_FOUND"),
+}
+
+data class TaskUpdateRefusal(
+    val reason: TaskUpdateRefusalReason,
+    val message: String,
+)
+
+class TaskUpdateRefusedException(
+    val refusal: TaskUpdateRefusal,
+) : IllegalStateException(refusal.message)
+
+/**
+ * Shared guard evaluating whether a provisioned task may be updated in place (workflow merge Stage 4).
+ */
+object TaskUpdatePreconditions {
+
+    suspend fun evaluate(
+        record: ProvisionedTaskRecord,
+        gitHub: BBranchGitHubPort,
+        journal: OperationJournal? = null,
+    ): TaskUpdateRefusal? {
+        evaluateLocal(record, journal)?.let { return it }
+
+        val parts = record.provisioned.repository.split("/")
+        if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) {
+            return TaskUpdateRefusal(
+                reason = TaskUpdateRefusalReason.BRANCH_HEAD_MISMATCH,
+                message = "The repository '${record.provisioned.repository}' is malformed; copy as a new task instead.",
+            )
+        }
+        val repoRef = RepositoryRef(parts[0], parts[1])
+        val liveHead = try {
+            gitHub.readBranchHead(repoRef, record.provisioned.branch)
+        } catch (t: Throwable) {
+            return TaskUpdateRefusal(
+                reason = TaskUpdateRefusalReason.PROVIDER_UNREACHABLE,
+                message = "Could not verify the remote branch head: ${t.message ?: "provider unavailable"}. Copy as a new task instead.",
+            )
+        }
+        if (liveHead == null) {
+            return TaskUpdateRefusal(
+                reason = TaskUpdateRefusalReason.BRANCH_MISSING,
+                message = "The task branch ${record.provisioned.branch} no longer exists on ${repoRef.fullName}. Copy as a new task instead.",
+            )
+        }
+        val recordedHead = record.provisioned.branchHeadSha
+        if (recordedHead.isBlank() || liveHead != recordedHead) {
+            return TaskUpdateRefusal(
+                reason = TaskUpdateRefusalReason.BRANCH_HEAD_MISMATCH,
+                message = "The remote branch head ($liveHead) does not match the recorded head ($recordedHead). Copy as a new task instead.",
+            )
+        }
+        return null
+    }
+
+    suspend fun evaluateLocal(
+        record: ProvisionedTaskRecord,
+        journal: OperationJournal? = null,
+    ): TaskUpdateRefusal? {
+        if (record.commitSha.isNotBlank() ||
+            record.taskState.delivery == DeliveryState.DELIVERED ||
+            record.taskState.patchStatus == PatchDeliveryStatus.PATCH_COMMITTED ||
+            record.taskState.patchStatus == PatchDeliveryStatus.ARTIFACTS_VERIFIED ||
+            record.phase == PilotTaskPhase.COMPLETE ||
+            record.phase == PilotTaskPhase.ABORTED ||
+            record.taskState.repository == RepositoryState.BRANCH_DELETED
+        ) {
+            return TaskUpdateRefusal(
+                reason = TaskUpdateRefusalReason.DELIVERY_COMMITTED,
+                message = "This task already has a committed delivery or reached a terminal state and cannot be edited in place. Copy as a new task instead.",
+            )
+        }
+        val hasPendingIntent = journal?.pendingIntents()?.any { it.taskId == record.taskId } == true
+        val hasUnresolvedJournalRecord = journal?.recordsForTask(record.taskId)?.any {
+            it.state == OperationOutcomeState.STARTED || it.state == OperationOutcomeState.OUTCOME_UNKNOWN
+        } == true
+        val hasInFlightState = record.provisioned.state == ProvisioningState.PROVISIONING ||
+            record.taskState.patchStatus in setOf(
+                PatchDeliveryStatus.PATCH_ADMISSION,
+                PatchDeliveryStatus.PATCH_APPLYING,
+            ) ||
+            record.taskState.execution == ExecutionState.VALIDATING
+        if (hasPendingIntent || hasUnresolvedJournalRecord || hasInFlightState) {
+            return TaskUpdateRefusal(
+                reason = TaskUpdateRefusalReason.UNFINISHED_OPERATION,
+                message = "An external operation for this task is still unfinished or has an unknown outcome. Copy as a new task instead.",
+            )
+        }
+        return null
     }
 }

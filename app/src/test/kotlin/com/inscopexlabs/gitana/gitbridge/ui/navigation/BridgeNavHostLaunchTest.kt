@@ -23,6 +23,7 @@ import com.inscopexlabs.gitana.bbranch.di.BuildBranchGraph
 import com.inscopexlabs.gitana.bbranch.provision.DeliverableStatus
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
+import com.inscopexlabs.gitana.bbranch.setup.FileTaskSetupDraftStore
 import com.inscopexlabs.gitana.gitbridge.R
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalDecider
 import com.inscopexlabs.gitana.gitbridge.approval.PendingApprovalSnapshot
@@ -412,5 +413,104 @@ class BridgeNavHostLaunchTest {
             assertEquals(0, nodes.fetchSemanticsNodes().size)
         }
         composeRule.onNodeWithTag("bbranch_home_item_task-prov").assertIsDisplayed()
+    }
+
+    @Test
+    fun `edit task opens wizard in edit mode, close leaves task untouched, and refusal copy as new opens editable draft`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val graph = BuildBranchGraph(
+            context = context,
+            dispatcher = UnconfinedTestDispatcher(),
+        ).also { graphs += it }
+        runBlocking {
+            graph.provisionedTaskRepository.create(
+                ProvisionedTaskRecord(
+                    taskId = "task-edit",
+                    provisioned = ProvisionedTask(
+                        taskId = "task-edit",
+                        executionId = "exec-edit",
+                        repository = "acme/widgets",
+                        branch = "bbranch/task-edit",
+                        title = "Editable Provisioned Task",
+                        baseCommitSha = "a".repeat(40),
+                        templateRevision = "1",
+                        contractDigest = "d".repeat(64),
+                        writtenPaths = listOf(".bbranch/tasks/task-edit/TASK.md"),
+                        deliverables = listOf(
+                            DeliverableStatus("outputs/out.txt", required = true, mediaType = "text/plain", state = "pending"),
+                        ),
+                        prompt = "Prompt for task-edit",
+                        state = ProvisioningState.PROVISIONED,
+                        branchHeadSha = "a".repeat(40),
+                    ),
+                    frozenContractJson = """
+                        {
+                          "contract":{"name":"build-task","version":"1.3","created_by":"github:1:op","created_at":"2026-12-17T00:00:00Z","profile":"single_branch"},
+                          "task":{"task_id":"task-edit","execution_id":"exec-edit","attempt":1,"title":"Editable Provisioned Task","objective":"Write output.","success_criteria":["Output file exists."]},
+                          "repository":{"provider":"github","repository":"acme/widgets","branch":"bbranch/task-edit","base_sha":"${"a".repeat(40)}","template_revision":"1"},
+                          "policy":{"approved_write_paths":["outputs/out.txt"],"denied_paths":[".git/",".github/workflows/",".bbranch/"],"protected_actions":["merge","force_push","delete_branch"]},
+                          "execution":{"max_duration_seconds":7200,"max_attempts":1},
+                          "delivery":{"mode":"artifacts","transport":{"preferred":"structured_text_v1","allowed":["structured_text_v1"],"fallback_order":["structured_text_v1"]},"required_artifacts":[{"path":"outputs/out.txt","required":true,"media_type":"text/plain","encoding":"utf-8","validation":["utf8-valid"],"max_bytes":65536}],"limits":{"max_total_bytes":1048576,"max_patch_bytes":524288,"max_patch_files":20},"archive_before_cleanup":true}
+                        }
+                    """.trimIndent(),
+                ),
+            )
+        }
+        launch(graph = graph)
+
+        composeRule.onNodeWithTag("nav_bbranch_tab").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_home_item_task-edit")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bbranch_home_item_task-edit").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_task_screen")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Open Edit task from TaskScreen
+        composeRule.onNodeWithTag("bbranch_task_edit").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_setup_screen")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Edit task").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_repository_history").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_setup_discard").assertDoesNotExist()
+
+        // Close returns to TaskScreen without creating a draft or mutating the task
+        val draftStore = FileTaskSetupDraftStore(File(context.filesDir, "bbranch"), UnconfinedTestDispatcher())
+        composeRule.onNodeWithTag("bbranch_setup_close").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_task_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_task_title").assertTextContains("Editable Provisioned Task")
+        assertEquals(0, runBlocking { draftStore.list().size })
+
+        // Reopen Edit task, walk to Step 5 ("Update task"), hit refusal (no network/token), and Copy as new task
+        composeRule.onNodeWithTag("bbranch_task_edit").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_token_field").performScrollTo().performTextInput("ghp_secret")
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_update_button").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_setup_copy_as_new")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bbranch_setup_copy_as_new").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Copy as new task lands on an editable local draft on Step 1
+        composeRule.onNodeWithText("Set up a task").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_repository_field").performScrollTo().assertIsDisplayed()
+        assertEquals(1, runBlocking { draftStore.list().size })
     }
 }

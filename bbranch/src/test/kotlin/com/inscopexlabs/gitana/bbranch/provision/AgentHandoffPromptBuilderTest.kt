@@ -131,4 +131,36 @@ class AgentHandoffPromptBuilderTest {
         assertTrue(prompt.contains("Patch base commit SHA (head of the task branch): " + head))
         assertTrue(prompt.contains("`base_sha` in contract.json): " + contract.repository.baseRevision))
     }
+
+    @Test
+    fun `updated handoff explicitly marks the previous handoff and digest as VOID across all agent modes`() {
+        val contract = ContractFixtures.valid()
+        val oldDigest = "f".repeat(64)
+
+        val gitPrompt = AgentHandoffPromptBuilder.buildForGitAgent(
+            contract = contract,
+            contractRevision = 2,
+            supersededDigest = oldDigest,
+        )
+        val textPrompt = AgentHandoffPromptBuilder.buildForTextAgent(
+            contract = contract,
+            contractRevision = 2,
+            supersededDigest = oldDigest,
+        )
+        val patchPrompt = AgentHandoffPromptBuilder.buildForPatchAgent(
+            contract = contract,
+            baseCommitSha = "b".repeat(40),
+            contractRevision = 2,
+            supersededDigest = oldDigest,
+        )
+
+        listOf(gitPrompt, textPrompt, patchPrompt).forEach { prompt ->
+            assertTrue(prompt.contains("Supersedes previous handoff (Revision 2)"))
+            assertTrue(prompt.contains(oldDigest))
+            assertTrue(prompt.contains("VOID"))
+        }
+
+        val initialPrompt = AgentHandoffPromptBuilder.buildForTextAgent(contract)
+        assertTrue(!initialPrompt.contains("VOID"))
+    }
 }

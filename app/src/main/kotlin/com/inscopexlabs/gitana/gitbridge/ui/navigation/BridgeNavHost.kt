@@ -124,7 +124,10 @@ fun BridgeNavHost(
     val pending by approvalsViewModel.pendingApprovals.collectAsStateWithLifecycle()
     var destination by rememberSaveable { mutableStateOf(BridgeDestination.STATUS) }
     var setupDraftId by rememberSaveable { mutableStateOf<String?>(null) }
+    var setupEditTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var activeTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    var taskReloadNonce by rememberSaveable { mutableStateOf(0) }
+    var handledTaskReloadNonce by remember { mutableStateOf(0) }
     var operatorTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var operatorRepoOwner by rememberSaveable { mutableStateOf<String?>(null) }
     var operatorRepoName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -163,6 +166,7 @@ fun BridgeNavHost(
             BridgeDestination.BBRANCH_SETUP -> {
                 taskSetupViewModel.closeAndKeepDraft {
                     setupDraftId = null
+                    setupEditTaskId = null
                     destination = BridgeDestination.BBRANCH
                 }
             }
@@ -256,6 +260,7 @@ fun BridgeNavHost(
                         if (destination == BridgeDestination.BBRANCH_SETUP) {
                             taskSetupViewModel.closeAndKeepDraft {
                                 setupDraftId = null
+                                setupEditTaskId = null
                                 activeTaskId = null
                                 destination = BridgeDestination.BBRANCH
                             }
@@ -301,10 +306,12 @@ fun BridgeNavHost(
                         viewModel = buildBranchViewModel,
                         onStartSetup = {
                             setupDraftId = null
+                            setupEditTaskId = null
                             destination = BridgeDestination.BBRANCH_SETUP
                         },
                         onOpenDraft = { draftId ->
                             setupDraftId = draftId
+                            setupEditTaskId = null
                             destination = BridgeDestination.BBRANCH_SETUP
                         },
                         onOpenTask = { taskId ->
@@ -322,13 +329,23 @@ fun BridgeNavHost(
                 BridgeDestination.BBRANCH_SETUP -> TaskSetupScreen(
                     viewModel = taskSetupViewModel,
                     draftId = setupDraftId,
+                    editTaskId = setupEditTaskId,
                     onClose = {
+                        val editedTaskId = setupEditTaskId
                         setupDraftId = null
-                        destination = BridgeDestination.BBRANCH
+                        setupEditTaskId = null
+                        if (!editedTaskId.isNullOrBlank()) {
+                            activeTaskId = editedTaskId
+                            destination = BridgeDestination.BBRANCH_TASK
+                        } else {
+                            destination = BridgeDestination.BBRANCH
+                        }
                     },
                     onProvisioned = { taskId ->
                         setupDraftId = null
+                        setupEditTaskId = null
                         activeTaskId = taskId
+                        taskReloadNonce += 1
                         destination = BridgeDestination.BBRANCH_TASK
                     },
                 )
@@ -343,6 +360,12 @@ fun BridgeNavHost(
                                 initializer { buildBranchGraph.buildTaskViewModel(taskId, createSavedStateHandle()) }
                             },
                         )
+                        LaunchedEffect(taskId, taskReloadNonce) {
+                            if (taskReloadNonce > handledTaskReloadNonce) {
+                                handledTaskReloadNonce = taskReloadNonce
+                                taskViewModel.reload()
+                            }
+                        }
                         val taskState by taskViewModel.uiState.collectAsStateWithLifecycle()
                         LaunchedEffect(
                             pendingSharedText,
@@ -365,6 +388,11 @@ fun BridgeNavHost(
                             onClose = {
                                 activeTaskId = null
                                 destination = BridgeDestination.BBRANCH
+                            },
+                            onEditTask = { id ->
+                                setupDraftId = null
+                                setupEditTaskId = id
+                                destination = BridgeDestination.BBRANCH_SETUP
                             },
                         )
                     }

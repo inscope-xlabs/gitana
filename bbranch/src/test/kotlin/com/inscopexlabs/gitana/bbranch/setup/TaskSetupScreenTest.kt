@@ -10,6 +10,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.inscopexlabs.gitana.bbranch.application.InMemoryProvisionedTaskRepository
+import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
@@ -20,6 +22,10 @@ import com.inscopexlabs.gitana.bbranch.github.SecureTokenStore
 import com.inscopexlabs.gitana.bbranch.github.TokenDeleteResult
 import com.inscopexlabs.gitana.bbranch.github.TokenReadResult
 import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.provision.ContractProvisioner
+import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -87,6 +93,8 @@ class TaskSetupScreenTest {
         historyStore: RepositoryHistoryStore? = null,
         tokenSource: GitHubTokenSource = InMemoryGitHubTokenSource(),
         credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
+        provisionedTaskRepository: ProvisionedTaskRepository? = null,
+        journal: OperationJournal = InMemoryOperationJournal(),
     ) = TaskSetupViewModel(
         savedStateHandle = SavedStateHandle(),
         draftStore = drafts,
@@ -96,7 +104,10 @@ class TaskSetupScreenTest {
         gitHub = provider,
         tokenSource = tokenSource,
         identity = identity,
+        provisioner = ContractProvisioner(provider, journal, identity),
         credentialPersistence = credentialPersistence,
+        provisionedTaskRepository = provisionedTaskRepository,
+        operationJournal = journal,
     )
 
     @Test
@@ -383,5 +394,77 @@ class TaskSetupScreenTest {
         val remaining = kotlinx.coroutines.runBlocking { drafts.list() }.map { it.id }
         assertTrue(openDraftId !in remaining)
         assertEquals(listOf("other-draft"), remaining)
+    }
+
+    @Test
+    fun `edit mode locks repository, hides discard, shows update task on step 5, and offers copy as new task on refusal`() {
+        val repo = InMemoryProvisionedTaskRepository()
+        val tokenSource = InMemoryGitHubTokenSource().apply { setToken("ghp_secret") }
+        val setupVm = viewModel(tokenSource = tokenSource, provisionedTaskRepository = repo)
+        setupVm.start(null)
+        setupVm.onRepositoryChanged("acme/widgets")
+        setupVm.onTokenChanged("ghp_secret")
+        setupVm.onTitleChanged("Provisioned UI task")
+        setupVm.onObjectiveChanged("Produce file.")
+        setupVm.onSuccessCriterionAdded("File exists.")
+        setupVm.onDeliverableAdded("outputs/result.txt")
+        setupVm.provision()
+        val taskId = setupVm.uiState.value.provisioned!!.taskId
+        val branch = setupVm.uiState.value.provisioned!!.branch
+        val beforeRecord = kotlinx.coroutines.runBlocking { repo.load(taskId)!! }
+
+        val editVm = viewModel(tokenSource = tokenSource, provisionedTaskRepository = repo)
+        var closed = 0
+        composeRule.setContent {
+            TaskSetupScreen(
+                viewModel = editVm,
+                editTaskId = taskId,
+                onClose = { closed += 1 },
+            )
+        }
+        composeRule.waitForIdle()
+
+        // Edit mode UI: "Edit task" header, locked repository (no history picker), no Discard draft
+        composeRule.onNodeWithText("Edit task").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_repository_field")
+            .performScrollTo()
+            .assertTextContains("acme/widgets")
+        composeRule.onNodeWithTag("bbranch_setup_repository_history").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_setup_discard").assertDoesNotExist()
+
+        // Walk through to Step 5 -> shows Update task instead of Provision task
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_setup_title_field").performScrollTo().performTextInput(" v2")
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.onNodeWithTag("bbranch_setup_next").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_update_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_provision_button").assertDoesNotExist()
+
+        // Simulate remote branch head move so Update task refuses cleanly and offers Copy as new task
+        provider.seedBranch(RepositoryRef("acme", "widgets"), branch, "9".repeat(40))
+        composeRule.onNodeWithTag("bbranch_setup_update_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_failure").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_copy_as_new")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Copy as new task switches to editable draft mode at Step 1 with a new taskId
+        composeRule.onNodeWithText("Set up a task").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_setup_discard").performScrollTo().assertExists()
+        assertTrue(editVm.uiState.value.draft.id != taskId)
+        assertTrue(!editVm.uiState.value.isEditingProvisioned)
+
+        composeRule.onNodeWithTag("bbranch_setup_close").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, closed)
+        assertEquals(beforeRecord, kotlinx.coroutines.runBlocking { repo.load(taskId) })
     }
 }

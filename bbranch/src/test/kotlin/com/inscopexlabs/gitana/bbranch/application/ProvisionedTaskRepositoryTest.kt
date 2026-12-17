@@ -275,6 +275,70 @@ class ProvisionedTaskRepositoryTest {
         )
     }
 
+    @Test
+    fun updatingContractToRevision2PreservesRevision1AndPersistsRevision2AcrossRestart() = runBlocking {
+        val v1Json = """{"contract":{"name":"build-task","version":"1.3","created_by":"github:1:op"},"task":{"task_id":"task-rev","execution_id":"exec-1","title":"V1"}}"""
+        val v2Json = """{"contract":{"name":"build-task","version":"1.3","created_by":"github:1:op"},"task":{"task_id":"task-rev","execution_id":"exec-1","title":"V2"}}"""
+        val v1Digest = "1".repeat(64)
+        val v2Digest = "2".repeat(64)
+
+        val db1 = openDiskDb()
+        try {
+            val repo1 = RoomProvisionedTaskRepository(db1) { 1_000L }
+            val baseRecord = sampleRecord("task-rev", branchHeadSha = "a".repeat(40)).let {
+                it.copy(
+                    provisioned = it.provisioned.copy(contractDigest = v1Digest),
+                    frozenContractJson = v1Json,
+                )
+            }
+            val created = repo1.create(baseRecord)
+            assertEquals(listOf(1), repo1.listContractRevisions("task-rev").map { it.revision })
+
+            repo1.update(
+                taskId = "task-rev",
+                expectedRecordVersion = created.recordVersion,
+                eventKind = "contract_updated",
+                eventDetail = "Updated contract to revision 2",
+            ) { current ->
+                current.copy(
+                    provisioned = current.provisioned.copy(
+                        title = "V2",
+                        contractDigest = v2Digest,
+                        branchHeadSha = "b".repeat(40),
+                    ),
+                    frozenContractJson = v2Json,
+                )
+            }
+        } finally {
+            db1.close()
+        }
+
+        val db2 = openDiskDb()
+        try {
+            val repo2 = RoomProvisionedTaskRepository(db2) { 2_000L }
+            val revisions = repo2.listContractRevisions("task-rev")
+            assertEquals(listOf(2, 1), revisions.map { it.revision })
+            assertEquals(v2Digest, revisions[0].digest)
+            assertEquals(v2Json, revisions[0].contractJson)
+            assertEquals(true, revisions[0].frozen)
+            assertEquals("1.3", revisions[0].wireVersion)
+
+            assertEquals(v1Digest, revisions[1].digest)
+            assertEquals(v1Json, revisions[1].contractJson)
+            assertEquals(true, revisions[1].frozen)
+            assertEquals("1.3", revisions[1].wireVersion)
+
+            val loaded = repo2.load("task-rev")!!
+            assertEquals(v2Digest, loaded.provisioned.contractDigest)
+            assertEquals(v2Json, loaded.frozenContractJson)
+            val attempt = db2.executionAttemptDao().listByTask("task-rev").single()
+            assertEquals(2, attempt.contractRevision)
+            assertEquals(v2Digest, attempt.contractDigest)
+        } finally {
+            db2.close()
+        }
+    }
+
     private fun sampleRecord(
         taskId: String,
         branchHeadSha: String = "0".repeat(40),

@@ -233,6 +233,33 @@ class TaskScreenTest {
         assertEquals(SetupNotice.BRANCH_DELETED, vm.uiState.value.notice)
         assertFalse(port.branches.containsKey(task.branch))
     }
+
+    @Test
+    fun `edit task button invokes onEditTask with current taskId`() {
+        val vm = provisionAndBuildViewModel(
+            title = "Editable provisioned task",
+            deliverablePath = "outputs/result.txt",
+            capability = AgentCapability.TEXT_ONLY,
+        )
+        var editedTaskId: String? = null
+
+        composeRule.setContent {
+            TaskScreen(
+                viewModel = vm,
+                onEditTask = { editedTaskId = it },
+                onClose = {},
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_task_edit")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(vm.uiState.value.provisioned!!.taskId, editedTaskId)
+    }
 }
 
 private fun envelopeOf(contract: BuildTaskContract): String {

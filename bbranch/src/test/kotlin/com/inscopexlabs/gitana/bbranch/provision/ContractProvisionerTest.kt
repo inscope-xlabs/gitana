@@ -383,4 +383,106 @@ class ContractProvisionerTest {
         assertEquals(externalCommit, provider.branchHead(repository, "bbranch/task-abc123"))
         assertFalse(provider.files.containsKey("bbranch/task-abc123|.bbranch/tasks/task-abc123/task.json"))
     }
+
+    @Test
+    fun `update rewrites task files in one atomic commit on the same branch removes deleted inputs and voids old handoff`() = runTest {
+        val repository = RepositoryRef("acme", "widgets")
+        val initialContract = ContractFixtures.valid().copy(
+            inputs = listOf(
+                InputBlock(
+                    id = "input-1",
+                    path = "old.txt",
+                    mediaType = "text/plain",
+                    trust = "untrusted",
+                    digest = "d1",
+                ),
+            ),
+        )
+        val firstTask = provisioner().provision(initialContract, mapOf("old.txt" to "old content"))
+        val headAfterV1 = firstTask.branchHeadSha
+        val callsBeforeUpdate = provider.calls.size
+
+        val updatedContract = initialContract.copy(
+            task = initialContract.task.copy(title = "Updated greeting title"),
+            inputs = listOf(
+                InputBlock(
+                    id = "input-2",
+                    path = "new.txt",
+                    mediaType = "text/plain",
+                    trust = "untrusted",
+                    digest = "d2",
+                ),
+            ),
+        )
+        val updatedTask = provisioner().update(
+            contract = updatedContract,
+            expectedBranchHeadSha = headAfterV1,
+            revision = 2,
+            previousDigestVoided = firstTask.contractDigest,
+            previousWrittenPaths = firstTask.writtenPaths,
+            inputs = mapOf("new.txt" to "new content"),
+        )
+
+        val updateCalls = provider.calls.drop(callsBeforeUpdate)
+        assertEquals(0, updateCalls.count { it == "createBranch" })
+        assertEquals(0, updateCalls.count { it == "writeFile" })
+        assertEquals(1, updateCalls.count { it == "createCommit" })
+        assertEquals(1, updateCalls.count { it == "updateRef" })
+        assertEquals("bbranch/task-abc123", updatedTask.branch)
+        assertTrue(updatedTask.branchHeadSha != headAfterV1)
+        assertEquals(listOf(headAfterV1), provider.commitInfo(repository, updatedTask.branchHeadSha)?.parents)
+        assertEquals(
+            updatedContract.canonicalJson(),
+            provider.fileContent(repository, "bbranch/task-abc123", ".bbranch/tasks/task-abc123/contract.json")
+                ?.toString(Charsets.UTF_8),
+        )
+        assertEquals(
+            "new content",
+            provider.fileContent(repository, "bbranch/task-abc123", ".bbranch/tasks/task-abc123/inputs/new.txt")
+                ?.toString(Charsets.UTF_8),
+        )
+        assertEquals(
+            null,
+            provider.fileContent(repository, "bbranch/task-abc123", ".bbranch/tasks/task-abc123/inputs/old.txt"),
+        )
+        assertFalse(updatedTask.writtenPaths.contains(".bbranch/tasks/task-abc123/inputs/old.txt"))
+        assertTrue(updatedTask.prompt.contains(firstTask.contractDigest))
+        assertTrue(updatedTask.prompt.contains("VOID"))
+        assertTrue(updatedTask.prompt.contains("Revision 2"))
+    }
+
+    @Test
+    fun `update refuses when remote branch head moved or branch is missing`() = runTest {
+        val repository = RepositoryRef("acme", "widgets")
+        val initialContract = ContractFixtures.valid()
+        val firstTask = provisioner().provision(initialContract)
+        val movedHead = "e".repeat(40)
+        provider.seedBranch(repository, firstTask.branch, movedHead)
+
+        val mismatch = runCatching {
+            provisioner().update(
+                contract = initialContract,
+                expectedBranchHeadSha = firstTask.branchHeadSha,
+                revision = 2,
+                previousDigestVoided = firstTask.contractDigest,
+                previousWrittenPaths = firstTask.writtenPaths,
+            )
+        }.exceptionOrNull() as? TaskUpdateRefusedException
+        assertNotNull(mismatch)
+        assertEquals(TaskUpdateRefusalReason.BRANCH_HEAD_MISMATCH, mismatch!!.refusal.reason)
+        assertEquals(movedHead, provider.branchHead(repository, firstTask.branch))
+
+        provider.branches.remove(firstTask.branch)
+        val missing = runCatching {
+            provisioner().update(
+                contract = initialContract,
+                expectedBranchHeadSha = firstTask.branchHeadSha,
+                revision = 2,
+                previousDigestVoided = firstTask.contractDigest,
+                previousWrittenPaths = firstTask.writtenPaths,
+            )
+        }.exceptionOrNull() as? TaskUpdateRefusedException
+        assertNotNull(missing)
+        assertEquals(TaskUpdateRefusalReason.BRANCH_MISSING, missing!!.refusal.reason)
+    }
 }

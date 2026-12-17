@@ -46,6 +46,7 @@ import com.inscopexlabs.gitana.bbranch.setup.steps.TaskStep
 fun TaskSetupScreen(
     viewModel: TaskSetupViewModel,
     draftId: String? = null,
+    editTaskId: String? = null,
     modifier: Modifier = Modifier,
     onClose: () -> Unit = {},
     onProvisioned: (String) -> Unit = {},
@@ -54,8 +55,8 @@ fun TaskSetupScreen(
     val token by viewModel.token.collectAsStateWithLifecycle()
     var discardDialogVisible by remember { mutableStateOf(false) }
 
-    LaunchedEffect(draftId) {
-        viewModel.start(draftId)
+    LaunchedEffect(draftId, editTaskId) {
+        viewModel.start(draftId = draftId, editTaskId = editTaskId)
     }
 
     LaunchedEffect(state.provisionedTaskIdToOpen) {
@@ -82,7 +83,13 @@ fun TaskSetupScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.bbranch_setup_title),
+                    text = stringResource(
+                        if (state.isEditingProvisioned) {
+                            R.string.bbranch_edit_task_title
+                        } else {
+                            R.string.bbranch_setup_title
+                        },
+                    ),
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.weight(1f),
                 )
@@ -96,7 +103,7 @@ fun TaskSetupScreen(
                     Text(stringResource(R.string.bbranch_close))
                 }
             }
-            if (state.loaded && state.draft.id.isNotBlank() && state.provisioned == null) {
+            if (state.loaded && state.draft.id.isNotBlank() && state.provisioned == null && !state.isEditingProvisioned) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -153,6 +160,7 @@ fun TaskSetupScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("bbranch_setup_failure"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = stringResource(R.string.bbranch_setup_failure_heading),
@@ -169,6 +177,17 @@ fun TaskSetupScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (state.updateRefusal != null) {
+                    OutlinedButton(
+                        onClick = viewModel::copyAsNewTask,
+                        enabled = !state.busy,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("bbranch_setup_copy_as_new"),
+                    ) {
+                        Text(stringResource(R.string.bbranch_setup_copy_as_new))
+                    }
+                }
             }
         }
 
@@ -194,6 +213,7 @@ fun TaskSetupScreen(
                 onSaveToken = viewModel::saveToken,
                 onForgetSavedToken = viewModel::forgetSavedToken,
                 onTestConnection = viewModel::testConnection,
+                repositoryReadOnly = state.isEditingProvisioned,
             )
 
             SetupStep.TASK -> TaskStep(
@@ -282,6 +302,16 @@ fun TaskSetupScreen(
                 ) {
                     Text(stringResource(R.string.bbranch_setup_next))
                 }
+            } else if (state.isEditingProvisioned) {
+                Button(
+                    onClick = viewModel::updateTask,
+                    enabled = !state.busy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("bbranch_setup_update_button"),
+                ) {
+                    Text(stringResource(R.string.bbranch_setup_update))
+                }
             } else {
                 Button(
                     onClick = viewModel::provision,
@@ -356,6 +386,7 @@ private fun noticeText(notice: SetupNotice): String = when (notice) {
     SetupNotice.TEMPLATE_SAVED -> stringResource(R.string.bbranch_setup_notice_template_saved)
     SetupNotice.CONTRACT_PUBLISHED -> stringResource(R.string.bbranch_setup_notice_contract)
     SetupNotice.TASK_PROVISIONED -> stringResource(R.string.bbranch_setup_notice_task_provisioned)
+    SetupNotice.TASK_UPDATED -> stringResource(R.string.bbranch_setup_notice_task_updated)
     SetupNotice.INSTRUCTIONS_COPIED -> stringResource(R.string.bbranch_setup_notice_instructions_copied)
     SetupNotice.INSTRUCTIONS_SHARED -> stringResource(R.string.bbranch_setup_notice_instructions_shared)
     SetupNotice.AGENT_STARTED -> stringResource(R.string.bbranch_setup_notice_agent_started)

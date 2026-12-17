@@ -49,16 +49,42 @@ object AgentHandoffPromptBuilder {
         )
     }
 
+    private fun revisionNotice(
+        contract: BuildTaskContract,
+        contractRevision: Int,
+        supersededDigest: String?,
+    ): List<String> {
+        if (contractRevision <= 1 && supersededDigest.isNullOrBlank()) {
+            return emptyList()
+        }
+        val voidLine = if (!supersededDigest.isNullOrBlank()) {
+            "The previous handoff (contract digest `" + supersededDigest +
+                "`) is VOID and must not be used. Deliveries referencing it will be rejected."
+        } else {
+            "The previous handoff for this task is VOID and must not be used."
+        }
+        return listOf(
+            "## Supersedes previous handoff (Revision " + contractRevision + ")",
+            "",
+            voidLine,
+            "Follow only revision " + contractRevision + " (contract digest `" + contract.digest() + "`).",
+            "",
+        )
+    }
+
     /**
      * The instructions for an agent that runs git and pushes the files itself.
      */
     fun buildForGitAgent(
         contract: BuildTaskContract,
         instructionsRef: String = contract.repository.branch,
+        contractRevision: Int = 1,
+        supersededDigest: String? = null,
     ): String {
         val lines = mutableListOf<String>()
         lines += "# Build Branch task " + contract.task.taskId
         lines += ""
+        lines += revisionNotice(contract, contractRevision, supersededDigest)
         lines += readFirst(contract, instructionsRef)
         lines += "Do exactly what the objective below asks for, and nothing else."
         lines += ""
@@ -132,10 +158,13 @@ object AgentHandoffPromptBuilder {
     fun buildForTextAgent(
         contract: BuildTaskContract,
         instructionsRef: String = contract.repository.branch,
+        contractRevision: Int = 1,
+        supersededDigest: String? = null,
     ): String {
         val lines = mutableListOf<String>()
         lines += "# Build Branch task " + contract.task.taskId
         lines += ""
+        lines += revisionNotice(contract, contractRevision, supersededDigest)
         lines += readFirst(contract, instructionsRef)
         lines += contract.task.objective
         lines += ""
@@ -211,10 +240,13 @@ object AgentHandoffPromptBuilder {
         contract: BuildTaskContract,
         baseCommitSha: String = contract.repository.baseRevision,
         instructionsRef: String = contract.repository.branch,
+        contractRevision: Int = 1,
+        supersededDigest: String? = null,
     ): String {
         val lines = mutableListOf<String>()
         lines += "# Build Branch patch task " + contract.task.taskId
         lines += ""
+        lines += revisionNotice(contract, contractRevision, supersededDigest)
         lines += readFirst(contract, instructionsRef)
         lines += contract.task.objective
         lines += ""
@@ -298,6 +330,8 @@ object AgentHandoffPromptBuilder {
     fun buildForContract(
         contract: BuildTaskContract,
         baseCommitSha: String = contract.repository.baseRevision,
+        contractRevision: Int = 1,
+        supersededDigest: String? = null,
     ): String {
         val preferred = contract.delivery.transport.preferred
         val allowed = contract.delivery.transport.allowed
@@ -308,20 +342,20 @@ object AgentHandoffPromptBuilder {
         return when {
             preferred == com.inscopexlabs.gitana.bbranch.contract.Transport.GIT_PUSH &&
                 com.inscopexlabs.gitana.bbranch.contract.Transport.GIT_PUSH in allowed ->
-                buildForGitAgent(contract, instructionsRef)
+                buildForGitAgent(contract, instructionsRef, contractRevision, supersededDigest)
 
             preferred == com.inscopexlabs.gitana.bbranch.contract.Transport.UNIFIED_DIFF_V1 &&
                 com.inscopexlabs.gitana.bbranch.contract.Transport.UNIFIED_DIFF_V1 in allowed ->
-                buildForPatchAgent(contract, baseCommitSha, instructionsRef)
+                buildForPatchAgent(contract, baseCommitSha, instructionsRef, contractRevision, supersededDigest)
 
             preferred == com.inscopexlabs.gitana.bbranch.contract.Transport.STRUCTURED_TEXT_V1 &&
                 com.inscopexlabs.gitana.bbranch.contract.Transport.STRUCTURED_TEXT_V1 in allowed ->
-                buildForTextAgent(contract, instructionsRef)
+                buildForTextAgent(contract, instructionsRef, contractRevision, supersededDigest)
 
             com.inscopexlabs.gitana.bbranch.contract.Transport.UNIFIED_DIFF_V1 in allowed ->
-                buildForPatchAgent(contract, baseCommitSha, instructionsRef)
+                buildForPatchAgent(contract, baseCommitSha, instructionsRef, contractRevision, supersededDigest)
 
-            else -> buildForTextAgent(contract, instructionsRef)
+            else -> buildForTextAgent(contract, instructionsRef, contractRevision, supersededDigest)
         }
     }
 }

@@ -77,6 +77,7 @@ fun RepositoryStep(
     onReloadHistory: () -> Unit = {},
     onSaveToken: () -> Unit = {},
     onForgetSavedToken: () -> Unit = {},
+    repositoryReadOnly: Boolean = false,
 ) {
     var showHistory by remember { mutableStateOf(false) }
 
@@ -89,19 +90,34 @@ fun RepositoryStep(
         SetupSection(title = stringResource(R.string.bbranch_setup_step_repository)) {
             OutlinedTextField(
                 value = draft.repository,
-                onValueChange = onRepositoryChanged,
+                onValueChange = { if (!repositoryReadOnly) onRepositoryChanged(it) },
+                readOnly = repositoryReadOnly,
                 label = { Text(stringResource(R.string.bbranch_repository_label)) },
-                supportingText = { Text(stringResource(R.string.bbranch_setup_repository_help)) },
+                supportingText = {
+                    Text(
+                        stringResource(
+                            if (repositoryReadOnly) {
+                                R.string.bbranch_setup_repository_readonly_help
+                            } else {
+                                R.string.bbranch_setup_repository_help
+                            },
+                        ),
+                    )
+                },
                 singleLine = true,
-                trailingIcon = {
-                    IconButton(
-                        onClick = { showHistory = true },
-                        modifier = Modifier.testTag("bbranch_setup_repository_history"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = stringResource(R.string.bbranch_setup_repository_history_open),
-                        )
+                trailingIcon = if (repositoryReadOnly) {
+                    null
+                } else {
+                    {
+                        IconButton(
+                            onClick = { showHistory = true },
+                            modifier = Modifier.testTag("bbranch_setup_repository_history"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = stringResource(R.string.bbranch_setup_repository_history_open),
+                            )
+                        }
                     }
                 },
                 modifier = Modifier

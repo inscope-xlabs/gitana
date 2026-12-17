@@ -43,3 +43,15 @@ When Android delivers `sharedDeliveryText` into `BridgeNavHost`:
 | `app/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/ui/navigation/BridgeNavHost.kt` | Wires `BuildBranchScreen(onOpenTask)` to `BridgeDestination.BBRANCH_TASK`, wires `TaskSetupScreen(onClose)` to return to `BridgeDestination.BBRANCH` while flushing the active draft, and flushes/clears `setupDraftId` when pressing Back or switching away from `BBRANCH_SETUP` via `nav_bbranch_tab` |
 | `bbranch/.../ui/BuildBranchViewModel.kt`, `BuildBranchScreen.kt`, `BuildBranchGraph.kt` | Exposes newest-first `homeTasks` combining local drafts (including published drafts never provisioned) and `ProvisionedTaskRepository` rows, pinned bottom **Create task** CTA, tap-to-open routing, confirmed **Discard draft** (local-only), and refreshes on screen entry |
 | `bbranch/.../setup/TaskSetupViewModel.kt`, `TaskSetupScreen.kt` | Adds **Close** on all five wizard steps (`closeAndKeepDraft`) and confirmed **Discard draft** (`discardDraftAndClose`) |
+
+---
+
+## 5. Stage 4: Edit and update
+
+| File | What changed |
+|---|---|
+| `app/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/ui/navigation/BridgeNavHost.kt` | Wires `TaskScreen(onEditTask)` to `BridgeDestination.BBRANCH_SETUP` with `editTaskId`, clears `setupEditTaskId` on Close/Back/tab switch, and increments `taskReloadNonce` when `onProvisioned` returns so `TaskViewModel.reload()` loads revision 2 immediately |
+| `bbranch/.../application/ProvisionedTaskRepository.kt` | Preserves every BTC 1.3 revision row in `contract_revisions` (`CON-7`), increments revision numbers (`1 -> 2 -> ...`), and updates `execution_attempts` (`contractRevision`, `contractDigest`) |
+| `bbranch/.../provision/ContractProvisioner.kt`, `AgentHandoffPromptBuilder.kt`, `OperationJournal.kt` | Adds atomic single-commit `ContractProvisioner.update(...)` on the existing task branch (deleting removed inputs), issues handoff prompts stating the superseded contract digest is **VOID**, and enforces `TaskUpdatePreconditions` (refusing committed delivery, unfinished/unknown journal operations, moved remote head, or missing branch) |
+| `bbranch/.../setup/TaskSetupContractBuilder.kt`, `TaskSetupViewModel.kt`, `TaskSetupScreen.kt`, `RepositoryStep.kt`, `TaskScreen.kt`, `TaskViewModel.kt` | Opens **Edit task** on a read-only-repository copy of frozen values without creating a local draft, shows **Update task** on Step 5 instead of **Provision task** or **Discard draft**, and offers **Copy as new task** on refusal |
+

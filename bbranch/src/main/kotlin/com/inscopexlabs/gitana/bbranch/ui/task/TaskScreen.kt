@@ -68,6 +68,7 @@ fun TaskScreen(
     viewModel: TaskViewModel,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onEditTask: (String) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -135,6 +136,7 @@ fun TaskScreen(
             primaryAction = state.primaryAction,
             busy = state.busy,
             onPrimaryAction = viewModel::performPrimaryAction,
+            onEditTask = { onEditTask(task.taskId) },
             onClose = onClose,
         )
 
@@ -312,6 +314,7 @@ fun TaskScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TaskHeader(
     task: ProvisionedTask,
@@ -319,6 +322,7 @@ private fun TaskHeader(
     primaryAction: TaskPrimaryAction?,
     busy: Boolean,
     onPrimaryAction: () -> Unit,
+    onEditTask: () -> Unit,
     onClose: () -> Unit,
 ) {
     ElevatedCard(
@@ -364,21 +368,30 @@ private fun TaskHeader(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("bbranch_task_repository"),
             )
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 primaryAction?.let { action ->
                     Button(
                         onClick = onPrimaryAction,
                         enabled = !busy,
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("bbranch_task_primary_action"),
                     ) {
                         Text(primaryActionLabel(action))
                     }
+                }
+                OutlinedButton(
+                    onClick = onEditTask,
+                    enabled = !busy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("bbranch_task_edit"),
+                ) {
+                    Text(stringResource(R.string.bbranch_task_edit))
                 }
                 OutlinedButton(
                     onClick = onClose,
@@ -611,6 +624,7 @@ private fun noticeText(notice: SetupNotice): String = when (notice) {
     SetupNotice.TEMPLATE_SAVED -> stringResource(R.string.bbranch_setup_notice_template_saved)
     SetupNotice.CONTRACT_PUBLISHED -> stringResource(R.string.bbranch_setup_notice_contract)
     SetupNotice.TASK_PROVISIONED -> stringResource(R.string.bbranch_setup_notice_task_provisioned)
+    SetupNotice.TASK_UPDATED -> stringResource(R.string.bbranch_setup_notice_task_updated)
     SetupNotice.INSTRUCTIONS_COPIED -> stringResource(R.string.bbranch_setup_notice_instructions_copied)
     SetupNotice.INSTRUCTIONS_SHARED -> stringResource(R.string.bbranch_setup_notice_instructions_shared)
     SetupNotice.AGENT_STARTED -> stringResource(R.string.bbranch_setup_notice_agent_started)
