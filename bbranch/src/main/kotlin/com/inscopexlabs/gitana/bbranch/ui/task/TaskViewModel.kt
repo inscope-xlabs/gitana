@@ -63,6 +63,8 @@ import com.inscopexlabs.gitana.bbranch.state.TaskState
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboardReader
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchShare
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -166,6 +168,7 @@ class TaskViewModel(
 
     private val _state = MutableStateFlow(TaskUiState(taskId = taskId, selectedTab = initialTab))
     private val persistMutex = Mutex()
+    private var inputSaveJob: Job? = null
 
     val uiState: StateFlow<TaskUiState> = _state.stateIn(
         scope = viewModelScope,
@@ -456,6 +459,7 @@ class TaskViewModel(
                 taskState = current.taskState.copy(delivery = nextDelivery),
             ),
         )
+        scheduleInputSave()
     }
 
     /** Puts the text of the clipboard into structured text intake. */
@@ -634,9 +638,13 @@ class TaskViewModel(
                 patchInputMethod = method,
                 admittedPatch = null,
                 patchRejections = emptyList(),
-                taskState = prev.taskState.copy(patchStatus = nextPatchStatus),
+                taskState = prev.taskState.copy(
+                    delivery = if (prev.commitSha.isBlank()) DeliveryState.PENDING else prev.taskState.delivery,
+                    patchStatus = nextPatchStatus,
+                ),
             ),
         )
+        scheduleInputSave()
     }
 
     /** Reads patch text from the clipboard into patch intake. */
@@ -1041,15 +1049,35 @@ class TaskViewModel(
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, failure = null)
             val repository = task.repository.split("/")
+            val repositoryRef = RepositoryRef(repository[0], repository[1])
+            // Compare from the head the app last wrote, so the app's own task files are not judged as agent changes.
+            val checkedFrom = task.branchHeadSha.ifBlank { task.baseCommitSha }
             runCatching {
-                checker.check(
-                    repository = RepositoryRef(repository[0], repository[1]),
-                    branch = task.branch,
-                    baseSha = task.baseCommitSha,
-                    headSha = task.baseCommitSha,
-                    contract = contract,
-                )
+                val head = checkNotNull(gitHub.readBranchHead(repositoryRef, task.branch)) {
+                    "The task branch no longer exists."
+                }
+                if (head == checkedFrom) {
+                    null
+                } else {
+                    checker.check(
+                        repository = repositoryRef,
+                        branch = task.branch,
+                        baseSha = checkedFrom,
+                        headSha = head,
+                        contract = contract,
+                    )
+                }
             }.onSuccess { result ->
+                if (result == null) {
+                    _state.value = _state.value.copy(busy = false, notice = null)
+                    report(
+                        SetupFailure(
+                            "TIER_A_NO_CHANGES",
+                            "The agent has not pushed anything to the task branch yet.",
+                        ),
+                    )
+                    return@onSuccess
+                }
                 setStateWithDerived(
                     _state.value.copy(
                         taskState = _state.value.taskState.copy(
@@ -1268,6 +1296,19 @@ class TaskViewModel(
         }
     }
 
+    /**
+     * Saves pasted or typed delivery input shortly after it changes, so it survives a restart before it is checked.
+     * Nothing is saved once a delivery is committed, because the saved input then records what was committed.
+     */
+    private fun scheduleInputSave() {
+        inputSaveJob?.cancel()
+        if (_state.value.commitSha.isNotBlank()) return
+        inputSaveJob = viewModelScope.launch {
+            delay(INPUT_SAVE_DELAY_MILLIS)
+            schedulePersist("delivery_input_changed", "Saved unchecked delivery input")
+        }
+    }
+
     private suspend fun persistSnapshot(eventKind: String, eventDetail: String) {
         persistMutex.withLock {
             val state = _state.value
@@ -1376,5 +1417,6 @@ class TaskViewModel(
 
     companion object {
         const val KEY_SELECTED_TAB: String = "bbranch_task_tab"
+        const val INPUT_SAVE_DELAY_MILLIS: Long = 400L
     }
 }
