@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.inscopexlabs.gitana.bbranch.R
+import com.inscopexlabs.gitana.bbranch.ui.CopyTextIconButton
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.Transport
 import com.inscopexlabs.gitana.bbranch.delivery.AttestationPanel
@@ -238,6 +239,9 @@ fun TaskScreen(
                     onValidatePatch = viewModel::validatePatch,
                     onClearPatch = viewModel::clearPatch,
                     onApplyPatch = viewModel::applyPatch,
+                    onCopyValidationReport = viewModel::copyValidationReport,
+                    onCopyCorrectionPrompt = viewModel::copyCorrectionPrompt,
+                    onCopyPatchValidationReport = viewModel::copyPatchValidationReport,
                 )
             }
 
@@ -272,6 +276,13 @@ fun TaskScreen(
                 TextButton(onClick = viewModel::hideContract) {
                     Text(stringResource(R.string.bbranch_setup_hide_contract))
                 }
+            },
+            dismissButton = {
+                CopyTextIconButton(
+                    onClick = viewModel::copyContract,
+                    contentDescription = stringResource(R.string.bbranch_copy_contract),
+                    testTag = "bbranch_contract_copy_icon",
+                )
             },
         )
     }
@@ -426,6 +437,9 @@ private fun DeliveryTabContent(
     onValidatePatch: () -> Unit,
     onClearPatch: () -> Unit,
     onApplyPatch: () -> Unit,
+    onCopyValidationReport: () -> Unit,
+    onCopyCorrectionPrompt: () -> Unit,
+    onCopyPatchValidationReport: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -485,6 +499,7 @@ private fun DeliveryTabContent(
                 onValidatePatch = onValidatePatch,
                 onClearPatch = onClearPatch,
                 onApplyPatch = onApplyPatch,
+                onCopyValidationReport = onCopyPatchValidationReport,
             )
         } else {
             DeliveryIntakeSection(
@@ -499,6 +514,8 @@ private fun DeliveryTabContent(
                 onBuildCorrectionPrompt = onBuildCorrectionPrompt,
                 onClear = onClearDelivery,
                 onCommit = onCommitDelivery,
+                onCopyValidationReport = onCopyValidationReport,
+                onCopyCorrectionPrompt = onCopyCorrectionPrompt,
             )
         }
     }
