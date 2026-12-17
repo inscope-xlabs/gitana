@@ -285,6 +285,7 @@ class BuildBranchGraph(
         credentialPersistence = credentialPersistence,
         provisionedTaskRepository = provisionedTaskRepository,
         operationJournal = journal,
+        clipboard = clipboard,
     )
 
     /**
