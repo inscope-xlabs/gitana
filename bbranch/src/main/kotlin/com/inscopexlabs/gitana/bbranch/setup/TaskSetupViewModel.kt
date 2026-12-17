@@ -10,6 +10,7 @@ import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
 import com.inscopexlabs.gitana.bbranch.application.deriveStatusLabel
 import com.inscopexlabs.gitana.bbranch.contract.Btc13Mapper
 import com.inscopexlabs.gitana.bbranch.contract.BuildBranchContract
+import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.ContractBlock
 import com.inscopexlabs.gitana.bbranch.contract.ContractValidator
@@ -191,6 +192,7 @@ class TaskSetupViewModel(
     private val credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
     private val provisionedTaskRepository: ProvisionedTaskRepository? = null,
     private val operationJournal: OperationJournal? = null,
+    private val clipboard: BuildBranchClipboard? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TaskSetupUiState())
@@ -1243,6 +1245,25 @@ class TaskSetupViewModel(
     /** Hides the canonical document of the contract. */
     fun hideContract() {
         _state.value = _state.value.copy(contractPreview = null)
+    }
+
+    /** Copies the current contract (preview if open, otherwise freshly rendered) to the clipboard. */
+    fun copyContract() {
+        val text = _state.value.contractPreview ?: currentContract().canonicalJson()
+        val board = clipboard ?: return
+        if (board.copy(text)) {
+            _state.value = _state.value.copy(
+                notice = SetupNotice.INSTRUCTIONS_COPIED,
+                failure = null,
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "CONTRACT_NOT_COPIED",
+                    "The contract could not be copied to the clipboard.",
+                ),
+            )
+        }
     }
 
     fun saveAsTemplate(name: String) {
