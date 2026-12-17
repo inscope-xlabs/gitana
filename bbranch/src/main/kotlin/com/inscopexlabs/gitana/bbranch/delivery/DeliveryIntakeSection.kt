@@ -24,6 +24,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.inscopexlabs.gitana.bbranch.R
+import com.inscopexlabs.gitana.bbranch.ui.CopyTextIconButton
 
 /**
  * The intake of a delivery of a text agent.
@@ -48,6 +49,8 @@ fun DeliveryIntakeSection(
     onBuildCorrectionPrompt: () -> Unit,
     onClear: () -> Unit,
     onCommit: () -> Unit,
+    onCopyValidationReport: (() -> Unit)? = null,
+    onCopyCorrectionPrompt: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var previewVisible by remember { mutableStateOf(false) }
@@ -131,20 +134,34 @@ fun DeliveryIntakeSection(
         }
 
         outcome?.let { result ->
-            Text(
-                text = if (result.accepted) {
-                    stringResource(R.string.bbranch_delivery_accepted)
-                } else {
-                    stringResource(R.string.bbranch_delivery_refused)
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (result.accepted) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.error
-                },
-                modifier = Modifier.testTag("bbranch_delivery_result"),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (result.accepted) {
+                        stringResource(R.string.bbranch_delivery_accepted)
+                    } else {
+                        stringResource(R.string.bbranch_delivery_refused)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (result.accepted) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("bbranch_delivery_result"),
+                )
+                if (onCopyValidationReport != null) {
+                    CopyTextIconButton(
+                        onClick = onCopyValidationReport,
+                        contentDescription = stringResource(R.string.bbranch_copy_validation_report),
+                        testTag = "bbranch_delivery_validation_copy_icon",
+                    )
+                }
+            }
             result.files.forEach { file ->
                 Column(
                     modifier = Modifier
@@ -219,6 +236,18 @@ fun DeliveryIntakeSection(
                     .fillMaxWidth()
                     .testTag("bbranch_delivery_correction_prompt"),
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    if (onCopyCorrectionPrompt != null) {
+                        CopyTextIconButton(
+                            onClick = onCopyCorrectionPrompt,
+                            contentDescription = stringResource(R.string.bbranch_copy_correction_prompt),
+                            testTag = "bbranch_delivery_correction_copy_icon",
+                        )
+                    }
+                }
                 Text(
                     text = prompt,
                     style = MaterialTheme.typography.bodySmall,
