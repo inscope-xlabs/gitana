@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.inscopexlabs.gitana.bbranch.R
+import com.inscopexlabs.gitana.bbranch.ui.CopyTextIconButton
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.sha256Hex
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
@@ -56,6 +57,7 @@ fun PatchIntakeSection(
     onValidatePatch: () -> Unit,
     onClearPatch: () -> Unit,
     onApplyPatch: () -> Unit,
+    onCopyValidationReport: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var diffPreviewFile by remember { mutableStateOf<PatchFilePreview?>(null) }
@@ -213,11 +215,24 @@ fun PatchIntakeSection(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.bbranch_patch_rejected_heading),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.bbranch_patch_rejected_heading),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onCopyValidationReport != null) {
+                            CopyTextIconButton(
+                                onClick = onCopyValidationReport,
+                                contentDescription = stringResource(R.string.bbranch_copy_validation_report),
+                                testTag = "bbranch_patch_validation_copy_icon",
+                            )
+                        }
+                    }
                     rejections.forEach { rejection ->
                         Column(
                             modifier = Modifier
@@ -255,11 +270,24 @@ fun PatchIntakeSection(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.bbranch_patch_admitted_heading),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.bbranch_patch_admitted_heading),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onCopyValidationReport != null) {
+                            CopyTextIconButton(
+                                onClick = onCopyValidationReport,
+                                contentDescription = stringResource(R.string.bbranch_copy_validation_report),
+                                testTag = "bbranch_patch_admitted_copy_icon",
+                            )
+                        }
+                    }
                     Text(
                         text = stringResource(
                             R.string.bbranch_patch_summary_counts,

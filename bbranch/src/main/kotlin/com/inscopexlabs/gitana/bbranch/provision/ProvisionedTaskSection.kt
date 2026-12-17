@@ -23,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.inscopexlabs.gitana.bbranch.R
+import com.inscopexlabs.gitana.bbranch.ui.CopyTextIconButton
 
 /**
  * The card that shows the task after the branch was provisioned.
@@ -110,6 +111,10 @@ fun ProvisionedTaskSection(
             ) {
                 Text(stringResource(R.string.bbranch_setup_copy_instructions))
             }
+            CopyTextIconButton(
+                onClick = onCopyInstructions,
+                testTag = "bbranch_provisioned_copy_icon",
+            )
             OutlinedButton(
                 onClick = onShareInstructions,
                 modifier = Modifier.testTag("bbranch_provisioned_share"),

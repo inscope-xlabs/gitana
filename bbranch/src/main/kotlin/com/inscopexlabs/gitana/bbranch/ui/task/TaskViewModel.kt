@@ -398,6 +398,97 @@ class TaskViewModel(
         }
     }
 
+    /** Copies the frozen contract preview (or stored JSON) to the clipboard. */
+    fun copyContract() {
+        val text = _state.value.contractPreview
+            ?: _state.value.frozenContractJson
+            ?: return
+        val board = clipboard ?: return
+        if (board.copy(text)) {
+            setStateWithDerived(
+                _state.value.copy(
+                    notice = SetupNotice.INSTRUCTIONS_COPIED,
+                    failure = null,
+                ),
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "CONTRACT_NOT_COPIED",
+                    "The contract could not be copied to the clipboard.",
+                ),
+            )
+        }
+    }
+
+    /** Copies the structured-text delivery validation report to the clipboard. */
+    fun copyValidationReport() {
+        val outcome = _state.value.deliveryOutcome ?: return
+        val board = clipboard ?: return
+        if (board.copy(formatDeliveryValidationReport(outcome))) {
+            setStateWithDerived(
+                _state.value.copy(
+                    notice = SetupNotice.INSTRUCTIONS_COPIED,
+                    failure = null,
+                ),
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "VALIDATION_NOT_COPIED",
+                    "The validation report could not be copied to the clipboard.",
+                ),
+            )
+        }
+    }
+
+    /** Copies the correction prompt to the clipboard. */
+    fun copyCorrectionPrompt() {
+        val prompt = _state.value.correctionPrompt ?: return
+        val board = clipboard ?: return
+        if (board.copy(prompt)) {
+            setStateWithDerived(
+                _state.value.copy(
+                    notice = SetupNotice.INSTRUCTIONS_COPIED,
+                    failure = null,
+                ),
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "CORRECTION_NOT_COPIED",
+                    "The correction prompt could not be copied to the clipboard.",
+                ),
+            )
+        }
+    }
+
+    /** Copies patch validation rejections or admission summary to the clipboard. */
+    fun copyPatchValidationReport() {
+        val board = clipboard ?: return
+        val current = _state.value
+        val text = formatPatchValidationReport(
+            rejections = current.patchRejections,
+            admitted = current.admittedPatch,
+        )
+        if (text.isBlank()) return
+        if (board.copy(text)) {
+            setStateWithDerived(
+                _state.value.copy(
+                    notice = SetupNotice.INSTRUCTIONS_COPIED,
+                    failure = null,
+                ),
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "VALIDATION_NOT_COPIED",
+                    "The validation report could not be copied to the clipboard.",
+                ),
+            )
+        }
+    }
+
     /** Hands the instructions for the agent to another application. */
     fun shareInstructions() {
         val task = _state.value.provisioned ?: return
@@ -1416,6 +1507,60 @@ class TaskViewModel(
 
     private fun report(failure: SetupFailure) {
         _state.value = _state.value.copy(failure = failure)
+    }
+
+
+    private fun formatDeliveryValidationReport(outcome: DeliveryOutcome): String {
+        val lines = mutableListOf<String>()
+        lines += if (outcome.accepted) {
+            "Delivery validation: ACCEPTED"
+        } else {
+            "Delivery validation: REFUSED"
+        }
+        lines += "totalBytes=${outcome.totalBytes}"
+        outcome.files.forEach { file ->
+            val linePart = file.line?.let { " (line $it)" } ?: ""
+            lines += "${file.state.name} — ${file.path}$linePart"
+            lines += "  ${file.message}"
+        }
+        outcome.rejections.forEach { rejection ->
+            lines += rejection.message
+            lines += "  ${rejection.code.name} / ${rejection.component} / ${rejection.operation} / ${rejection.correlationId}"
+        }
+        return lines.joinToString("\n")
+    }
+
+    private fun formatPatchValidationReport(
+        rejections: List<PatchRejection>,
+        admitted: AdmittedPatchSet?,
+    ): String {
+        val lines = mutableListOf<String>()
+        if (rejections.isNotEmpty()) {
+            lines += "Patch validation: REJECTED"
+            rejections.forEach { rejection ->
+                lines += rejection.message
+                val detail = listOfNotNull(
+                    rejection.code.name,
+                    rejection.path,
+                    rejection.hunkIndex?.let { "hunk $it" },
+                    rejection.line?.let { "line $it" },
+                ).joinToString(" · ")
+                if (detail.isNotBlank()) {
+                    lines += "  $detail"
+                }
+            }
+        }
+        admitted?.let { set ->
+            lines += "Patch validation: ADMITTED"
+            val preview = set.preview
+            lines += "+${preview.totalAddedFiles} added, ~${preview.totalModifiedFiles} modified, -${preview.totalDeletedFiles} deleted · ${preview.totalResultBytes} bytes"
+            lines += "stagedTreeDigest=${preview.stagedTreeDigest}"
+            preview.files.forEach { file ->
+                lines += "${file.changeKind.name} — ${file.path}"
+                lines += "  old=${file.oldBytes ?: 0}B -> new=${file.newBytes ?: 0}B (${file.hunkCount} hunk, +${file.additions}/-${file.deletions}) · ${file.validationState}"
+            }
+        }
+        return lines.joinToString("\n")
     }
 
     companion object {
