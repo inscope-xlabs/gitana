@@ -14,9 +14,12 @@ import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchErrorCode
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchFailure
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchForm
+import com.inscopexlabs.gitana.bbranch.model.BuildBranchLifecycle
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchNotice
+import com.inscopexlabs.gitana.bbranch.model.BuildBranchTask
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchTaskView
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchUiState
+import com.inscopexlabs.gitana.bbranch.model.DeliveryState
 import com.inscopexlabs.gitana.bbranch.model.DiscoveredOutput
 import com.inscopexlabs.gitana.bbranch.model.RejectedOutput
 import com.inscopexlabs.gitana.bbranch.model.StoredArtifact
@@ -43,10 +46,11 @@ enum class BuildBranchCredentialNotice {
     TOKEN_REMOVED,
 }
 
-/** Whether a home screen entry opens the setup wizard or a provisioned task workspace. */
+/** Whether a home screen entry opens the setup wizard, a provisioned task workspace, or a legacy task. */
 enum class HomeTaskKind {
     DRAFT,
     PROVISIONED,
+    LEGACY,
 }
 
 /**
@@ -187,6 +191,7 @@ class BuildBranchViewModel(
     val homeError: StateFlow<String?> = _homeError.asStateFlow()
 
     private var view: BuildBranchTaskView? = null
+    private var legacyTask: BuildBranchTask? = null
     private var lastAction: (suspend () -> Unit)? = null
     private var running = false
 
@@ -261,9 +266,36 @@ class BuildBranchViewModel(
             )
         }
 
+        val legacyItems = legacyTask
+            ?.takeIf { it.taskId.isNotBlank() && it.taskId !in provisionedIds }
+            ?.let { task ->
+                listOf(
+                    HomeTaskItem(
+                        id = task.taskId,
+                        title = task.title,
+                        repository = task.repository.fullName,
+                        statusLabel = legacyStatusLabel(task),
+                        kind = HomeTaskKind.LEGACY,
+                        updatedAtMillis = task.createdAtMillis,
+                    ),
+                )
+            }
+            .orEmpty()
+
         _drafts.value = loadedDrafts
-        _homeTasks.value = (draftItems + provisionedItems)
+        _homeTasks.value = (draftItems + provisionedItems + legacyItems)
             .sortedByDescending { it.updatedAtMillis }
+    }
+
+    private fun legacyStatusLabel(task: BuildBranchTask): TaskStatusLabel = when {
+        task.lifecycle == BuildBranchLifecycle.COMPLETE ||
+            task.lifecycle == BuildBranchLifecycle.COLLECTED ||
+            task.lifecycle == BuildBranchLifecycle.CLEANUP_PENDING ||
+            task.deliveryState == DeliveryState.DELIVERED -> TaskStatusLabel.COMMITTED
+        task.lifecycle == BuildBranchLifecycle.OUTPUT_AVAILABLE ||
+            task.lifecycle == BuildBranchLifecycle.WAITING_FOR_AGENT -> TaskStatusLabel.SUBMITTED
+        task.lifecycle == BuildBranchLifecycle.FAILED -> TaskStatusLabel.ABORTED
+        else -> TaskStatusLabel.PROVISIONED
     }
 
     /** Records the repository the operator typed, in the owner/name form. */
@@ -458,6 +490,7 @@ class BuildBranchViewModel(
                 if (task == null) {
                     publish()
                 } else {
+                    legacyTask = task
                     view = BuildBranchTaskView(
                         task = task,
                         prompt = coordinator.handoffPrompt(task),
@@ -465,6 +498,7 @@ class BuildBranchViewModel(
                         notice = BuildBranchNotice.RESTORED.takeIf { tokenSource.currentToken() == null },
                     )
                     publish()
+                    reloadHomeItems()
                 }
             },
             onFailure = { throwable -> fail(throwable) },
@@ -483,12 +517,14 @@ class BuildBranchViewModel(
         ).fold(
             onSuccess = { task ->
                 credentialPersistence.clearRejectedState()
+                legacyTask = task
                 view = BuildBranchTaskView(
                     task = task,
                     prompt = coordinator.handoffPrompt(task),
                     notice = BuildBranchNotice.CREATED,
                 )
                 publish()
+                reloadHomeItems()
             },
             onFailure = { throwable -> fail(throwable) },
         )
@@ -500,6 +536,7 @@ class BuildBranchViewModel(
         coordinator.discoverOutputs(task).fold(
             onSuccess = { discovery ->
                 credentialPersistence.clearRejectedState()
+                legacyTask = discovery.task
                 view = (view ?: return@fold).copy(
                     task = discovery.task,
                     outputs = discovery.accepted,
@@ -508,6 +545,7 @@ class BuildBranchViewModel(
                     notice = BuildBranchNotice.REFRESHED,
                 )
                 publish()
+                reloadHomeItems()
             },
             onFailure = { throwable ->
                 setBusy(false)
@@ -525,6 +563,7 @@ class BuildBranchViewModel(
                 credentialPersistence.clearRejectedState()
                 val artifacts = view?.artifacts.orEmpty()
                     .filter { it.fileName != collected.artifact.fileName } + collected.artifact
+                legacyTask = collected.task
                 view = (view ?: return@fold).copy(
                     task = collected.task,
                     artifacts = artifacts,
@@ -532,6 +571,7 @@ class BuildBranchViewModel(
                     notice = BuildBranchNotice.COLLECTED,
                 )
                 publish()
+                reloadHomeItems()
             },
             onFailure = { throwable ->
                 setBusy(false)
@@ -546,12 +586,14 @@ class BuildBranchViewModel(
         coordinator.deleteTaskBranch(task).fold(
             onSuccess = { updated ->
                 credentialPersistence.clearRejectedState()
+                legacyTask = updated
                 view = (view ?: return@fold).copy(
                     task = updated,
                     busy = false,
                     notice = BuildBranchNotice.DELETED,
                 )
                 publish()
+                reloadHomeItems()
             },
             onFailure = { throwable ->
                 setBusy(false)

@@ -55,3 +55,13 @@ When Android delivers `sharedDeliveryText` into `BridgeNavHost`:
 | `bbranch/.../provision/ContractProvisioner.kt`, `AgentHandoffPromptBuilder.kt`, `OperationJournal.kt` | Adds atomic single-commit `ContractProvisioner.update(...)` on the existing task branch (deleting removed inputs), issues handoff prompts stating the superseded contract digest is **VOID**, and enforces `TaskUpdatePreconditions` (refusing committed delivery, unfinished/unknown journal operations, moved remote head, or missing branch) |
 | `bbranch/.../setup/TaskSetupContractBuilder.kt`, `TaskSetupViewModel.kt`, `TaskSetupScreen.kt`, `RepositoryStep.kt`, `TaskScreen.kt`, `TaskViewModel.kt` | Opens **Edit task** on a read-only-repository copy of frozen values without creating a local draft, shows **Update task** on Step 5 instead of **Provision task** or **Discard draft**, and offers **Copy as new task** on refusal |
 
+---
+
+## 6. Stage 5: Retire the no-wizard form
+
+| File | What changed |
+|---|---|
+| `bbranch/.../ui/BuildBranchScreen.kt`, `bbranch/src/main/res/values/strings.xml` | Removes `BuildBranchInputSection` and `bbranch_legacy_form_toggle` so the home screen renders only the task list (`bbranch_home_list`) and pinned **Create task** CTA; routes taps on `HomeTaskKind.LEGACY` to `bbranch_legacy_task_screen` with **Close** / `BackHandler`, output collection, and confirmed branch deletion |
+| `bbranch/.../ui/BuildBranchViewModel.kt` | Adds `HomeTaskKind.LEGACY` so an old saved `TaskRecordStore` task appears in `homeTasks` (deduplicated once migrated into `ProvisionedTaskRepository`) and stays listed with updated status across collect and branch deletion while keeping `workflow/` intact |
+| `bbranch/.../setup/TaskTemplates.kt` | Retains `SINGLE_DOCUMENT` (`docs/result.md`, `markdown-basic`) covering the retired no-wizard single-output task workflow |
+

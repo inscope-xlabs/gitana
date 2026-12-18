@@ -890,6 +890,37 @@ class TaskSetupViewModelTest {
         assertEquals(TaskUpdateRefusalReason.DELIVERY_COMMITTED, committedVm.uiState.value.updateRefusal?.reason)
         assertEquals(1, repo.listContractRevisions(taskId).size)
     }
+
+    @Test
+    fun `single-document template covers the retired no-wizard single-output task use`() = runTest {
+        val repo = InMemoryProvisionedTaskRepository()
+        val viewModel = viewModel(provisionedTaskRepository = repo)
+        viewModel.start(null)
+        advanceUntilIdle()
+
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Summarize architecture")
+        viewModel.applyTemplate(TaskTemplates.SINGLE_DOCUMENT.id)
+        viewModel.onObjectiveChanged("Summarize the module boundaries in one markdown document.")
+        advanceUntilIdle()
+
+        val draft = viewModel.uiState.value.draft
+        assertEquals(1, draft.deliverables.size)
+        assertEquals("docs/result.md", draft.deliverables.single().path)
+        assertEquals("markdown-basic", draft.deliverables.single().validator)
+        assertEquals(1, draft.successCriteria.size)
+
+        viewModel.provision()
+        advanceUntilIdle()
+
+        val provisioned = viewModel.uiState.value.provisioned
+        assertNotNull(provisioned)
+        assertEquals("acme/widgets", provisioned!!.repository)
+        assertEquals("Summarize architecture", provisioned.title)
+        assertEquals(listOf("docs/result.md"), provisioned.deliverables.map { it.path })
+        assertNotNull(repo.load(provisioned.taskId))
+    }
 }
 
 /**

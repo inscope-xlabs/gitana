@@ -573,4 +573,67 @@ class BuildBranchViewModelTest {
         assertEquals(listOf("task-prov", "draft-keep"), viewModel.homeTasks.value.map { it.id })
         assertTrue(provider.calls.none { it.contains("delete") })
     }
+
+    @Test
+    fun `restored legacy task appears in homeTasks, stays listed through collect and branch delete, and deduplicates once provisioned`() = runTest {
+        val repo = InMemoryProvisionedTaskRepository(clock = { 500L })
+        val first = newViewModel(provisionedTaskRepository = repo)
+        collectStates(first)
+        fillForm(first)
+        first.createTask()
+        advanceUntilIdle()
+        val createdTask = (first.uiState.value as BuildBranchUiState.Success).view.task
+
+        val restarted = newViewModel(provisionedTaskRepository = repo)
+        collectStates(restarted)
+        advanceUntilIdle()
+
+        val initialItem = restarted.homeTasks.value.single()
+        assertEquals(createdTask.taskId, initialItem.id)
+        assertEquals(HomeTaskKind.LEGACY, initialItem.kind)
+        assertEquals(TaskStatusLabel.PROVISIONED, initialItem.statusLabel)
+
+        provider.listFilesAnswer = listOf(
+            GitHubFileEntry(path = createdTask.outputDirectory + "/result.md", sizeBytes = 5L, sha = "sha"),
+        )
+        provider.downloadAnswer = "hello".toByteArray()
+
+        restarted.refreshTask()
+        advanceUntilIdle()
+        assertEquals(TaskStatusLabel.SUBMITTED, restarted.homeTasks.value.single().statusLabel)
+
+        restarted.collectOutput("result.md")
+        advanceUntilIdle()
+        assertEquals(TaskStatusLabel.COMMITTED, restarted.homeTasks.value.single().statusLabel)
+
+        restarted.deleteTaskBranch()
+        advanceUntilIdle()
+        assertTrue(provider.branches.isEmpty())
+        assertEquals(TaskStatusLabel.COMMITTED, restarted.homeTasks.value.single().statusLabel)
+
+        // If migration writes the same taskId into ProvisionedTaskRepository, homeTasks deduplicates to PROVISIONED.
+        repo.create(
+            ProvisionedTaskRecord(
+                taskId = createdTask.taskId,
+                provisioned = ProvisionedTask(
+                    taskId = createdTask.taskId,
+                    executionId = createdTask.executionId,
+                    repository = createdTask.repository.fullName,
+                    branch = createdTask.branch,
+                    title = createdTask.title,
+                    baseCommitSha = createdTask.baseCommitSha,
+                    templateRevision = "1",
+                    contractDigest = createdTask.contractDigest,
+                    writtenPaths = emptyList(),
+                    deliverables = emptyList(),
+                    prompt = "prompt",
+                    state = ProvisioningState.PROVISIONED,
+                ),
+            ),
+        )
+        restarted.refreshTasks()
+        advanceUntilIdle()
+        assertEquals(1, restarted.homeTasks.value.size)
+        assertEquals(HomeTaskKind.PROVISIONED, restarted.homeTasks.value.single().kind)
+    }
 }

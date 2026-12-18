@@ -36,11 +36,14 @@ import com.inscopexlabs.gitana.bbranch.setup.SetupStep
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraft
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.storage.InMemoryArtifactStore
+import com.inscopexlabs.gitana.bbranch.storage.InMemoryTaskRecordStore
+import com.inscopexlabs.gitana.bbranch.storage.TaskRecordStore
 import com.inscopexlabs.gitana.bbranch.task.AgentPromptBuilder
 import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -99,6 +102,7 @@ class BuildBranchScreenTest {
         credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
         draftStore: TaskSetupDraftStore = InMemoryTaskSetupDraftStore(),
         provisionedTaskRepository: ProvisionedTaskRepository? = null,
+        records: TaskRecordStore = InMemoryTaskRecordStore(),
     ): BuildBranchViewModel {
         val coordinator = BuildBranchCoordinator(
             gitHub = provider,
@@ -106,6 +110,7 @@ class BuildBranchScreenTest {
             identity = DefaultTaskIdentityGenerator(),
             promptBuilder = AgentPromptBuilder(),
             dispatcher = UnconfinedTestDispatcher(),
+            records = records,
             clock = { 1_000L },
             newCorrelationId = { "cid" },
         )
@@ -120,48 +125,85 @@ class BuildBranchScreenTest {
         )
     }
 
-    private fun expandLegacyForm() {
-        composeRule.onNodeWithTag("bbranch_legacy_form_toggle").performClick()
-        composeRule.waitForIdle()
-    }
-
-    private fun fillTheForm() {
-        expandLegacyForm()
-        composeRule.onNodeWithTag("bbranch_repository_field").performTextInput("acme/widgets")
-        composeRule.onNodeWithTag("bbranch_title_field").performTextInput("Describe the project")
-        composeRule.onNodeWithTag("bbranch_objective_field").performTextInput("Write result.md.")
-    }
+    private fun seedLegacyTask(records: TaskRecordStore): com.inscopexlabs.gitana.bbranch.model.BuildBranchTask =
+        runBlocking {
+            val coordinator = BuildBranchCoordinator(
+                gitHub = provider,
+                artifacts = InMemoryArtifactStore(),
+                identity = DefaultTaskIdentityGenerator(),
+                promptBuilder = AgentPromptBuilder(),
+                dispatcher = UnconfinedTestDispatcher(),
+                records = records,
+                clock = { 1_000L },
+                newCorrelationId = { "cid" },
+            )
+            coordinator.createTask(
+                repositoryOwner = "acme",
+                repositoryName = "widgets",
+                title = "Describe the project",
+                objective = "Write result.md.",
+                outputFileName = "result.md",
+            ).getOrThrow()
+        }
 
     @Test
-    fun `the empty state is shown when no task exists`() {
+    fun `the empty state is shown when no task exists and the retired create form is absent`() {
         composeRule.setContent { BuildBranchScreen(viewModel = viewModel()) }
 
         composeRule.onNodeWithTag("bbranch_home_empty").assertIsDisplayed()
         composeRule.onNodeWithTag("bbranch_start_setup").assertIsDisplayed()
-        expandLegacyForm()
-        composeRule.onNodeWithTag("bbranch_state_empty").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_legacy_form_toggle").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_repository_field").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_title_field").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_objective_field").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_output_field").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_create_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_state_empty").assertDoesNotExist()
     }
 
     @Test
-    fun `the operator can fill the task form and create the task`() {
-        val viewModel = viewModel()
+    fun `an old saved task appears in the list and opens`() {
+        val records = InMemoryTaskRecordStore()
+        val legacyTask = seedLegacyTask(records)
+        val viewModel = viewModel(records = records)
         composeRule.setContent { BuildBranchScreen(viewModel = viewModel) }
-
-        fillTheForm()
-        composeRule.onNodeWithTag("bbranch_create_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("bbranch_state_success").performScrollTo().assertIsDisplayed()
+        // Home list shows the old saved task without rendering any create form.
+        composeRule.onNodeWithTag("bbranch_home_empty").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_legacy_form_toggle").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_create_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_home_item_${legacyTask.taskId}").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_home_title_${legacyTask.taskId}", useUnmergedTree = true)
+            .assertTextContains("Describe the project")
+        composeRule.onNodeWithTag("bbranch_home_repo_${legacyTask.taskId}", useUnmergedTree = true)
+            .assertTextContains("acme/widgets")
+        composeRule.onNodeWithTag("bbranch_home_status_${legacyTask.taskId}", useUnmergedTree = true)
+            .assertTextContains("Provisioned")
+
+        // Tapping opens the saved task workspace.
+        composeRule.onNodeWithTag("bbranch_home_item_${legacyTask.taskId}").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_legacy_task_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_state_success").assertIsDisplayed()
         composeRule.onNodeWithText("READY_FOR_AGENT").assertExists()
+
+        // Closing returns to the home list with the old task still listed.
+        composeRule.onNodeWithTag("bbranch_legacy_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_home_item_${legacyTask.taskId}").assertIsDisplayed()
     }
 
     @Test
     fun `the delete button stays disabled while the output was not collected`() {
-        val viewModel = viewModel()
+        val records = InMemoryTaskRecordStore()
+        val legacyTask = seedLegacyTask(records)
+        val viewModel = viewModel(records = records)
         composeRule.setContent { BuildBranchScreen(viewModel = viewModel) }
+        composeRule.waitForIdle()
 
-        fillTheForm()
-        composeRule.onNodeWithTag("bbranch_create_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("bbranch_home_item_${legacyTask.taskId}").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("bbranch_delete_button").performScrollTo().assertIsNotEnabled()
@@ -170,14 +212,15 @@ class BuildBranchScreenTest {
 
     @Test
     fun `the discovered output can be collected and the branch can then be deleted`() {
-        val viewModel = viewModel()
+        val records = InMemoryTaskRecordStore()
+        val task = seedLegacyTask(records)
+        val viewModel = viewModel(records = records)
         composeRule.setContent { BuildBranchScreen(viewModel = viewModel) }
-
-        fillTheForm()
-        composeRule.onNodeWithTag("bbranch_create_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        val task = (viewModel.uiState.value as BuildBranchUiState.Success).view.task
+        composeRule.onNodeWithTag("bbranch_home_item_${task.taskId}").performClick()
+        composeRule.waitForIdle()
+
         provider.listFilesAnswer = listOf(
             GitHubFileEntry(path = task.outputDirectory + "/result.md", sizeBytes = 5L, sha = "sha"),
         )
@@ -195,19 +238,30 @@ class BuildBranchScreenTest {
         composeRule.waitForIdle()
 
         assertTrue(provider.branches.isEmpty())
+
+        composeRule.onNodeWithTag("bbranch_legacy_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_home_item_${task.taskId}").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_home_status_${task.taskId}", useUnmergedTree = true)
+            .assertTextContains("Committed")
     }
 
     @Test
     fun `credential lifecycle controls allow explicit save, replacement hint, and CR-04 removal dialog`() {
+        val records = InMemoryTaskRecordStore()
+        val legacyTask = seedLegacyTask(records)
         val store = FakeSecureStore()
         val persistentSource = PersistentGitHubTokenSource(store)
         val viewModel = viewModel(
             tokenSource = persistentSource,
             credentialPersistence = persistentSource,
+            records = records,
         )
         composeRule.setContent { BuildBranchScreen(viewModel = viewModel) }
         composeRule.waitForIdle()
-        expandLegacyForm()
+
+        composeRule.onNodeWithTag("bbranch_home_item_${legacyTask.taskId}").performClick()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("bbranch_token_field").performScrollTo().performTextInput("ghp_main_secret")
         composeRule.waitForIdle()
