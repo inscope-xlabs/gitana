@@ -20,6 +20,10 @@ import com.inscopexlabs.gitana.bbranch.contract.asObject
 import com.inscopexlabs.gitana.bbranch.contract.obj
 import com.inscopexlabs.gitana.bbranch.contract.string
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.ledger.AuditEntry
+import com.inscopexlabs.gitana.bbranch.ledger.AuditLedger
+import com.inscopexlabs.gitana.bbranch.ledger.LedgerCategory
+import com.inscopexlabs.gitana.bbranch.ledger.NoOpAuditLedger
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
 import com.inscopexlabs.gitana.bbranch.github.GitHubProviderException
@@ -193,6 +197,7 @@ class TaskSetupViewModel(
     private val provisionedTaskRepository: ProvisionedTaskRepository? = null,
     private val operationJournal: OperationJournal? = null,
     private val clipboard: BuildBranchClipboard? = null,
+    private val ledger: AuditLedger = NoOpAuditLedger,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TaskSetupUiState())
@@ -449,6 +454,10 @@ class TaskSetupViewModel(
         viewModelScope.launch {
             when (val result = credentialPersistence.saveCurrent()) {
                 is TokenWriteResult.Saved -> {
+                    audit(
+                        LedgerCategory.USER_ACTION, "token_saved", "GitHub token saved to secure storage",
+                        actor = AuditEntry.ACTOR_USER,
+                    )
                     _token.value = ""
                     _state.value = _state.value.copy(
                         notice = SetupNotice.TOKEN_SAVED,
@@ -476,6 +485,10 @@ class TaskSetupViewModel(
         viewModelScope.launch {
             when (val result = credentialPersistence.forget()) {
                 is TokenDeleteResult.Deleted -> {
+                    audit(
+                        LedgerCategory.USER_ACTION, "token_forgotten", "Saved GitHub token removed",
+                        actor = AuditEntry.ACTOR_USER,
+                    )
                     _token.value = ""
                     tokenSource.setToken("")
                     _state.value = _state.value.copy(
@@ -883,6 +896,10 @@ class TaskSetupViewModel(
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, failure = null, provisionedTaskIdToOpen = null)
             credentialPersistence.awaitLoaded()
+            audit(
+                LedgerCategory.PROCESS, "provision_started", "Provisioning started",
+                actor = AuditEntry.ACTOR_USER, detail = "repository=${_state.value.draft.repository.trim()}",
+            )
 
             // Freeze as BTC 1.3 unless already frozen for this unedited draft digest.
             val currentDraft = _state.value.draft
@@ -924,6 +941,10 @@ class TaskSetupViewModel(
                 }
                 update(clearFrozen = false) { it.copy(publishedDigest = created.digest) }
                 _state.value = _state.value.copy(published = created)
+                audit(
+                    LedgerCategory.STATE_CHANGE, "contract_frozen", "Contract frozen",
+                    detail = "digest=${created.digest}",
+                )
                 created
             }
 
@@ -952,6 +973,12 @@ class TaskSetupViewModel(
                     )
                     if (persistResult.isFailure) {
                         _state.value = _state.value.copy(busy = false)
+                        audit(
+                            LedgerCategory.NOTIFICATION, "task_not_saved",
+                            "The provisioned task could not be saved",
+                            detail = persistResult.exceptionOrNull()?.message?.take(MAX_AUDIT_DETAIL),
+                            subjectId = task.taskId,
+                        )
                         report(
                             SetupFailure(
                                 "TASK_PROGRESS_NOT_SAVED",
@@ -962,6 +989,11 @@ class TaskSetupViewModel(
                         recompute()
                         return@onSuccess
                     }
+                    audit(
+                        LedgerCategory.LIFECYCLE, "task_provisioned", "Task provisioned",
+                        detail = "branch=${task.branch} base=${task.baseCommitSha} contractDigest=${task.contractDigest}",
+                        subjectId = task.taskId,
+                    )
                     _state.value = _state.value.copy(
                         provisioned = task,
                         published = published,
@@ -974,6 +1006,10 @@ class TaskSetupViewModel(
                 }
                 .onFailure { failure ->
                     _state.value = _state.value.copy(busy = false)
+                    audit(
+                        LedgerCategory.NOTIFICATION, "provision_failed", "The task branch could not be provisioned",
+                        detail = (failure::class.simpleName + ": " + failure.message).take(MAX_AUDIT_DETAIL),
+                    )
                     reportProviderFailure(
                         fallbackCode = "TASK_NOT_PROVISIONED",
                         fallbackPrefix = "The task branch could not be provisioned: ",
@@ -1412,6 +1448,10 @@ class TaskSetupViewModel(
                 )
                 return@launch
             }
+            audit(
+                LedgerCategory.USER_ACTION, "draft_discarded", "Draft discarded",
+                actor = AuditEntry.ACTOR_USER, subjectId = id,
+            )
             savedStateHandle.remove<String>(KEY_DRAFT)
             savedStateHandle.remove<String>(KEY_STEP)
             _state.value = TaskSetupUiState()
@@ -1438,7 +1478,32 @@ class TaskSetupViewModel(
         goTo(target)
     }
 
+    /**
+     * Appends one entry to the audit ledger. The subject is the draft id, which is also the task id once
+     * the task is provisioned (the contract uses the draft id as its task id), so the wizard and the task
+     * share one ledger. Nothing is recorded while there is no draft id. A failing write never stops the
+     * wizard, and a secret must never be passed here.
+     */
+    private fun audit(
+        category: LedgerCategory,
+        event: String,
+        summary: String,
+        actor: String = AuditEntry.ACTOR_SYSTEM,
+        detail: String? = null,
+        subjectId: String = _state.value.draft.id,
+    ) {
+        if (subjectId.isBlank()) return
+        viewModelScope.launch { ledger.record(subjectId, category, event, summary, actor, detail) }
+    }
+
     fun goTo(step: SetupStep) {
+        val before = _state.value.step
+        if (before != step) {
+            audit(
+                LedgerCategory.STEP, "wizard_step", "Wizard step: ${before.wireName} -> ${step.wireName}",
+                actor = AuditEntry.ACTOR_USER,
+            )
+        }
         savedStateHandle[KEY_STEP] = step.wireName
         _state.value = _state.value.copy(step = step)
         update(clearFrozen = false) { it.copy(step = step) }
@@ -1786,5 +1851,8 @@ class TaskSetupViewModel(
         const val KEY_STEP: String = "bbranch_setup_step"
         const val KEY_DRAFT: String = "bbranch_setup_draft"
         const val KEY_EDIT_TASK: String = "bbranch_setup_edit_task"
+
+        /** The longest error text that is copied into a ledger entry. */
+        private const val MAX_AUDIT_DETAIL: Int = 300
     }
 }

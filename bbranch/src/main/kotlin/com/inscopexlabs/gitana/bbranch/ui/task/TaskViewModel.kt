@@ -241,6 +241,37 @@ class TaskViewModel(
         }
     }
 
+    /**
+     * Records a persisted step of the task (copy, agent start, check, commit, patch, collection,
+     * branch deletion) in the audit ledger. Every such step goes through [persistSnapshot], so this is
+     * the one place that covers them. The autosave of unchecked input is left out: it is noise.
+     */
+    private suspend fun auditStep(kind: String, detail: String) {
+        val operatorSteps = setOf(
+            "instructions_copied", "instructions_shared", "agent_started",
+            "delivery_cleared", "patch_cleared", "transport_selected",
+        )
+        if (kind == "delivery_input_changed") return
+        val patch = _state.value.lastPatchMetadata
+        val extra = when (kind) {
+            "patch_validated", "patch_rejected", "patch_apply_failed" ->
+                patch?.let { "patchSetId=${it.patchSetId} payloadSha256=${it.payloadSha256}" }
+            "patch_applied" ->
+                listOfNotNull(
+                    patch?.let { "patchSetId=${it.patchSetId} payloadSha256=${it.payloadSha256}" },
+                    _state.value.commitSha.takeIf { it.isNotBlank() }?.let { "commit=$it" },
+                ).joinToString(" ").ifBlank { null }
+            "delivery_committed" ->
+                _state.value.commitSha.takeIf { it.isNotBlank() }?.let { "commit=$it" }
+            else -> null
+        }
+        if (kind in operatorSteps) {
+            audit(LedgerCategory.USER_ACTION, kind, detail, actor = AuditEntry.ACTOR_USER, detail = extra)
+        } else {
+            audit(LedgerCategory.PROCESS, kind, detail, detail = extra)
+        }
+    }
+
     /** Appends one entry to the audit ledger of this task. A failing write never stops the workflow. */
     private suspend fun audit(
         category: LedgerCategory,
@@ -1482,6 +1513,7 @@ class TaskViewModel(
     }
 
     private suspend fun persistSnapshot(eventKind: String, eventDetail: String) {
+        auditStep(eventKind, eventDetail)
         persistMutex.withLock {
             val state = _state.value
             val task = state.provisioned ?: return@withLock

@@ -1,6 +1,9 @@
 package com.inscopexlabs.gitana.bbranch.ui.task
 
 import androidx.lifecycle.SavedStateHandle
+import com.inscopexlabs.gitana.bbranch.ledger.AuditEntry
+import com.inscopexlabs.gitana.bbranch.ledger.InMemoryAuditLedger
+import com.inscopexlabs.gitana.bbranch.ledger.LedgerCategory
 import com.inscopexlabs.gitana.bbranch.application.InMemoryProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.application.PilotTaskPhase
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
@@ -67,6 +70,7 @@ class TaskViewModelTest {
     private val templates = InMemoryTemplateStore()
     private val identity = FakeIdentityGenerator()
     private val repo = InMemoryProvisionedTaskRepository()
+    private val ledger = InMemoryAuditLedger()
 
     @Before
     fun setUp() {
@@ -125,6 +129,7 @@ class TaskViewModelTest {
         archive = archive,
         patchAdmission = PatchAdmissionService(provider),
         patchApplication = PatchApplicationService(provider, InMemoryOperationJournal()),
+        ledger = ledger,
     )
 
     private fun gitTaskViewModel(taskId: String): TaskViewModel = TaskViewModel(
@@ -497,6 +502,61 @@ class TaskViewModelTest {
             provisionedTask = taskVm.uiState.value.provisioned,
         ) as PatchAdmissionOutcome.Rejected
         assertEquals(PatchRejectionCode.PATCH_CONTRACT_MISMATCH, patchOutcome.rejections.first().code)
+    }
+
+    @Test
+    fun `the steps of a text delivery are recorded in the audit ledger in order`() = runTest {
+        val taskId = provisionTask()
+        val vm = taskViewModel(taskId)
+        advanceUntilIdle()
+        val contract = vm.currentContract()!!
+
+        vm.markAgentStarted()
+        advanceUntilIdle()
+        vm.onDeliveryTextChanged(envelopeOf(contract))
+        advanceUntilIdle()
+        vm.validateDelivery()
+        advanceUntilIdle()
+        vm.commitDelivery()
+        advanceUntilIdle()
+
+        val entries = ledger.entries(taskId)
+        val events = entries.map { it.event }
+        assertTrue(events.toString(), events.indexOf("agent_started") in 0 until events.indexOf("delivery_validated"))
+        assertTrue(events.toString(), events.indexOf("delivery_validated") in 0 until events.indexOf("delivery_committed"))
+        assertFalse("the autosave of unchecked input is not recorded", "delivery_input_changed" in events)
+
+        val started = entries.first { it.event == "agent_started" }
+        assertEquals(LedgerCategory.USER_ACTION, started.category)
+        assertEquals(AuditEntry.ACTOR_USER, started.actor)
+
+        val committed = entries.first { it.event == "delivery_committed" }
+        assertEquals(LedgerCategory.PROCESS, committed.category)
+        assertEquals("commit=" + vm.uiState.value.commitSha, committed.detail)
+
+        assertTrue(ledger.verify(taskId).intact)
+    }
+
+    @Test
+    fun `a rejected and then an admitted patch are recorded with the patch identity`() = runTest {
+        val taskId = provisionTask(capability = AgentCapability.PATCH_ONLY)
+        val vm = taskViewModel(taskId)
+        advanceUntilIdle()
+        val digest = vm.currentContract()!!.digest()
+        val diff = "--- /dev/null\n+++ b/outputs/result.txt\n@@ -0,0 +1 @@\n+hello\n"
+
+        vm.onPatchTextChanged(diff, PatchInputMethod.PASTE)
+        vm.validatePatch()
+        advanceUntilIdle()
+        vm.onPatchTextChanged(PatchContractLine.of(digest) + "\n\n" + diff, PatchInputMethod.PASTE)
+        vm.validatePatch()
+        advanceUntilIdle()
+
+        val patchEntries = ledger.entries(taskId).filter { it.event.startsWith("patch_") }
+        assertEquals(listOf("patch_rejected", "patch_validated"), patchEntries.map { it.event })
+        patchEntries.forEach {
+            assertTrue(it.detail.toString(), it.detail.orEmpty().contains("patchSetId=") && it.detail.orEmpty().contains("payloadSha256="))
+        }
     }
 
     @Test
