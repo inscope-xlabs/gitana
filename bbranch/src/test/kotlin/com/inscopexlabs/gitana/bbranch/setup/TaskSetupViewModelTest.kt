@@ -1,5 +1,9 @@
 package com.inscopexlabs.gitana.bbranch.setup
 
+import com.inscopexlabs.gitana.bbranch.ledger.AuditEntry
+import com.inscopexlabs.gitana.bbranch.ledger.AuditLedger
+import com.inscopexlabs.gitana.bbranch.ledger.InMemoryAuditLedger
+import com.inscopexlabs.gitana.bbranch.ledger.LedgerCategory
 import androidx.lifecycle.SavedStateHandle
 import com.inscopexlabs.gitana.bbranch.application.InMemoryProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.contract.ContractIssueCode
@@ -107,6 +111,8 @@ class TaskSetupViewModelTest {
         }
     }
 
+    private val ledger = InMemoryAuditLedger()
+
     private fun viewModel(
         savedStateHandle: SavedStateHandle = SavedStateHandle(),
         historyStore: RepositoryHistoryStore? = null,
@@ -114,6 +120,7 @@ class TaskSetupViewModelTest {
         credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
         provisionedTaskRepository: com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository? = null,
         journal: OperationJournal = InMemoryOperationJournal(),
+        ledger: AuditLedger = this.ledger,
     ) = TaskSetupViewModel(
         savedStateHandle = savedStateHandle,
         draftStore = drafts,
@@ -131,6 +138,7 @@ class TaskSetupViewModelTest {
         credentialPersistence = credentialPersistence,
         provisionedTaskRepository = provisionedTaskRepository,
         operationJournal = journal,
+        ledger = ledger,
     )
 
     @Test
@@ -352,6 +360,74 @@ class TaskSetupViewModelTest {
         assertNull(state.provisionedTaskIdToOpen)
         assertEquals("OPERATOR_NOT_VERIFIED", state.failure?.code)
         assertNull(published.load("task-0000000001"))
+    }
+
+    @Test
+    fun `the wizard steps, the freeze and the provisioning are recorded in one ledger for the task`() = runTest {
+        val repo = InMemoryProvisionedTaskRepository()
+        val viewModel = viewModel(provisionedTaskRepository = repo)
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Add the greeting")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+        viewModel.goTo(SetupStep.REVIEW)
+        viewModel.provision()
+        advanceUntilIdle()
+
+        val taskId = viewModel.uiState.value.provisionedTaskIdToOpen!!
+        val entries = ledger.entries(taskId)
+        val events = entries.map { it.event }
+        assertTrue(events.toString(), events.indexOf("wizard_step") in 0 until events.indexOf("provision_started"))
+        assertTrue(events.toString(), events.indexOf("provision_started") in 0 until events.indexOf("contract_frozen"))
+        assertTrue(events.toString(), events.indexOf("contract_frozen") in 0 until events.indexOf("task_provisioned"))
+        val frozen = entries.first { it.event == "contract_frozen" }
+        assertEquals("digest=" + viewModel.uiState.value.published!!.digest, frozen.detail)
+        assertTrue(entries.first { it.event == "task_provisioned" }.detail.orEmpty().contains("branch=bbranch/$taskId"))
+        assertTrue(ledger.verify(taskId).intact)
+        assertTrue(
+            "no entry may contain the token",
+            entries.none { listOfNotNull(it.summary, it.detail).any { text -> text.contains("ghp_secret") } },
+        )
+    }
+
+    @Test
+    fun `a failed provisioning is recorded as a notification`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onRepositoryChanged("acme/widgets")
+        viewModel.onTokenChanged("ghp_secret")
+        viewModel.onTitleChanged("Original title")
+        viewModel.onObjectiveChanged("Write the greeting service.")
+        viewModel.onSuccessCriterionAdded("The delivered file exists.")
+        viewModel.onDeliverableAdded("src/main/kotlin/Hello.kt")
+        val draftId = viewModel.uiState.value.draft.id
+        provider.writeFailure = GitHubProviderException(500, "Branch write failed")
+
+        viewModel.provision()
+        advanceUntilIdle()
+
+        val failed = ledger.entries(draftId).single { it.event == "provision_failed" }
+        assertEquals(LedgerCategory.NOTIFICATION, failed.category)
+        assertTrue(failed.detail.orEmpty().isNotBlank())
+        assertFalse(failed.detail.orEmpty().contains("ghp_secret"))
+    }
+
+    @Test
+    fun `discarding a draft is recorded under the draft id after the draft is gone`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        val draftId = viewModel.uiState.value.draft.id
+        viewModel.onTitleChanged("Draft to discard")
+
+        viewModel.discardDraftAndClose { }
+        advanceUntilIdle()
+
+        val entry = ledger.entries(draftId).single { it.event == "draft_discarded" }
+        assertEquals(AuditEntry.ACTOR_USER, entry.actor)
+        assertNull(drafts.load(draftId))
     }
 
     @Test

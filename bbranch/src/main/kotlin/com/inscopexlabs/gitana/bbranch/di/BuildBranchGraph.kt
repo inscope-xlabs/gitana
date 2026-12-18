@@ -298,6 +298,7 @@ class BuildBranchGraph(
         provisionedTaskRepository = provisionedTaskRepository,
         operationJournal = journal,
         clipboard = clipboard,
+        ledger = auditLedger,
     )
 
     /**
