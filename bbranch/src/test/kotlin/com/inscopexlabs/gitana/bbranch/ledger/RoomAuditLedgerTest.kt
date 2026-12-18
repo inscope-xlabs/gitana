@@ -178,7 +178,7 @@ class RoomAuditLedgerTest {
     }
 
     @Test
-    fun migrationCopiesProofOfConceptRowsAndInstallsTheTriggers() = runBlocking {
+    fun migrationCopiesProofOfConceptRowsAndInstallsTheTriggers() = runBlocking<Unit> {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "ledger-migration-2-to-3.db"
         context.deleteDatabase(name)

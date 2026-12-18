@@ -233,7 +233,7 @@ class BuildBranchGraphPersistenceTest {
         // any credentials under normal backed-up filesDir.
         assertFalse(File(context.filesDir, "bbranch/credentials/github_token.enc").exists())
         assertTrue(graph.tokenSource is PersistentGitHubTokenSource)
-        assertEquals(2, graph.database.openHelper.readableDatabase.version)
+        assertEquals(3, graph.database.openHelper.readableDatabase.version)
         graph.database.close()
     }
 
