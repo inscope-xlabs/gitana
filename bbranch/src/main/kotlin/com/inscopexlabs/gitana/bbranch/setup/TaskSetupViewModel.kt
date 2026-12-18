@@ -1275,6 +1275,25 @@ class TaskSetupViewModel(
         _state.value = _state.value.copy(contractPreview = null)
     }
 
+    /** Copies the operator-facing review summary (the same fields shown on Review step). */
+    fun copyReviewSummary() {
+        val board = clipboard ?: return
+        val text = formatReviewSummary(draft = _state.value.draft, contract = currentContract())
+        if (board.copy(text)) {
+            _state.value = _state.value.copy(
+                notice = SetupNotice.INSTRUCTIONS_COPIED,
+                failure = null,
+            )
+        } else {
+            report(
+                SetupFailure(
+                    "REVIEW_NOT_COPIED",
+                    "The review summary could not be copied to the clipboard.",
+                ),
+            )
+        }
+    }
+
     /** Copies the current contract (preview if open, otherwise freshly rendered) to the clipboard. */
     fun copyContract() {
         val text = _state.value.contractPreview ?: currentContract().canonicalJson()
@@ -1733,6 +1752,35 @@ class TaskSetupViewModel(
         value.split("\n", "\r")
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+
+
+    private fun formatReviewSummary(draft: TaskSetupDraft, contract: BuildTaskContract): String {
+        val title = draft.title.ifBlank { contract.task.title }.ifBlank { "—" }
+        val lines = mutableListOf<String>()
+        lines += "Title: $title"
+        lines += "Repository: ${draft.repository}"
+        if (draft.description.isNotBlank()) {
+            lines += "Description: ${draft.description}"
+        }
+        lines += "Branch: ${contract.repository.branch}"
+        lines += "Files:"
+        contract.delivery.requiredArtifacts.forEach { lines += "  ${it.path}" }
+        lines += "Transport: ${contract.delivery.transport.preferred} (${contract.delivery.transport.allowed.joinToString(", ")})"
+        lines += "Success criteria:"
+        contract.task.successCriteria.forEach { lines += "  $it" }
+        lines += "Inputs:"
+        if (contract.inputs.isEmpty()) {
+            lines += "  (none)"
+        } else {
+            contract.inputs.forEach { lines += "  ${it.path}" }
+        }
+        if (contract.policy.protectedActions.isEmpty()) {
+            lines += "Protected actions: none"
+        } else {
+            lines += "Protected actions: ${contract.policy.protectedActions.joinToString(", ")}"
+        }
+        return lines.joinToString("\n")
+    }
 
     companion object {
         const val KEY_STEP: String = "bbranch_setup_step"

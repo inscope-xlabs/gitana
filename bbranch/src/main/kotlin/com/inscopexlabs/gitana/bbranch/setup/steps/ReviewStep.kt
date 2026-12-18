@@ -37,6 +37,7 @@ fun ReviewStep(
     contractPreview: String?,
     onViewContract: () -> Unit,
     onHideContract: () -> Unit,
+    onCopyReview: () -> Unit = {},
     onCopyContract: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -47,6 +48,12 @@ fun ReviewStep(
         SetupIssuesList(issues = issues)
 
         SetupSection(title = stringResource(R.string.bbranch_setup_step_review)) {
+            val title = draft.title.ifBlank { contract.task.title }
+            SetupLabelledValue(
+                label = stringResource(R.string.bbranch_setup_review_title),
+                value = title.ifBlank { "—" },
+                modifier = Modifier.testTag("bbranch_setup_review_title"),
+            )
             SetupLabelledValue(
                 label = stringResource(R.string.bbranch_setup_review_repository),
                 value = draft.repository,
@@ -110,9 +117,9 @@ fun ReviewStep(
                     Text(stringResource(R.string.bbranch_setup_view_contract))
                 }
                 CopyTextIconButton(
-                    onClick = onCopyContract,
-                    contentDescription = stringResource(R.string.bbranch_copy_contract),
-                    testTag = "bbranch_setup_review_copy_contract_icon",
+                    onClick = onCopyReview,
+                    contentDescription = stringResource(R.string.bbranch_copy_review),
+                    testTag = "bbranch_setup_review_copy_icon",
                 )
             }
         }

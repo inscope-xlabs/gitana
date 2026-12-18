@@ -175,6 +175,7 @@
     <string name="bbranch_setup_delivery_outputs_only">Outputs only</string>
     <string name="bbranch_setup_delivery_pull_request">Pull request</string>
 
+    <string name="bbranch_setup_review_title">Title</string>
     <string name="bbranch_setup_review_description">Description</string>
     <string name="bbranch_setup_review_repository">Repository</string>
     <string name="bbranch_setup_review_branch">Branch</string>
@@ -365,6 +366,7 @@
     <!-- Copy icon buttons (handoff, contract, validation) -->
     <string name="bbranch_copy_content_description">Copy to clipboard</string>
     <string name="bbranch_copy_contract">Copy contract</string>
+    <string name="bbranch_copy_review">Copy review summary</string>
     <string name="bbranch_copy_validation_report">Copy validation report</string>
     <string name="bbranch_copy_correction_prompt">Copy correction prompt</string>
     <string name="bbranch_notice_contract_copied">The contract was copied to the clipboard.</string>
