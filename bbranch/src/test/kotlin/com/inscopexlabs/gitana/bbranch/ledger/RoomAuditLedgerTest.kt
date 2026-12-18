@@ -186,12 +186,13 @@ class RoomAuditLedgerTest {
         // Make a real v3 file, then turn it back into a v2 shape holding one proof-of-concept row.
         val first = Room.databaseBuilder(context, BuildBranchDatabase::class.java, name)
             .addMigrations(BuildBranchDatabase.MIGRATION_1_2, BuildBranchDatabase.MIGRATION_2_3)
+            .addCallback(BuildBranchDatabase.LEDGER_TRIGGERS_CALLBACK)
             .allowMainThreadQueries()
             .build()
         first.taskDao().insert(sampleTask("task-old"))
         val raw = first.openHelper.writableDatabase
-        raw.execSQL("DROP TRIGGER audit_ledger_no_update")
-        raw.execSQL("DROP TRIGGER audit_ledger_no_delete")
+        raw.execSQL("DROP TRIGGER IF EXISTS audit_ledger_no_update")
+        raw.execSQL("DROP TRIGGER IF EXISTS audit_ledger_no_delete")
         raw.execSQL("DROP TABLE audit_ledger")
         val hash = entryHash(null, "task-old", 700L, LedgerCategory.LIFECYCLE, "task_opened", "system", "Task opened", null)
         raw.execSQL(
