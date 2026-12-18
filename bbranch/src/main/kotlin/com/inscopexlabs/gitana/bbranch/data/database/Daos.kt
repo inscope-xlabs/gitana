@@ -209,3 +209,17 @@ interface ProvisionedTaskDao {
     @Query("DELETE FROM provisioned_tasks WHERE task_id = :taskId")
     suspend fun deleteById(taskId: String)
 }
+
+/** Append-only access to the audit ledger. There is deliberately no update and no delete. */
+@Dao
+interface AuditLedgerDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(row: AuditLedgerEntity): Long
+
+    @Query("SELECT * FROM audit_ledger WHERE subject_id = :subjectId ORDER BY ledger_seq ASC")
+    suspend fun listBySubject(subjectId: String): List<AuditLedgerEntity>
+
+    /** The hash of the newest row of [subjectId], or null when it has none. */
+    @Query("SELECT hash FROM audit_ledger WHERE subject_id = :subjectId ORDER BY ledger_seq DESC LIMIT 1")
+    suspend fun lastHash(subjectId: String): String?
+}

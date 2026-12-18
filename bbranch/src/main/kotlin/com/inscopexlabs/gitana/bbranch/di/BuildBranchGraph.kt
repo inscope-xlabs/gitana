@@ -111,7 +111,10 @@ class BuildBranchGraph(
      * The durable audit ledger of every task (proof of concept). One instance serves the whole
      * application, because the ledger orders its appends with a lock that belongs to the instance.
      */
-    val auditLedger: AuditLedger = RoomAuditLedger(events = this.database.taskEventDao())
+    val auditLedger: AuditLedger = RoomAuditLedger(
+        ledger = this.database.auditLedgerDao(),
+        events = this.database.taskEventDao(),
+    )
 
     private val tokenStore: SecureTokenStore = secureTokenStore ?: FileSecureTokenStore(
         rootDirectory = File(appContext.noBackupFilesDir, "bbranch"),
