@@ -159,18 +159,18 @@ class BuildBranchDatabaseTest {
     }
 
     @Test
-    fun migrationHarness_openVersion2FromEmpty() {
+    fun migrationHarness_openVersion3FromEmpty() {
         // Replaces migrationHarness_openVersion1FromEmpty: building the database now opens schema v2
         // with explicit migrations registered and no destructive fallback.
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val disk = Room.databaseBuilder(context, BuildBranchDatabase::class.java, "p22-harness-v2.db")
-            .addMigrations(BuildBranchDatabase.MIGRATION_1_2)
+        val disk = Room.databaseBuilder(context, BuildBranchDatabase::class.java, "p22-harness-v3.db")
+            .addMigrations(BuildBranchDatabase.MIGRATION_1_2, BuildBranchDatabase.MIGRATION_2_3)
             .build()
         try {
-            assertEquals(2, disk.openHelper.readableDatabase.version)
+            assertEquals(3, disk.openHelper.readableDatabase.version)
         } finally {
             disk.close()
-            context.deleteDatabase("p22-harness-v2.db")
+            context.deleteDatabase("p22-harness-v3.db")
         }
     }
 
@@ -214,11 +214,11 @@ class BuildBranchDatabaseTest {
         }
 
         val migrated = Room.databaseBuilder(context, BuildBranchDatabase::class.java, dbName)
-            .addMigrations(BuildBranchDatabase.MIGRATION_1_2)
+            .addMigrations(BuildBranchDatabase.MIGRATION_1_2, BuildBranchDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         try {
-            assertEquals(2, migrated.openHelper.readableDatabase.version)
+            assertEquals(3, migrated.openHelper.readableDatabase.version)
             val preserved = migrated.taskDao().getById("task-v1")!!
             assertEquals("Existing v1 task", preserved.title)
             assertEquals("ACTIVE", preserved.phase)
@@ -273,7 +273,7 @@ class BuildBranchDatabaseTest {
         // A stored version with no migration path must fail to open, never wipe the data.
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.openOrCreateDatabase(BuildBranchDatabase.NAME, Context.MODE_PRIVATE, null)
-            .use { it.version = 3 }
+            .use { it.version = 4 }
         val disk = BuildBranchDatabase.build(context)
         try {
             assertThrows(IllegalStateException::class.java) { disk.openHelper.readableDatabase }

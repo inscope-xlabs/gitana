@@ -1,33 +1,37 @@
 package com.inscopexlabs.gitana.bbranch.ledger
 
 import com.inscopexlabs.gitana.bbranch.contract.Json
-import com.inscopexlabs.gitana.bbranch.contract.JsonValue
 import com.inscopexlabs.gitana.bbranch.contract.asObject
-import com.inscopexlabs.gitana.bbranch.contract.jsonObject
 import com.inscopexlabs.gitana.bbranch.contract.string
+import com.inscopexlabs.gitana.bbranch.data.database.AuditLedgerDao
+import com.inscopexlabs.gitana.bbranch.data.database.AuditLedgerEntity
 import com.inscopexlabs.gitana.bbranch.data.database.TaskEventDao
 import com.inscopexlabs.gitana.bbranch.data.database.TaskEventEntity
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * The Room-backed [AuditLedger] (proof of concept).
+ * The Room-backed [AuditLedger].
  *
- * It stores its entries in the existing `task_events` table, so it needs no schema change.
- * Entries of kind [LEDGER_KIND] are chained ledger entries. Every other row of the table,
- * such as the operation events of the journal, is shown as an unchained entry, so the ledger
- * already covers the provisioning operations.
+ * Chained entries live in the `audit_ledger` table (schema v3). That table has no foreign key, so
+ * its rows outlive their task and may belong to a subject that is not a task yet, such as a
+ * wizard draft. Database triggers refuse `UPDATE` and `DELETE` on it.
  *
- * Known limits of this proof of concept, to be settled in the upgrade:
- * - `task_events` rows are removed with their task (`ON DELETE CASCADE`), so a deleted task
- *   loses its ledger. A durable audit trail needs its own table without that cascade.
- * - Reading the last hash lists the task's rows, which is fine for a few hundred entries only.
- * - The chain is per task and detects edits, not a deletion of the newest entries.
+ * The operation events that the journal writes to `task_events` are shown beside the chained
+ * entries, as entries without a hash, when [events] is given. Rows of kind [LEGACY_LEDGER_KIND]
+ * in `task_events` are the proof-of-concept entries that the v2 to v3 migration copied; they are
+ * ignored here, because the copies are in `audit_ledger`.
  *
- * Use one instance for the whole application: the [Mutex] that orders the appends is per instance.
+ * The numbers of the entries ([AuditEntry.sequence]) are the 1-based positions in the merged,
+ * time-ordered list, so the two sources never collide.
+ *
+ * Limits that remain: the chain is per subject and detects edits and removal of middle entries,
+ * not removal of the newest entries; the append lock is per instance, so use one instance for the
+ * whole application.
  */
 class RoomAuditLedger(
-    private val events: TaskEventDao,
+    private val ledger: AuditLedgerDao,
+    private val events: TaskEventDao? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) : AuditLedger {
 
@@ -42,70 +46,69 @@ class RoomAuditLedger(
         detail: String?,
     ): Boolean = mutex.withLock {
         runCatching {
-            val prev = events.listByTask(taskId)
-                .mapNotNull { toEntry(it) }
-                .lastOrNull { it.chained }
-                ?.hash
+            val prev = ledger.lastHash(taskId)
             val at = clock()
-            val hash = entryHash(prev, taskId, at, category, event, actor, summary, detail)
-            val payload = jsonObject(
-                "v" to JsonValue.Text("1"),
-                "category" to JsonValue.Text(category.wireName),
-                "event" to JsonValue.Text(event),
-                "actor" to JsonValue.Text(actor),
-                "summary" to JsonValue.Text(summary),
-                "detail" to (detail?.let { JsonValue.Text(it) } ?: JsonValue.Null),
-                "prev_hash" to (prev?.let { JsonValue.Text(it) } ?: JsonValue.Null),
-                "hash" to JsonValue.Text(hash),
-            )
-            events.insert(
-                TaskEventEntity(
-                    taskId = taskId,
-                    kind = LEDGER_KIND,
-                    payloadJson = Json.write(payload),
+            ledger.insert(
+                AuditLedgerEntity(
+                    subjectId = taskId,
                     recordedAtMillis = at,
+                    category = category.wireName,
+                    event = event,
+                    actor = actor,
+                    summary = summary,
+                    detail = detail,
+                    prevHash = prev,
+                    hash = entryHash(prev, taskId, at, category, event, actor, summary, detail),
                 ),
             )
         }.isSuccess
     }
 
-    override suspend fun entries(taskId: String): List<AuditEntry> =
-        events.listByTask(taskId).mapNotNull { toEntry(it) }
-
-    private fun toEntry(row: TaskEventEntity): AuditEntry? {
-        val payload = runCatching { Json.parse(row.payloadJson).asObject() }.getOrNull()
-        if (row.kind == LEDGER_KIND) {
-            payload ?: return null
-            return AuditEntry(
-                sequence = row.eventId,
-                taskId = row.taskId,
-                recordedAtMillis = row.recordedAtMillis,
-                category = LedgerCategory.fromWire(payload.string("category")),
-                event = payload.string("event") ?: row.kind,
-                actor = payload.string("actor") ?: AuditEntry.ACTOR_SYSTEM,
-                summary = payload.string("summary") ?: "",
-                detail = payload.string("detail"),
-                prevHash = payload.string("prev_hash"),
-                hash = payload.string("hash"),
-            )
+    override suspend fun entries(taskId: String): List<AuditEntry> {
+        val chained = ledger.listBySubject(taskId).map { row ->
+            Sourced(order = 1, id = row.ledgerSeq, at = row.recordedAtMillis, entry = row.toEntry())
         }
-        // A row from before the ledger, or from another writer: shown, but not part of the chain.
-        val category = if (row.kind.startsWith("operation_")) LedgerCategory.PROCESS else LedgerCategory.SYSTEM
+        val journal = events?.listByTask(taskId).orEmpty()
+            .filter { it.kind != LEGACY_LEDGER_KIND }
+            .map { row -> Sourced(order = 0, id = row.eventId, at = row.recordedAtMillis, entry = row.toEntry()) }
+        return (journal + chained)
+            .sortedWith(compareBy({ it.at }, { it.order }, { it.id }))
+            .mapIndexed { index, sourced -> sourced.entry.copy(sequence = index + 1L) }
+    }
+
+    private class Sourced(val order: Int, val id: Long, val at: Long, val entry: AuditEntry)
+
+    private fun AuditLedgerEntity.toEntry() = AuditEntry(
+        sequence = ledgerSeq,
+        taskId = subjectId,
+        recordedAtMillis = recordedAtMillis,
+        category = LedgerCategory.fromWire(category),
+        event = event,
+        actor = actor,
+        summary = summary,
+        detail = detail,
+        prevHash = prevHash,
+        hash = hash,
+    )
+
+    /** A row of the journal, shown but not part of the chain. */
+    private fun TaskEventEntity.toEntry(): AuditEntry {
+        val payload = runCatching { Json.parse(payloadJson).asObject() }.getOrNull()
         val operationId = payload?.string("operationId")
         return AuditEntry(
-            sequence = row.eventId,
-            taskId = row.taskId,
-            recordedAtMillis = row.recordedAtMillis,
-            category = category,
-            event = row.kind,
+            sequence = eventId,
+            taskId = taskId,
+            recordedAtMillis = recordedAtMillis,
+            category = if (kind.startsWith("operation_")) LedgerCategory.PROCESS else LedgerCategory.SYSTEM,
+            event = kind,
             actor = AuditEntry.ACTOR_SYSTEM,
-            summary = row.kind.replace('_', ' ') + (operationId?.let { ": $it" } ?: ""),
+            summary = kind.replace('_', ' ') + (operationId?.let { ": $it" } ?: ""),
             detail = payload?.string("detail"),
         )
     }
 
     companion object {
-        /** The `task_events.kind` of a chained ledger entry. */
-        const val LEDGER_KIND: String = "ledger"
+        /** The `task_events.kind` that the proof of concept used for its chained entries. */
+        const val LEGACY_LEDGER_KIND: String = "ledger"
     }
 }

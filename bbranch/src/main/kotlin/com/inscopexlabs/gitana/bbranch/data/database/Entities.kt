@@ -387,3 +387,30 @@ data class TaskRelationshipEntity(
     @ColumnInfo(name = "relationship_type") val relationshipType: String,
     @ColumnInfo(name = "related_task_id") val relatedTaskId: String,
 )
+
+/**
+ * One row of the audit ledger (schema v3).
+ *
+ * The table has no foreign key on purpose: a ledger row outlives its task, and a row may belong
+ * to a subject that is not a task yet, such as a wizard draft. Rows are append-only; database
+ * triggers (see [BuildBranchDatabase.LEDGER_TRIGGERS_SQL]) refuse `UPDATE` and `DELETE`.
+ *
+ * @property subjectId the task id, or the id of another subject such as a draft.
+ * @property hash the SHA-256 chain hash of the row; see the `ledger` package.
+ */
+@Entity(
+    tableName = "audit_ledger",
+    indices = [Index(value = ["subject_id", "ledger_seq"])],
+)
+data class AuditLedgerEntity(
+    @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "ledger_seq") val ledgerSeq: Long = 0,
+    @ColumnInfo(name = "subject_id") val subjectId: String,
+    @ColumnInfo(name = "recorded_at_millis") val recordedAtMillis: Long,
+    @ColumnInfo(name = "category") val category: String,
+    @ColumnInfo(name = "event") val event: String,
+    @ColumnInfo(name = "actor") val actor: String,
+    @ColumnInfo(name = "summary") val summary: String,
+    @ColumnInfo(name = "detail") val detail: String?,
+    @ColumnInfo(name = "prev_hash") val prevHash: String?,
+    @ColumnInfo(name = "hash") val hash: String,
+)
