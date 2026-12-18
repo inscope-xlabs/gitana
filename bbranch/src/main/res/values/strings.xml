@@ -372,5 +372,23 @@
     <string name="bbranch_notice_contract_copied">The contract was copied to the clipboard.</string>
     <string name="bbranch_notice_validation_copied">The validation report was copied to the clipboard.</string>
     <string name="bbranch_notice_correction_copied">The correction prompt was copied to the clipboard.</string>
+
+    <!-- Task options menu and audit ledger -->
+    <string name="bbranch_task_options">Task options</string>
+    <string name="bbranch_task_menu_ledger">Audit ledger</string>
+    <string name="bbranch_ledger_title">Audit ledger</string>
+    <string name="bbranch_ledger_back">Back</string>
+    <string name="bbranch_ledger_loading">Loading the ledger…</string>
+    <string name="bbranch_ledger_empty">Nothing has been recorded for this task yet.</string>
+    <string name="bbranch_ledger_chain_intact">Chain intact: %1$d chained entries checked, %2$d earlier entries without a hash.</string>
+    <string name="bbranch_ledger_chain_broken">Chain broken at entry #%1$d. The ledger was changed outside the app.</string>
+    <string name="bbranch_ledger_select_all">Select all</string>
+    <string name="bbranch_ledger_clear">Clear</string>
+    <string name="bbranch_ledger_copy_selected">Copy (%1$d)</string>
+    <string name="bbranch_ledger_export">Export</string>
+    <string name="bbranch_ledger_notice_copied">%1$d entries copied to the clipboard.</string>
+    <string name="bbranch_ledger_notice_copy_failed">The clipboard did not accept the entries.</string>
+    <string name="bbranch_ledger_notice_exported">The ledger was opened in the share sheet.</string>
+    <string name="bbranch_ledger_notice_export_failed">The share sheet could not be opened.</string>
 </resources>
 

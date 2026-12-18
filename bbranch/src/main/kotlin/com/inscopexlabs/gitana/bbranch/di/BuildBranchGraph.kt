@@ -5,6 +5,9 @@ import androidx.lifecycle.SavedStateHandle
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.application.RoomProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.data.database.BuildBranchDatabase
+import com.inscopexlabs.gitana.bbranch.ledger.AuditLedger
+import com.inscopexlabs.gitana.bbranch.ledger.RoomAuditLedger
+import com.inscopexlabs.gitana.bbranch.ui.ledger.LedgerViewModel
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubClient
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
@@ -103,6 +106,12 @@ class BuildBranchGraph(
     val provisionedTaskRepository: ProvisionedTaskRepository = RoomProvisionedTaskRepository(
         database = this.database,
     )
+
+    /**
+     * The durable audit ledger of every task (proof of concept). One instance serves the whole
+     * application, because the ledger orders its appends with a lock that belongs to the instance.
+     */
+    val auditLedger: AuditLedger = RoomAuditLedger(events = this.database.taskEventDao())
 
     private val tokenStore: SecureTokenStore = secureTokenStore ?: FileSecureTokenStore(
         rootDirectory = File(appContext.noBackupFilesDir, "bbranch"),
@@ -308,5 +317,14 @@ class BuildBranchGraph(
         patchAdmission = patchAdmissionService,
         patchApplication = patchApplicationService,
         credentialPersistence = credentialPersistence,
+        ledger = auditLedger,
+    )
+
+    /** Builds the ViewModel of the audit ledger screen of [taskId]. */
+    fun buildLedgerViewModel(taskId: String): LedgerViewModel = LedgerViewModel(
+        taskId = taskId,
+        ledger = auditLedger,
+        clipboard = clipboard,
+        share = share,
     )
 }

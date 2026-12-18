@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,12 +15,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -71,6 +79,7 @@ fun TaskScreen(
     modifier: Modifier = Modifier,
     onEditTask: (String) -> Unit = {},
     onCopyTask: (String) -> Unit = {},
+    onOpenLedger: (String) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -141,6 +150,7 @@ fun TaskScreen(
             committed = state.commitSha.isNotBlank(),
             onEditTask = { onEditTask(task.taskId) },
             onCopyTask = { onCopyTask(task.taskId) },
+            onOpenLedger = { onOpenLedger(task.taskId) },
             onClose = onClose,
         )
 
@@ -339,6 +349,7 @@ private fun TaskHeader(
     committed: Boolean,
     onEditTask: () -> Unit,
     onCopyTask: () -> Unit,
+    onOpenLedger: () -> Unit,
     onClose: () -> Unit,
 ) {
     ElevatedCard(
@@ -376,6 +387,7 @@ private fun TaskHeader(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
+                TaskOptionsMenu(onOpenLedger = onOpenLedger)
             }
             Text(
                 text = task.repository,
@@ -423,6 +435,41 @@ private fun TaskHeader(
                     Text(stringResource(R.string.bbranch_close))
                 }
             }
+        }
+    }
+}
+
+/**
+ * The options menu of the task: the home of the non-critical components, so that they do not
+ * crowd the main screen. It holds the audit ledger for now; more entries are added here.
+ */
+@Composable
+private fun TaskOptionsMenu(onOpenLedger: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("bbranch_task_options"),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.MoreVert,
+                contentDescription = stringResource(R.string.bbranch_task_options),
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.bbranch_task_menu_ledger)) },
+                onClick = {
+                    expanded = false
+                    onOpenLedger()
+                },
+                modifier = Modifier.testTag("bbranch_task_menu_ledger"),
+            )
         }
     }
 }
