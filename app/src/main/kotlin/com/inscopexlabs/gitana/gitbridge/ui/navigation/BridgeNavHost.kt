@@ -389,6 +389,13 @@ fun BridgeNavHost(
                                 activeTaskId = null
                                 destination = BridgeDestination.BBRANCH
                             },
+                            onCopyTask = { id ->
+                                taskSetupViewModel.copyProvisionedTask(id) { draftId ->
+                                    setupEditTaskId = null
+                                    setupDraftId = draftId
+                                    destination = BridgeDestination.BBRANCH_SETUP
+                                }
+                            },
                             onEditTask = { id ->
                                 setupDraftId = null
                                 setupEditTaskId = id

@@ -68,6 +68,8 @@ If the transport cannot carry the change, say so. Do not switch.
 The patch is applied with exact matching: no fuzz and no moved hunks.
 
 - One diff for the whole task, in UTF-8, ending with a newline.
+- The first line is `Contract: <contract digest from your handoff>`, directly above the first file header. A patch
+  without it, or with an earlier digest, is rejected.
 - Headers are `--- a/<path>` and `+++ b/<path>`. For a new file use `--- /dev/null`; for a deletion `+++ /dev/null`.
 - Each hunk header `@@ -old_start,old_count +new_start,new_count @@` must be exact.
   `old_count` is context plus removed lines. `new_count` is context plus added lines.

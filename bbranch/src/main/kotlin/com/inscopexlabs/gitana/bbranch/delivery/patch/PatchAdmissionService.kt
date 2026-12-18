@@ -211,8 +211,33 @@ class PatchAdmissionService(
             )
         }
 
+        // The patch must name the contract revision it was prepared for, wherever the handoff asked it to.
+        val (namedDigest, diffText) = PatchContractLine.extract(rawPatchBytes.toString(Charsets.UTF_8))
+        val lineRequired = provisionedTask.prompt.contains(PatchContractLine.HANDOFF_HEADING)
+        if ((namedDigest == null && lineRequired) || (namedDigest != null && namedDigest != contractDigest)) {
+            val problem = if (namedDigest == null) {
+                "The patch has no `Contract:` line, so it cannot be matched to this task."
+            } else {
+                "The patch was prepared for a different contract revision."
+            }
+            return fail(
+                listOf(
+                    rejection(
+                        PatchRejectionCode.PATCH_CONTRACT_MISMATCH,
+                        component = "admission",
+                        operation = "check_contract_line",
+                        correlationId = cid,
+                        message = problem + " Its first line must be `" + PatchContractLine.of(contractDigest) +
+                            "`. Ask the agent to redo it from the current handoff.",
+                        retryable = true,
+                    ),
+                ),
+            )
+        }
+        val diffBytes = if (namedDigest == null) rawPatchBytes else diffText.toByteArray(Charsets.UTF_8)
+
         // 3. Parse unified diff strictly before hitting remote baseline files when possible.
-        val parsed = when (val parseResult = UnifiedDiffParser.parse(rawPatchBytes, cid)) {
+        val parsed = when (val parseResult = UnifiedDiffParser.parse(diffBytes, cid)) {
             is PatchParseResult.Failure -> {
                 audit(
                     PatchAuditEventType.PARSER_RESULT,

@@ -294,7 +294,8 @@ class PatchApplicationServiceTest {
             -fun hi() = 1
             +fun hi() = 2
         """.trimIndent() + "\n"
-        taskVm.onPatchTextChanged(patch, PatchInputMethod.PASTE)
+        val contractLine = PatchContractLine.of(taskVm.currentContract()!!.digest())
+        taskVm.onPatchTextChanged(contractLine + "\n" + patch, PatchInputMethod.PASTE)
         taskVm.validatePatch()
         assertEquals(PatchDeliveryStatus.PATCH_READY_FOR_REVIEW, taskVm.uiState.value.taskState.patchStatus)
 

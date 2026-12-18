@@ -14,6 +14,7 @@ import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAdmissionOutcome
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAdmissionService
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchApplicationService
+import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchContractLine
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchInputMethod
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchRejectionCode
 import com.inscopexlabs.gitana.bbranch.github.ChangedFile
@@ -496,6 +497,55 @@ class TaskViewModelTest {
             provisionedTask = taskVm.uiState.value.provisioned,
         ) as PatchAdmissionOutcome.Rejected
         assertEquals(PatchRejectionCode.PATCH_CONTRACT_MISMATCH, patchOutcome.rejections.first().code)
+    }
+
+    @Test
+    fun `a patch must name the current contract when the handoff asks for it`() = runTest {
+        val vm = taskViewModel(provisionTask(capability = AgentCapability.PATCH_ONLY))
+        advanceUntilIdle()
+        val digest = vm.currentContract()!!.digest()
+        val diff = "--- /dev/null\n+++ b/outputs/result.txt\n@@ -0,0 +1 @@\n+hello\n"
+        assertTrue(vm.uiState.value.provisioned!!.prompt.contains(PatchContractLine.HANDOFF_HEADING))
+
+        listOf(diff, PatchContractLine.of("0".repeat(64)) + "\n" + diff).forEach { refused ->
+            vm.onPatchTextChanged(refused, PatchInputMethod.PASTE)
+            vm.validatePatch()
+            advanceUntilIdle()
+            assertEquals(
+                PatchRejectionCode.PATCH_CONTRACT_MISMATCH,
+                vm.uiState.value.patchRejections.first().code,
+            )
+        }
+
+        vm.onPatchTextChanged(PatchContractLine.of(digest) + "\n\n" + diff, PatchInputMethod.PASTE)
+        vm.validatePatch()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.patchRejections.isEmpty())
+        assertEquals(DeliveryState.CHECKS_PASSED, vm.uiState.value.taskState.delivery)
+    }
+
+    @Test
+    fun `a provisioned task can be copied to a new draft without changing it`() = runTest {
+        val taskId = provisionTask(title = "Copy me", capability = AgentCapability.PATCH_ONLY)
+        val before = repo.load(taskId)!!
+        val setupVm = TaskSetupViewModel(
+            savedStateHandle = SavedStateHandle(),
+            draftStore = drafts,
+            publishedStore = published,
+            templateStore = templates,
+            gitHub = provider,
+            tokenSource = tokenSource,
+            identity = identity,
+            provisionedTaskRepository = repo,
+        )
+
+        var copiedId = ""
+        setupVm.copyProvisionedTask(taskId) { copiedId = it }
+        advanceUntilIdle()
+
+        assertNotEquals(taskId, copiedId)
+        assertEquals("Copy me", drafts.load(copiedId)!!.title)
+        assertEquals(before.recordVersion, repo.load(taskId)!!.recordVersion)
     }
 }
 
