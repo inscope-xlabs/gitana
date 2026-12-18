@@ -46,6 +46,10 @@ import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchInputMethod
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchMetadata
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchRejection
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.ledger.AuditEntry
+import com.inscopexlabs.gitana.bbranch.ledger.AuditLedger
+import com.inscopexlabs.gitana.bbranch.ledger.LedgerCategory
+import com.inscopexlabs.gitana.bbranch.ledger.NoOpAuditLedger
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.GitHubProviderException
 import com.inscopexlabs.gitana.bbranch.github.NoOpCredentialPersistence
@@ -160,6 +164,7 @@ class TaskViewModel(
         clock = clock,
     ),
     private val credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
+    private val ledger: AuditLedger = NoOpAuditLedger,
 ) : ViewModel() {
 
     private val initialTab = savedStateHandle.get<String>(KEY_SELECTED_TAB)
@@ -178,6 +183,73 @@ class TaskViewModel(
 
     init {
         reload()
+        observeForLedger()
+    }
+
+    /**
+     * Writes the audit ledger from the changes of the state, so that every notice, failure,
+     * status change, start and end of work, and tab switch is recorded without a call at each
+     * place that changes the state.
+     *
+     * A state flow keeps only the latest value, so two changes that follow each other faster than
+     * this collector runs can be recorded as one. The explicit calls of [audit] do not have that limit.
+     */
+    private fun observeForLedger() {
+        viewModelScope.launch {
+            var previous: TaskUiState? = null
+            _state.collect { current ->
+                val before = previous
+                previous = current
+                if (!current.loaded || current.notFound) return@collect
+                if (before == null || !before.loaded) {
+                    audit(
+                        LedgerCategory.LIFECYCLE, "task_opened", "Task opened",
+                        detail = "status=${current.taskStatusLabel.displayName}",
+                    )
+                    return@collect
+                }
+                if (current.taskStatusLabel != before.taskStatusLabel) {
+                    audit(
+                        LedgerCategory.STATE_CHANGE, "status_changed",
+                        "Status changed: ${before.taskStatusLabel.displayName} -> ${current.taskStatusLabel.displayName}",
+                    )
+                }
+                if (current.busy != before.busy) {
+                    audit(
+                        LedgerCategory.PROCESS,
+                        if (current.busy) "work_started" else "work_finished",
+                        if (current.busy) "Work started" else "Work finished",
+                    )
+                }
+                current.notice?.let { notice ->
+                    if (notice != before.notice) {
+                        audit(LedgerCategory.NOTIFICATION, "notice", "Notice shown: ${notice.name}")
+                    }
+                }
+                current.failure?.let { failure ->
+                    if (failure != before.failure) {
+                        audit(LedgerCategory.NOTIFICATION, "failure", "Failure shown: ${failure.message}", detail = "code=${failure.code}")
+                    }
+                }
+                if (current.selectedTab != before.selectedTab) {
+                    audit(
+                        LedgerCategory.USER_ACTION, "tab_selected", "Tab selected: ${current.selectedTab.name}",
+                        actor = AuditEntry.ACTOR_USER,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Appends one entry to the audit ledger of this task. A failing write never stops the workflow. */
+    private suspend fun audit(
+        category: LedgerCategory,
+        event: String,
+        summary: String,
+        actor: String = AuditEntry.ACTOR_SYSTEM,
+        detail: String? = null,
+    ) {
+        ledger.record(taskId, category, event, summary, actor, detail)
     }
 
     /** Loads or reloads the provisioned task from [provisionedTaskRepository] and re-validates uncommitted inputs. */
@@ -352,6 +424,12 @@ class TaskViewModel(
     /** Dispatches the single primary button shown in the [TaskScreen] header. */
     fun performPrimaryAction() {
         val action = _state.value.primaryAction ?: return
+        viewModelScope.launch {
+            audit(
+                LedgerCategory.USER_ACTION, "primary_action", "Operator pressed: ${action.name}",
+                actor = AuditEntry.ACTOR_USER,
+            )
+        }
         when (action) {
             TaskPrimaryAction.COPY_HANDOFF -> copyInstructions()
             TaskPrimaryAction.CHECK_DELIVERY -> {

@@ -45,6 +45,8 @@ import com.inscopexlabs.gitana.bbranch.setup.TaskSetupScreen
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupViewModel
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchScreen
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchViewModel
+import com.inscopexlabs.gitana.bbranch.ui.ledger.LedgerScreen
+import com.inscopexlabs.gitana.bbranch.ui.ledger.LedgerViewModel
 import com.inscopexlabs.gitana.bbranch.ui.task.TaskScreen
 import com.inscopexlabs.gitana.bbranch.ui.task.TaskViewModel
 import com.inscopexlabs.gitana.bbranch.v31.ui.V31OperatorScreen
@@ -80,6 +82,7 @@ private enum class BridgeDestination {
     BBRANCH,
     BBRANCH_SETUP,
     BBRANCH_TASK,
+    BBRANCH_TASK_LEDGER,
     BBRANCH_OPERATOR,
 }
 
@@ -170,6 +173,9 @@ fun BridgeNavHost(
                     destination = BridgeDestination.BBRANCH
                 }
             }
+            BridgeDestination.BBRANCH_TASK_LEDGER -> {
+                destination = BridgeDestination.BBRANCH_TASK
+            }
             BridgeDestination.BBRANCH_OPERATOR -> {
                 destination = BridgeDestination.BBRANCH
             }
@@ -255,6 +261,7 @@ fun BridgeNavHost(
                     selected = destination == BridgeDestination.BBRANCH ||
                         destination == BridgeDestination.BBRANCH_SETUP ||
                         destination == BridgeDestination.BBRANCH_TASK ||
+                        destination == BridgeDestination.BBRANCH_TASK_LEDGER ||
                         destination == BridgeDestination.BBRANCH_OPERATOR,
                     onClick = {
                         if (destination == BridgeDestination.BBRANCH_SETUP) {
@@ -401,6 +408,26 @@ fun BridgeNavHost(
                                 setupEditTaskId = id
                                 destination = BridgeDestination.BBRANCH_SETUP
                             },
+                            onOpenLedger = { destination = BridgeDestination.BBRANCH_TASK_LEDGER },
+                        )
+                    }
+                }
+                BridgeDestination.BBRANCH_TASK_LEDGER -> {
+                    val taskId = activeTaskId
+                    if (taskId.isNullOrBlank()) {
+                        destination = BridgeDestination.BBRANCH
+                    } else {
+                        val ledgerViewModel: LedgerViewModel = viewModel(
+                            key = "bbranch-ledger-$taskId",
+                            factory = viewModelFactory {
+                                initializer { buildBranchGraph.buildLedgerViewModel(taskId) }
+                            },
+                        )
+                        // The ViewModel outlives one visit, so it reads the ledger again on every visit.
+                        LaunchedEffect(taskId) { ledgerViewModel.reload() }
+                        LedgerScreen(
+                            viewModel = ledgerViewModel,
+                            onClose = { destination = BridgeDestination.BBRANCH_TASK },
                         )
                     }
                 }
