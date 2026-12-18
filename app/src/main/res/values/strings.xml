@@ -114,4 +114,21 @@
     <string name="audit_clear_dialog_body">This permanently removes all stored audit metadata events from the device database.</string>
     <string name="audit_clear_confirm">Clear All</string>
     <string name="audit_clear_cancel">Cancel</string>
+
+    <!-- Launch and startup recovery -->
+    <string name="launch_loading">Starting Gitana</string>
+    <string name="recovery_title">Gitana could not start</string>
+    <string name="recovery_subtitle">A startup problem was recorded. Copy the report to share it, or restart Gitana to try again.</string>
+    <string name="recovery_stage_label">FAILED STAGE</string>
+    <string name="recovery_message_label">MESSAGE</string>
+    <string name="recovery_details_label">APP AND DEVICE</string>
+    <string name="recovery_stack_label">STACK TRACE</string>
+    <string name="recovery_copy">Copy report</string>
+    <string name="recovery_retry">Restart Gitana</string>
+    <string name="recovery_copied">Report copied to the clipboard.</string>
+    <string name="recovery_copy_failed">The report could not be copied.</string>
+    <string name="recovery_restart_failed">Gitana could not be restarted. Close it and open it again.</string>
+    <string name="recovery_fallback_toast">Gitana hit a startup problem and could not show the recovery screen.</string>
+    <string name="recovery_unknown_stage">Unknown stage</string>
+    <string name="recovery_unknown_message">No details were recorded.</string>
 </resources>
