@@ -40,3 +40,6 @@ include(":task:contract")
 
 // Build Branch is a module of this application, not an application of its own.
 include(":bbranch")
+
+// Typed git client (GitHub Git Data API + optional JGit local backend).
+include(":gitclient")
