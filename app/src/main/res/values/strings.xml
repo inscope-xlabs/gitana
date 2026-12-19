@@ -131,4 +131,33 @@
     <string name="recovery_fallback_toast">Gitana hit a startup problem and could not show the recovery screen.</string>
     <string name="recovery_unknown_stage">Unknown stage</string>
     <string name="recovery_unknown_message">No details were recorded.</string>
+
+    <!-- Crash screen (debug builds) -->
+    <string name="crash_title">Gitana crashed</string>
+    <string name="crash_type_label">EXCEPTION</string>
+    <string name="crash_message_label">MESSAGE</string>
+    <string name="crash_details_label">DETAILS</string>
+    <string name="crash_stack_label">STACK TRACE</string>
+    <string name="crash_copy">Copy crash report</string>
+    <string name="crash_restart">Restart Gitana</string>
+    <string name="crash_fallback_toast">Gitana crashed. The details could not be shown.</string>
+    <string name="crash_unknown_type">Unknown exception</string>
+    <string name="crash_unknown_message">No message</string>
+    <string name="crash_copied">Crash report copied</string>
+    <string name="crash_copy_failed">Could not copy the crash report</string>
+    <string name="crash_restart_failed">Could not restart Gitana</string>
+
+    <!-- Error screen (release builds) -->
+    <string name="error_title">Something went wrong</string>
+    <string name="error_subtitle">Gitana hit an unexpected problem and had to stop. Your tasks are kept. Quote the reference below if you contact support.</string>
+    <string name="error_share">Share error report</string>
+    <string name="error_restart">Restart Gitana</string>
+    <string name="error_fallback_toast">Something went wrong. Please restart Gitana.</string>
+    <string name="error_unknown_reference">GITANA-UNKNOWN</string>
+    <string name="error_reference_format">Reference: %1$s</string>
+    <string name="error_share_body">Gitana error report\nReference: %1$s\n\n%2$s</string>
+    <string name="error_share_subject">Gitana error report %1$s</string>
+    <string name="error_share_chooser_title">Share error report</string>
+    <string name="error_restart_failed">Could not restart Gitana</string>
+    <string name="error_share_failed">Could not share the error report</string>
 </resources>

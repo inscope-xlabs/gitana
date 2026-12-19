@@ -43,6 +43,20 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.Gitana.Recovery" />
 
+        <!-- Error screens started by GlobalExceptionHandler after an uncaught exception. They read
+             only their Intent extras, so they do not depend on the application graph. -->
+        <activity
+            android:name=".diagnostics.CrashActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Gitana.Recovery" />
+
+        <activity
+            android:name=".diagnostics.UserFacingErrorActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Gitana.Recovery" />
+
         <service
             android:name=".service.BridgeForegroundService"
             android:exported="false"
