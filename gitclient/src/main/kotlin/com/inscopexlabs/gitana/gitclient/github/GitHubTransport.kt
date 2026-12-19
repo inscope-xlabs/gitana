@@ -2,7 +2,7 @@ package com.inscopexlabs.gitana.gitclient.github
 
 /** Minimal HTTP transport fixed to api.github.com (or a test double). */
 fun interface GitHubApiTransport {
-    suspend fun send(method: String, path: String, body: String? = null): GitHubApiResponse
+    suspend fun send(method: String, path: String, body: String?): GitHubApiResponse
 }
 
 data class GitHubApiResponse(

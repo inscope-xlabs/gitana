@@ -124,7 +124,7 @@ class GitHubGitDataClient(
             ?: throw GitClientException("COMMIT_MALFORMED", "Commit response lacked sha")
 
         val ref = "refs/heads/$branch"
-        val existing = transport.send("GET", "/repos/$owner/$name/git/ref/heads/$branch")
+        val existing = transport.send("GET", "/repos/$owner/$name/git/ref/heads/$branch", null)
         if (existing.isSuccessful) {
             val update = buildJsonObject {
                 put("sha", commitSha)
@@ -174,7 +174,7 @@ class GitHubGitDataClient(
     }
 
     private suspend fun resolveCommitSha(owner: String, name: String, ref: String): String {
-        val response = transport.send("GET", "/repos/$owner/$name/commits/${encode(ref)}")
+        val response = transport.send("GET", "/repos/$owner/$name/commits/${encode(ref)}", null)
         if (!response.isSuccessful) {
             throw GitClientException("REF_NOT_FOUND", "Could not resolve $ref: HTTP ${response.status}")
         }
@@ -183,7 +183,7 @@ class GitHubGitDataClient(
     }
 
     private suspend fun resolveTreeSha(owner: String, name: String, commitSha: String): String {
-        val response = transport.send("GET", "/repos/$owner/$name/git/commits/$commitSha")
+        val response = transport.send("GET", "/repos/$owner/$name/git/commits/$commitSha", null)
         if (!response.isSuccessful) {
             throw GitClientException("COMMIT_NOT_FOUND", "Could not load commit $commitSha")
         }
