@@ -24,6 +24,66 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Fetch launcher icon assets
+        # Icons live on the orphan branch assets/launcher-icons (layout described in docs/launcher-icons.md),
+        # not in main. When the branch exists they replace the project's mipmaps for this build only;
+        # nothing is committed. Without the branch the icons already in the project are used.
+        run: |
+          set -e
+          git fetch origin assets/launcher-icons:refs/remotes/origin/assets/launcher-icons 2>/dev/null || git fetch origin assets/launcher-icons 2>/dev/null || true
+
+          if git rev-parse --verify origin/assets/launcher-icons >/dev/null 2>&1 || git rev-parse --verify FETCH_HEAD >/dev/null 2>&1; then
+            ref="origin/assets/launcher-icons"
+            git rev-parse --verify "$ref" >/dev/null 2>&1 || ref="FETCH_HEAD"
+            git worktree add /tmp/icon-assets "$ref"
+
+            for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+              src_dir="/tmp/icon-assets/res/mipmap-${density}"
+              dest_dir="app/src/main/res/mipmap-${density}"
+              test -d "$src_dir" || { echo "FAIL: missing $src_dir"; exit 1; }
+              mkdir -p "$dest_dir"
+              cp "$src_dir"/*.png "$dest_dir"/
+            done
+
+            mkdir -p app/src/main/res/mipmap-anydpi-v26
+            cp /tmp/icon-assets/res/mipmap-anydpi-v26/ic_launcher.xml \
+               app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+            cp /tmp/icon-assets/res/mipmap-anydpi-v26/ic_launcher_round.xml \
+               app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+
+            mkdir -p store-assets
+            cp /tmp/icon-assets/play_store_512.png \
+               store-assets/ic_launcher-playstore.png
+            cp /tmp/icon-assets/1024.png \
+               store-assets/ic_launcher-1024.png
+
+            git worktree remove /tmp/icon-assets --force
+          else
+            echo "Remote branch assets/launcher-icons not found; skipping icon placement."
+          fi
+
+      - name: Verify launcher icons were placed
+        run: |
+          set -e
+          if [ -d store-assets ]; then
+            for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+              test -f "app/src/main/res/mipmap-${density}/ic_launcher.png"
+              test -f "app/src/main/res/mipmap-${density}/ic_launcher_adaptive_back.png"
+              test -f "app/src/main/res/mipmap-${density}/ic_launcher_adaptive_fore.png"
+            done
+            test -f "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"
+            test -f "app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml"
+            test -f "store-assets/ic_launcher-playstore.png"
+            test -f "store-assets/ic_launcher-1024.png"
+            echo "Launcher icons verified."
+          else
+            echo "No store-assets directory; verifying existing project mipmap icons."
+            for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+              test -f "app/src/main/res/mipmap-${density}/ic_launcher.png"
+            done
+            test -f "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"
+          fi
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
