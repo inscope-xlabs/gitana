@@ -121,6 +121,12 @@ enum class SetupNotice {
 
     /** The saved GitHub token and its Keystore key were removed from the device. */
     TOKEN_REMOVED,
+
+    /** The task was exported as a package JSON to the clipboard. */
+    TASK_EXPORTED_COPIED,
+
+    /** The task was exported as a package JSON via the share sheet. */
+    TASK_EXPORTED_SHARED,
 }
 
 /**

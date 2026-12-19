@@ -31,6 +31,7 @@ import com.inscopexlabs.gitana.bbranch.github.TokenWriteResult
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchUiState
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
+import com.inscopexlabs.gitana.bbranch.setup.DraftDeliverable
 import com.inscopexlabs.gitana.bbranch.setup.InMemoryTaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.setup.SetupStep
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraft
@@ -148,10 +149,19 @@ class BuildBranchScreenTest {
 
     @Test
     fun `the empty state is shown when no task exists and the retired create form is absent`() {
-        composeRule.setContent { BuildBranchScreen(viewModel = viewModel()) }
+        var importClicks = 0
+        composeRule.setContent {
+            BuildBranchScreen(
+                viewModel = viewModel(),
+                onStartImport = { importClicks += 1 },
+            )
+        }
 
         composeRule.onNodeWithTag("bbranch_home_empty").assertIsDisplayed()
-        composeRule.onNodeWithTag("bbranch_start_setup").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_import_package").assertIsDisplayed().assertTextContains("Import")
+        composeRule.onNodeWithTag("bbranch_start_setup").assertIsDisplayed().assertTextContains("Create task")
+        composeRule.onNodeWithTag("bbranch_import_package").performClick()
+        assertEquals(1, importClicks)
         composeRule.onNodeWithTag("bbranch_legacy_form_toggle").assertDoesNotExist()
         composeRule.onNodeWithTag("bbranch_repository_field").assertDoesNotExist()
         composeRule.onNodeWithTag("bbranch_title_field").assertDoesNotExist()
@@ -430,5 +440,69 @@ class BuildBranchScreenTest {
         composeRule.onNodeWithTag("bbranch_home_item_draft-one").assertDoesNotExist()
         composeRule.onNodeWithTag("bbranch_home_item_draft-two").assertIsDisplayed()
         composeRule.onNodeWithTag("bbranch_home_item_task-keep").assertIsDisplayed()
+    }
+
+    @Test
+    fun `draft card export shows omitted overrides before copy or share and leaves draft unchanged`() {
+        val draftStore = InMemoryTaskSetupDraftStore()
+        val originalDraft = TaskSetupDraft(
+            id = "draft-exp",
+            repository = "acme/one",
+            title = "Draft Export Target",
+            objective = "Export cleanly.",
+            successCriteria = listOf("Passes package parse"),
+            deliverables = listOf(DraftDeliverable(path = "docs/export.md", required = true)),
+            executionMaxDurationSeconds = 1200,
+            updatedAtMillis = 500L,
+        )
+        runBlocking {
+            draftStore.save(originalDraft)
+        }
+
+        var copiedText: String? = null
+        var sharedPair: Pair<String, String>? = null
+        val coordinator = BuildBranchCoordinator(
+            gitHub = provider,
+            artifacts = InMemoryArtifactStore(),
+            identity = DefaultTaskIdentityGenerator(),
+            promptBuilder = AgentPromptBuilder(),
+            dispatcher = UnconfinedTestDispatcher(),
+            records = InMemoryTaskRecordStore(),
+            clock = { 1_000L },
+            newCorrelationId = { "cid" },
+        )
+        val vm = BuildBranchViewModel(
+            savedStateHandle = SavedStateHandle(),
+            coordinator = coordinator,
+            tokenSource = InMemoryGitHubTokenSource(),
+            clipboard = { text -> copiedText = text; true },
+            draftStore = draftStore,
+            credentialPersistence = NoOpCredentialPersistence(),
+            provisionedTaskRepository = null,
+            share = { title, text -> sharedPair = title to text; true },
+        )
+
+        composeRule.setContent { BuildBranchScreen(viewModel = vm) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_draft_export_draft-exp").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_export_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_export_overrides_warning").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_export_copy").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_home_notice").assertIsDisplayed()
+        assertTrue(copiedText?.contains("\"Draft Export Target\"") == true)
+
+        composeRule.onNodeWithTag("bbranch_draft_export_draft-exp").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_export_share").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Draft Export Target", sharedPair?.first)
+        assertEquals(copiedText, sharedPair?.second)
+        assertEquals(originalDraft, runBlocking { draftStore.load("draft-exp") })
     }
 }

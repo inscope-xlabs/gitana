@@ -260,6 +260,139 @@ class TaskScreenTest {
 
         assertEquals(vm.uiState.value.provisioned!!.taskId, editedTaskId)
     }
+
+    @Test
+    fun `details tab export shows omitted overrides before copy or share and leaves header and task unchanged`() {
+        val tokenSource = InMemoryGitHubTokenSource().apply { setToken("ghp_secret") }
+        val setupVm = TaskSetupViewModel(
+            savedStateHandle = SavedStateHandle(),
+            draftStore = InMemoryTaskSetupDraftStore(),
+            publishedStore = InMemoryPublishedContractStore(),
+            templateStore = InMemoryTemplateStore(),
+            gitHub = port,
+            tokenSource = tokenSource,
+            identity = identity,
+            provisioner = ContractProvisioner(port, journal, identity),
+            provisionedTaskRepository = repo,
+        )
+        setupVm.start(null)
+        setupVm.onRepositoryChanged("acme/widgets")
+        setupVm.onTokenChanged("ghp_secret")
+        setupVm.onTitleChanged("Details Export Task")
+        setupVm.onObjectiveChanged("Export from details tab.")
+        setupVm.onSuccessCriterionAdded("Export parses cleanly.")
+        setupVm.onDeliverableAdded("docs/summary.md")
+        setupVm.onExecutionDurationChanged("1800")
+        setupVm.onCapabilityChanged(AgentCapability.PATCH_ONLY)
+        setupVm.provision()
+
+        val taskId = setupVm.uiState.value.provisioned!!.taskId
+        val beforeRecord = kotlinx.coroutines.runBlocking { repo.load(taskId)!! }
+
+        var copiedText: String? = null
+        var sharedPair: Pair<String, String>? = null
+        val vm = TaskViewModel(
+            taskId = taskId,
+            savedStateHandle = SavedStateHandle(),
+            provisionedTaskRepository = repo,
+            gitHub = port,
+            clipboard = { text -> copiedText = text; true },
+            share = { title, text -> sharedPair = title to text; true },
+            committer = GitDataCommitter(port, journal),
+            archive = VerifiedArchive(tempFolder.newFolder("archive"), Dispatchers.Main),
+            patchAdmission = PatchAdmissionService(port),
+            patchApplication = PatchApplicationService(port, journal),
+            identity = identity,
+        )
+
+        composeRule.setContent {
+            TaskScreen(viewModel = vm, onClose = {})
+        }
+        composeRule.waitForIdle()
+
+        // Header and Handoff tab do not expose Export task.
+        composeRule.onNodeWithTag("bbranch_task_export").assertDoesNotExist()
+
+        // Switch to Details tab -> Export task is visible.
+        composeRule.onNodeWithTag("bbranch_task_tab_details").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_task_export").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_export_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_export_overrides_warning").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_export_copy").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_setup_notice").performScrollTo().assertIsDisplayed()
+        assertTrue(copiedText?.contains("\"Details Export Task\"") == true)
+
+        composeRule.onNodeWithTag("bbranch_task_export").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_export_share").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Details Export Task", sharedPair?.first)
+        assertEquals(copiedText, sharedPair?.second)
+        assertEquals(beforeRecord, kotlinx.coroutines.runBlocking { repo.load(taskId) })
+    }
+
+    @Test
+    fun `details tab export refuses and names unreadable input in UI`() {
+        val tokenSource = InMemoryGitHubTokenSource().apply { setToken("ghp_secret") }
+        val setupVm = TaskSetupViewModel(
+            savedStateHandle = SavedStateHandle(),
+            draftStore = InMemoryTaskSetupDraftStore(),
+            publishedStore = InMemoryPublishedContractStore(),
+            templateStore = InMemoryTemplateStore(),
+            gitHub = port,
+            tokenSource = tokenSource,
+            identity = identity,
+            provisioner = ContractProvisioner(port, journal, identity),
+            provisionedTaskRepository = repo,
+        )
+        setupVm.start(null)
+        setupVm.onRepositoryChanged("acme/widgets")
+        setupVm.onTokenChanged("ghp_secret")
+        setupVm.onTitleChanged("Unreadable Input UI")
+        setupVm.onObjectiveChanged("Ensure error names input.")
+        setupVm.onSuccessCriterionAdded("Refuses.")
+        setupVm.onDeliverableAdded("docs/out.md")
+        setupVm.onInputAdded("missing-notes.md", "Some context")
+        setupVm.provision()
+
+        val taskId = setupVm.uiState.value.provisioned!!.taskId
+        val vm = TaskViewModel(
+            taskId = taskId,
+            savedStateHandle = SavedStateHandle(),
+            provisionedTaskRepository = repo,
+            gitHub = port,
+            clipboard = { true },
+            share = { _, _ -> true },
+            committer = GitDataCommitter(port, journal),
+            archive = VerifiedArchive(tempFolder.newFolder("archive"), Dispatchers.Main),
+            patchAdmission = PatchAdmissionService(port),
+            patchApplication = PatchApplicationService(port, journal),
+            identity = identity,
+        )
+
+        composeRule.setContent {
+            TaskScreen(viewModel = vm, onClose = {})
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_task_tab_details").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        port.failure = com.inscopexlabs.gitana.bbranch.github.GitHubProviderException(404, "Not Found")
+        composeRule.onNodeWithTag("bbranch_task_export").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bbranch_export_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("bbranch_setup_failure").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("missing-notes.md", substring = true).assertIsDisplayed()
+    }
 }
 
 private fun envelopeOf(contract: BuildTaskContract): String {

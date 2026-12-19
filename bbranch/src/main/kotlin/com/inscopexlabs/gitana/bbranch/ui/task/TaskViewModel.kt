@@ -59,11 +59,16 @@ import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
 import com.inscopexlabs.gitana.bbranch.setup.SetupFailure
 import com.inscopexlabs.gitana.bbranch.setup.SetupNotice
+import com.inscopexlabs.gitana.bbranch.setup.TaskPackageExportPreparation
+import com.inscopexlabs.gitana.bbranch.setup.TaskPackageExportPrepareResult
+import com.inscopexlabs.gitana.bbranch.setup.TaskPackageExporter
 import com.inscopexlabs.gitana.bbranch.state.DeliveryState
 import com.inscopexlabs.gitana.bbranch.state.ExecutionState
 import com.inscopexlabs.gitana.bbranch.state.PatchDeliveryStatus
 import com.inscopexlabs.gitana.bbranch.state.RepositoryState
 import com.inscopexlabs.gitana.bbranch.state.TaskState
+import com.inscopexlabs.gitana.bbranch.task.DefaultTaskIdentityGenerator
+import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboardReader
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchShare
@@ -134,6 +139,7 @@ data class TaskUiState(
     val taskPhase: String = PilotTaskPhase.ACTIVE,
     val taskStatusLabel: TaskStatusLabel = TaskStatusLabel.PROVISIONED,
     val primaryAction: TaskPrimaryAction? = null,
+    val pendingExport: TaskPackageExportPreparation? = null,
     val notice: SetupNotice? = null,
     val failure: SetupFailure? = null,
 )
@@ -165,6 +171,7 @@ class TaskViewModel(
     ),
     private val credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
     private val ledger: AuditLedger = NoOpAuditLedger,
+    private val identity: TaskIdentityGenerator = DefaultTaskIdentityGenerator(),
 ) : ViewModel() {
 
     private val initialTab = savedStateHandle.get<String>(KEY_SELECTED_TAB)
@@ -1332,6 +1339,110 @@ class TaskViewModel(
     /** Closes the canonical frozen contract dialog. */
     fun hideContract() {
         _state.value = _state.value.copy(contractPreview = null)
+    }
+
+    /**
+     * Prepares a `bbranch-task-package` export from the stored frozen contract without changing
+     * any task state. Reads any declared input files via GitHub and refuses if any cannot be read.
+     */
+    fun requestExport() {
+        if (_state.value.busy) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(
+                busy = true,
+                pendingExport = null,
+                notice = null,
+                failure = null,
+            )
+            credentialPersistence.awaitLoaded()
+            val record = runCatching { provisionedTaskRepository.load(taskId) }.getOrNull()
+            if (record == null) {
+                _state.value = _state.value.copy(
+                    busy = false,
+                    failure = SetupFailure(
+                        code = "EXPORT_TASK_NOT_FOUND",
+                        message = "The task to export could not be found.",
+                        retryable = false,
+                    ),
+                )
+                return@launch
+            }
+            when (
+                val result = TaskPackageExporter.fromProvisionedRecord(
+                    record = record,
+                    readInputFile = { repository, branch, path ->
+                        gitHub.downloadFile(repository, branch, path)
+                    },
+                    identity = identity,
+                )
+            ) {
+                is TaskPackageExportPrepareResult.Refused -> {
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        pendingExport = null,
+                        failure = SetupFailure(
+                            code = "EXPORT_REFUSED",
+                            message = result.reason,
+                            retryable = true,
+                        ),
+                    )
+                }
+                is TaskPackageExportPrepareResult.Ready -> {
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        pendingExport = result.preparation,
+                        failure = null,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Copies the prepared task package JSON to the clipboard without mutating the task. */
+    fun copyPendingExport() {
+        val pending = _state.value.pendingExport ?: return
+        val board = clipboard
+        if (board != null && board.copy(pending.renderedJson)) {
+            _state.value = _state.value.copy(
+                pendingExport = null,
+                notice = SetupNotice.TASK_EXPORTED_COPIED,
+                failure = null,
+            )
+        } else {
+            _state.value = _state.value.copy(
+                pendingExport = null,
+                failure = SetupFailure(
+                    code = "EXPORT_NOT_COPIED",
+                    message = "The task package could not be copied to the clipboard.",
+                ),
+            )
+        }
+    }
+
+    /** Shares the prepared task package JSON via Android share without mutating the task. */
+    fun sharePendingExport() {
+        val pending = _state.value.pendingExport ?: return
+        val port = share
+        if (port != null && port.share(pending.title, pending.renderedJson)) {
+            _state.value = _state.value.copy(
+                pendingExport = null,
+                notice = SetupNotice.TASK_EXPORTED_SHARED,
+                failure = null,
+            )
+        } else {
+            _state.value = _state.value.copy(
+                pendingExport = null,
+                failure = SetupFailure(
+                    code = "EXPORT_NOT_SHARED",
+                    message = "The task package could not be handed to another application.",
+                ),
+            )
+        }
+    }
+
+    /** Closes the export dialog without copying or sharing. */
+    fun dismissExport() {
+        _state.value = _state.value.copy(pendingExport = null)
     }
 
     /** Returns the stored frozen contract for this task (never rebuilt from any draft). */

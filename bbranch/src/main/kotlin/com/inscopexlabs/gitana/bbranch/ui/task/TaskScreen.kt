@@ -61,6 +61,7 @@ import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchIntakeSection
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTaskSection
 import com.inscopexlabs.gitana.bbranch.setup.SetupNotice
+import com.inscopexlabs.gitana.bbranch.setup.TaskPackageExportDialog
 import com.inscopexlabs.gitana.bbranch.setup.steps.SetupLabelledValue
 import com.inscopexlabs.gitana.bbranch.setup.steps.SetupSection
 import com.inscopexlabs.gitana.bbranch.state.TaskStatePanel
@@ -263,6 +264,7 @@ fun TaskScreen(
                     task = task,
                     state = state,
                     onViewContract = viewModel::viewContract,
+                    onExportTask = viewModel::requestExport,
                     onCollectDelivery = viewModel::collectDelivery,
                     onRefreshTierA = viewModel::refreshTierA,
                     onRequestDeleteBranch = { deleteConfirmationVisible = true },
@@ -297,6 +299,15 @@ fun TaskScreen(
                     testTag = "bbranch_contract_copy_icon",
                 )
             },
+        )
+    }
+
+    state.pendingExport?.let { preparation ->
+        TaskPackageExportDialog(
+            preparation = preparation,
+            onCopy = viewModel::copyPendingExport,
+            onShare = viewModel::sharePendingExport,
+            onDismiss = viewModel::dismissExport,
         )
     }
 
@@ -584,6 +595,7 @@ private fun DetailsTabContent(
     task: ProvisionedTask,
     state: TaskUiState,
     onViewContract: () -> Unit,
+    onExportTask: () -> Unit,
     onCollectDelivery: () -> Unit,
     onRefreshTierA: () -> Unit,
     onRequestDeleteBranch: () -> Unit,
@@ -661,6 +673,15 @@ private fun DetailsTabContent(
                     Text(stringResource(R.string.bbranch_tier_a_refresh))
                 }
                 OutlinedButton(
+                    onClick = onExportTask,
+                    enabled = !state.busy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("bbranch_task_export"),
+                ) {
+                    Text(stringResource(R.string.bbranch_export_task))
+                }
+                OutlinedButton(
                     onClick = onRequestDeleteBranch,
                     enabled = state.archiveVerification?.verified == true && !state.busy,
                     modifier = Modifier
@@ -712,6 +733,8 @@ private fun noticeText(notice: SetupNotice): String = when (notice) {
     SetupNotice.PATCH_APPLIED -> stringResource(R.string.bbranch_setup_notice_patch_applied)
     SetupNotice.TOKEN_SAVED -> stringResource(R.string.bbranch_credential_notice_saved)
     SetupNotice.TOKEN_REMOVED -> stringResource(R.string.bbranch_credential_notice_removed)
+    SetupNotice.TASK_EXPORTED_COPIED -> stringResource(R.string.bbranch_export_notice_copied)
+    SetupNotice.TASK_EXPORTED_SHARED -> stringResource(R.string.bbranch_export_notice_shared)
 }
 
 private fun openUrl(context: Context, url: String) {

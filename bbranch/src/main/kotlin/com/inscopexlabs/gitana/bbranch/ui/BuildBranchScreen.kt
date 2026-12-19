@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +54,7 @@ import com.inscopexlabs.gitana.bbranch.model.BuildBranchNotice
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchTaskView
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchUiState
 import com.inscopexlabs.gitana.bbranch.model.DeliveryState
+import com.inscopexlabs.gitana.bbranch.setup.TaskPackageExportDialog
 
 /**
  * The Build Branch screen.
@@ -72,6 +75,7 @@ fun BuildBranchScreen(
     viewModel: BuildBranchViewModel,
     modifier: Modifier = Modifier,
     onStartSetup: () -> Unit = {},
+    onStartImport: () -> Unit = {},
     onOpenDraft: (String) -> Unit = {},
     onOpenTask: (String) -> Unit = {},
     onOpenOperator: (taskId: String, repositoryOwner: String, repositoryName: String) -> Unit = { _, _, _ -> },
@@ -86,6 +90,8 @@ fun BuildBranchScreen(
     val credentialActionError by viewModel.credentialActionError.collectAsStateWithLifecycle()
     val homeTasks by viewModel.homeTasks.collectAsStateWithLifecycle()
     val homeError by viewModel.homeError.collectAsStateWithLifecycle()
+    val homeNotice by viewModel.homeNotice.collectAsStateWithLifecycle()
+    val pendingDraftExport by viewModel.pendingDraftExport.collectAsStateWithLifecycle()
     var deleteConfirmationVisible by remember { mutableStateOf(false) }
     var discardCandidate by remember { mutableStateOf<HomeTaskItem?>(null) }
     var openedLegacyTaskId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -228,6 +234,34 @@ fun BuildBranchScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
+                homeNotice?.let { noticeText ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bbranch_home_notice"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = noticeText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = viewModel::dismissHomeNotice,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.bbranch_close))
+                            }
+                        }
+                    }
+                }
                 homeError?.let { errorText ->
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
@@ -295,6 +329,7 @@ fun BuildBranchScreen(
                                     HomeTaskKind.LEGACY -> openedLegacyTaskId = item.id
                                 }
                             },
+                            onRequestExport = { viewModel.requestDraftExport(item.id) },
                             onRequestDiscard = { discardCandidate = item },
                         )
                     }
@@ -305,18 +340,51 @@ fun BuildBranchScreen(
                 modifier = Modifier.fillMaxWidth(),
                 tonalElevation = 3.dp,
             ) {
-                Button(
-                    onClick = onStartSetup,
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .heightIn(min = 48.dp)
-                        .testTag("bbranch_start_setup"),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.bbranch_create_task))
+                    OutlinedButton(
+                        onClick = onStartImport,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("bbranch_import_package"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.bbranch_import_action),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Button(
+                        onClick = onStartSetup,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("bbranch_start_setup"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.bbranch_create_task),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
+    }
+
+    pendingDraftExport?.let { preparation ->
+        TaskPackageExportDialog(
+            preparation = preparation,
+            onCopy = viewModel::copyPendingDraftExport,
+            onShare = viewModel::sharePendingDraftExport,
+            onDismiss = viewModel::dismissDraftExport,
+        )
     }
 
     discardCandidate?.let { draft ->
@@ -402,10 +470,12 @@ fun BuildBranchScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeTaskCard(
     item: HomeTaskItem,
     onOpen: () -> Unit,
+    onRequestExport: () -> Unit,
     onRequestDiscard: () -> Unit,
 ) {
     val displayTitle = item.title.ifBlank { stringResource(R.string.bbranch_home_untitled) }
@@ -474,10 +544,19 @@ private fun HomeTaskCard(
                 }
             }
             if (item.kind == HomeTaskKind.DRAFT) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    TextButton(
+                        onClick = onRequestExport,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("bbranch_draft_export_" + item.id),
+                    ) {
+                        Text(text = stringResource(R.string.bbranch_export_task))
+                    }
                     TextButton(
                         onClick = onRequestDiscard,
                         modifier = Modifier

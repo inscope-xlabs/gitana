@@ -26,6 +26,9 @@ import com.inscopexlabs.gitana.bbranch.model.StoredArtifact
 import com.inscopexlabs.gitana.bbranch.setup.DraftSummary
 import com.inscopexlabs.gitana.bbranch.setup.InMemoryTaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.setup.SetupStep
+import com.inscopexlabs.gitana.bbranch.setup.TaskPackageExportPreparation
+import com.inscopexlabs.gitana.bbranch.setup.TaskPackageExportPrepareResult
+import com.inscopexlabs.gitana.bbranch.setup.TaskPackageExporter
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchException
@@ -93,6 +96,7 @@ class BuildBranchViewModel(
     private val draftStore: TaskSetupDraftStore = InMemoryTaskSetupDraftStore(),
     private val credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
     private val provisionedTaskRepository: ProvisionedTaskRepository? = null,
+    private val share: BuildBranchShare? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<BuildBranchUiState>(BuildBranchUiState.Loading)
@@ -190,6 +194,12 @@ class BuildBranchViewModel(
     private val _homeError = MutableStateFlow<String?>(null)
     val homeError: StateFlow<String?> = _homeError.asStateFlow()
 
+    private val _homeNotice = MutableStateFlow<String?>(null)
+    val homeNotice: StateFlow<String?> = _homeNotice.asStateFlow()
+
+    private val _pendingDraftExport = MutableStateFlow<TaskPackageExportPreparation?>(null)
+    val pendingDraftExport: StateFlow<TaskPackageExportPreparation?> = _pendingDraftExport.asStateFlow()
+
     private var view: BuildBranchTaskView? = null
     private var legacyTask: BuildBranchTask? = null
     private var lastAction: (suspend () -> Unit)? = null
@@ -231,6 +241,64 @@ class BuildBranchViewModel(
 
     fun dismissHomeError() {
         _homeError.value = null
+    }
+
+    fun dismissHomeNotice() {
+        _homeNotice.value = null
+    }
+
+    /** Prepares a package export for the local draft identified by [draftId] without mutating it. */
+    fun requestDraftExport(draftId: String) {
+        viewModelScope.launch {
+            _homeNotice.value = null
+            val draft = runCatching { draftStore.load(draftId) }.getOrNull()
+            if (draft == null) {
+                _pendingDraftExport.value = null
+                _homeError.value = "The draft could not be loaded for export."
+                return@launch
+            }
+            when (val prepared = TaskPackageExporter.fromDraft(draft)) {
+                is TaskPackageExportPrepareResult.Refused -> {
+                    _pendingDraftExport.value = null
+                    _homeError.value = prepared.reason
+                }
+                is TaskPackageExportPrepareResult.Ready -> {
+                    _homeError.value = null
+                    _pendingDraftExport.value = prepared.preparation
+                }
+            }
+        }
+    }
+
+    /** Copies the prepared draft package JSON to the clipboard. */
+    fun copyPendingDraftExport() {
+        val pending = _pendingDraftExport.value ?: return
+        _pendingDraftExport.value = null
+        if (clipboard.copy(pending.renderedJson)) {
+            _homeError.value = null
+            _homeNotice.value = "Task package copied to the clipboard."
+        } else {
+            _homeNotice.value = null
+            _homeError.value = "The task package could not be copied to the clipboard."
+        }
+    }
+
+    /** Shares the prepared draft package JSON via the Android share sheet. */
+    fun sharePendingDraftExport() {
+        val pending = _pendingDraftExport.value ?: return
+        _pendingDraftExport.value = null
+        val port = share
+        if (port != null && port.share(pending.title, pending.renderedJson)) {
+            _homeError.value = null
+            _homeNotice.value = "Task package shared."
+        } else {
+            _homeNotice.value = null
+            _homeError.value = "The task package could not be shared."
+        }
+    }
+
+    fun dismissDraftExport() {
+        _pendingDraftExport.value = null
     }
 
     private suspend fun reloadHomeItems() {

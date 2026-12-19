@@ -22,6 +22,7 @@ words. **A is always the proposed default.** Do not put secrets in this file.
 | D-07 | Retention for `single_branch` tasks? | Until the operator deletes | P6.5 | Decided |
 | D-08 | What happens to the earlier Build Branch plans? | Close them; keep specifications and registers | — | Decided |
 | D-09 | Pull workflow merge forward ahead of full P3/P5? | Parts of P3.3, P5.1, P5.2 and P5.3 pulled forward | Stage 1–5 (PIR-003) | Decided |
+| D-10 | Add task package import and export outside the pilot phases? | Task package import and export added outside the pilot phases (`bbranch-task-package` v1) | Stage 6.1–6.3 | Decided |
 
 ## Entries
 
@@ -116,6 +117,15 @@ change the status of specification v2. Disposition: [plan-closure.md](plan-closu
 **Answer:** A  
 **Date:** 2026-12-16  
 **Notes:** Owner decision dated 2026-12-16 ([pre-phase-workflow-merge-plan.md](pre-phase-workflow-merge-plan.md)): parts of P3.3, P5.1, P5.2 and P5.3 are pulled forward; full transition rules (`P3.1`), recovery/reconciliation (`P4`), and `v3.1` remain out of scope until later phases.
+
+### D-10: Task package import and export
+
+- **A.** Add task package import and export (`bbranch-task-package` v1) outside the pilot phases under [task-package-plan.md](task-package-plan.md), keeping contract format, delivery checks, `PathPolicy`, and `v3.1` unchanged, and limiting import to local setup drafts.
+- **B.** Defer task package import and export until after all pilot phases complete.
+
+**Answer:** A  
+**Date:** 2026-12-17  
+**Notes:** Task package import and export added outside the pilot phases per [task-package-plan.md](task-package-plan.md).
 
 ## Related authorisations
 

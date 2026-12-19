@@ -518,4 +518,113 @@ class BridgeNavHostLaunchTest {
         composeRule.onNodeWithTag("bbranch_setup_repository_field").performScrollTo().assertIsDisplayed()
         assertEquals(1, runBlocking { draftStore.list().size })
     }
+
+    @Test
+    fun `import single task opens setup wizard as draft with zero provisioned tasks`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val graph = BuildBranchGraph(
+            context = context,
+            dispatcher = UnconfinedTestDispatcher(),
+        ).also { graphs += it }
+        launch(graph = graph)
+
+        composeRule.onNodeWithTag("nav_bbranch_tab").performClick()
+        composeRule.onNodeWithTag("bbranch_import_package").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("bbranch_import_screen").assertIsDisplayed()
+
+        val singlePackage = """
+            {
+              "package": "bbranch-task-package",
+              "version": 1,
+              "tasks": [
+                {
+                  "repository": "acme/widgets",
+                  "title": "Single Imported Draft",
+                  "objective": "Summarize status.",
+                  "success_criteria": ["Status summary written"],
+                  "deliverables": [{ "path": "docs/summary.md", "required": true }],
+                  "agent_capability": "patch"
+                }
+              ]
+            }
+        """.trimIndent()
+        composeRule.onNodeWithTag("bbranch_import_input").performScrollTo().performTextInput(singlePackage)
+        composeRule.onNodeWithTag("bbranch_import_submit").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_setup_screen")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("bbranch_setup_repository_field")
+            .performScrollTo()
+            .assertTextContains("acme/widgets")
+
+        val draftStore = FileTaskSetupDraftStore(File(context.filesDir, "bbranch"), UnconfinedTestDispatcher())
+        assertEquals(1, runBlocking { draftStore.list().size })
+        assertEquals(0, runBlocking { graph.provisionedTaskRepository.listAll().size })
+    }
+
+    @Test
+    fun `import bad package saves nothing and multi-task import returns to home list`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val graph = BuildBranchGraph(
+            context = context,
+            dispatcher = UnconfinedTestDispatcher(),
+        ).also { graphs += it }
+        launch(graph = graph)
+
+        composeRule.onNodeWithTag("nav_bbranch_tab").performClick()
+        composeRule.onNodeWithTag("bbranch_import_package").performClick()
+        composeRule.onNodeWithTag("bbranch_import_screen").assertIsDisplayed()
+
+        // Bad package shows error and saves zero drafts.
+        composeRule.onNodeWithTag("bbranch_import_input").performScrollTo().performTextInput("{not-valid")
+        composeRule.onNodeWithTag("bbranch_import_submit").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_import_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_import_screen").assertIsDisplayed()
+        val draftStore = FileTaskSetupDraftStore(File(context.filesDir, "bbranch"), UnconfinedTestDispatcher())
+        assertEquals(0, runBlocking { draftStore.list().size })
+
+        // Clear and import a 2-task package -> returns to home list showing both drafts.
+        composeRule.onNodeWithTag("bbranch_import_clear").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val multiPackage = """
+            {
+              "package": "bbranch-task-package",
+              "version": 1,
+              "tasks": [
+                {
+                  "repository": "acme/one",
+                  "title": "Batch Task One",
+                  "objective": "First task objective.",
+                  "success_criteria": ["First criterion"],
+                  "deliverables": [{ "path": "docs/one.md" }]
+                },
+                {
+                  "repository": "acme/two",
+                  "title": "Batch Task Two",
+                  "objective": "Second task objective.",
+                  "success_criteria": ["Second criterion"],
+                  "deliverables": [{ "path": "docs/two.md" }]
+                }
+              ]
+            }
+        """.trimIndent()
+        composeRule.onNodeWithTag("bbranch_import_input").performScrollTo().performTextInput(multiPackage)
+        composeRule.onNodeWithTag("bbranch_import_submit").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_screen")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Batch Task One").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithText("Batch Task Two").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Batch Task One").assertIsDisplayed()
+        composeRule.onNodeWithText("Batch Task Two").assertIsDisplayed()
+        assertEquals(2, runBlocking { draftStore.list().size })
+        assertEquals(0, runBlocking { graph.provisionedTaskRepository.listAll().size })
+    }
 }

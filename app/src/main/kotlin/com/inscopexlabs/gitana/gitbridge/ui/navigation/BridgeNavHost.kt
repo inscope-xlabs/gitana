@@ -41,6 +41,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
 import com.inscopexlabs.gitana.bbranch.di.BuildBranchGraph
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.setup.TaskPackageImportScreen
+import com.inscopexlabs.gitana.bbranch.setup.TaskPackageImportViewModel
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupScreen
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupViewModel
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchScreen
@@ -80,6 +82,7 @@ private enum class BridgeDestination {
     AUDIT,
     SETUP,
     BBRANCH,
+    BBRANCH_IMPORT,
     BBRANCH_SETUP,
     BBRANCH_TASK,
     BBRANCH_TASK_LEDGER,
@@ -124,6 +127,11 @@ fun BridgeNavHost(
             initializer { buildBranchGraph.buildTaskSetupViewModel(createSavedStateHandle()) }
         },
     )
+    val taskPackageImportViewModel: TaskPackageImportViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer { buildBranchGraph.buildTaskPackageImportViewModel() }
+        },
+    )
     val pending by approvalsViewModel.pendingApprovals.collectAsStateWithLifecycle()
     var destination by rememberSaveable { mutableStateOf(BridgeDestination.STATUS) }
     var setupDraftId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -164,6 +172,10 @@ fun BridgeNavHost(
         when (destination) {
             BridgeDestination.BBRANCH_TASK -> {
                 activeTaskId = null
+                destination = BridgeDestination.BBRANCH
+            }
+            BridgeDestination.BBRANCH_IMPORT -> {
+                taskPackageImportViewModel.reset()
                 destination = BridgeDestination.BBRANCH
             }
             BridgeDestination.BBRANCH_SETUP -> {
@@ -259,21 +271,30 @@ fun BridgeNavHost(
                 )
                 NavigationBarItem(
                     selected = destination == BridgeDestination.BBRANCH ||
+                        destination == BridgeDestination.BBRANCH_IMPORT ||
                         destination == BridgeDestination.BBRANCH_SETUP ||
                         destination == BridgeDestination.BBRANCH_TASK ||
                         destination == BridgeDestination.BBRANCH_TASK_LEDGER ||
                         destination == BridgeDestination.BBRANCH_OPERATOR,
                     onClick = {
-                        if (destination == BridgeDestination.BBRANCH_SETUP) {
-                            taskSetupViewModel.closeAndKeepDraft {
-                                setupDraftId = null
-                                setupEditTaskId = null
+                        when (destination) {
+                            BridgeDestination.BBRANCH_SETUP -> {
+                                taskSetupViewModel.closeAndKeepDraft {
+                                    setupDraftId = null
+                                    setupEditTaskId = null
+                                    activeTaskId = null
+                                    destination = BridgeDestination.BBRANCH
+                                }
+                            }
+                            BridgeDestination.BBRANCH_IMPORT -> {
+                                taskPackageImportViewModel.reset()
                                 activeTaskId = null
                                 destination = BridgeDestination.BBRANCH
                             }
-                        } else {
-                            activeTaskId = null
-                            destination = BridgeDestination.BBRANCH
+                            else -> {
+                                activeTaskId = null
+                                destination = BridgeDestination.BBRANCH
+                            }
                         }
                     },
                     icon = {
@@ -316,6 +337,10 @@ fun BridgeNavHost(
                             setupEditTaskId = null
                             destination = BridgeDestination.BBRANCH_SETUP
                         },
+                        onStartImport = {
+                            taskPackageImportViewModel.reset()
+                            destination = BridgeDestination.BBRANCH_IMPORT
+                        },
                         onOpenDraft = { draftId ->
                             setupDraftId = draftId
                             setupEditTaskId = null
@@ -333,6 +358,22 @@ fun BridgeNavHost(
                         },
                     )
                 }
+                BridgeDestination.BBRANCH_IMPORT -> TaskPackageImportScreen(
+                    viewModel = taskPackageImportViewModel,
+                    onClose = {
+                        destination = BridgeDestination.BBRANCH
+                    },
+                    onImportedSingle = { draftId ->
+                        setupEditTaskId = null
+                        setupDraftId = draftId
+                        destination = BridgeDestination.BBRANCH_SETUP
+                    },
+                    onImportedMultiple = {
+                        setupDraftId = null
+                        setupEditTaskId = null
+                        destination = BridgeDestination.BBRANCH
+                    },
+                )
                 BridgeDestination.BBRANCH_SETUP -> TaskSetupScreen(
                     viewModel = taskSetupViewModel,
                     draftId = setupDraftId,

@@ -390,5 +390,34 @@
     <string name="bbranch_ledger_notice_copy_failed">The clipboard did not accept the entries.</string>
     <string name="bbranch_ledger_notice_exported">The ledger was opened in the share sheet.</string>
     <string name="bbranch_ledger_notice_export_failed">The share sheet could not be opened.</string>
+
+    <!-- Task package import (Stage 6.2) -->
+    <string name="bbranch_import_action">Import</string>
+    <string name="bbranch_import_title">Import task package</string>
+    <string name="bbranch_import_prompt_heading">Author with an agent</string>
+    <string name="bbranch_import_prompt_help">Copy the authoring prompt, give it to an agent with your requirement, and paste or load the JSON it returns. Importing creates drafts only.</string>
+    <string name="bbranch_import_copy_prompt">Copy package prompt</string>
+    <string name="bbranch_import_input_label">Task package JSON</string>
+    <string name="bbranch_import_input_hint">Paste bbranch-task-package JSON (Markdown code fences are allowed).</string>
+    <string name="bbranch_import_paste">Paste</string>
+    <string name="bbranch_import_choose_file">Choose file</string>
+    <string name="bbranch_import_clear">Clear</string>
+    <string name="bbranch_import_submit">Import</string>
+    <string name="bbranch_import_notice_prompt_copied">Package prompt copied to the clipboard.</string>
+    <string name="bbranch_import_notice_pasted">Pasted from clipboard.</string>
+    <string name="bbranch_import_notice_file_loaded">Loaded package file.</string>
+    <string name="bbranch_import_error_clipboard_empty">The clipboard is empty.</string>
+    <string name="bbranch_import_error_clipboard_copy_failed">Could not copy the prompt to the clipboard.</string>
+    <string name="bbranch_import_error_file_read">Could not read the selected file.</string>
+
+    <!-- Task package export (Stage 6.3) -->
+    <string name="bbranch_export_task">Export task</string>
+    <string name="bbranch_export_dialog_title">Export task package</string>
+    <string name="bbranch_export_dialog_ready">Export \"%1$s\" as a task package JSON document.</string>
+    <string name="bbranch_export_overrides_warning">These advanced overrides cannot be stored in a task package and will be left out:</string>
+    <string name="bbranch_export_copy">Copy</string>
+    <string name="bbranch_export_share">Share</string>
+    <string name="bbranch_export_notice_copied">Task package copied to the clipboard.</string>
+    <string name="bbranch_export_notice_shared">Task package shared.</string>
 </resources>
 

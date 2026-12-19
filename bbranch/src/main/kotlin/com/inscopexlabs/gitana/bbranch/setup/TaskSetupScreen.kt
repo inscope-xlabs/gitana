@@ -402,4 +402,6 @@ private fun noticeText(notice: SetupNotice): String = when (notice) {
     SetupNotice.PATCH_APPLIED -> stringResource(R.string.bbranch_setup_notice_patch_applied)
     SetupNotice.TOKEN_SAVED -> stringResource(R.string.bbranch_credential_notice_saved)
     SetupNotice.TOKEN_REMOVED -> stringResource(R.string.bbranch_credential_notice_removed)
+    SetupNotice.TASK_EXPORTED_COPIED -> stringResource(R.string.bbranch_export_notice_copied)
+    SetupNotice.TASK_EXPORTED_SHARED -> stringResource(R.string.bbranch_export_notice_shared)
 }

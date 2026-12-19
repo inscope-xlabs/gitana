@@ -29,6 +29,7 @@ import com.inscopexlabs.gitana.bbranch.setup.FileTaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.setup.FileTemplateStore
 import com.inscopexlabs.gitana.bbranch.setup.PublishedContractStore
 import com.inscopexlabs.gitana.bbranch.setup.RepositoryHistoryStore
+import com.inscopexlabs.gitana.bbranch.setup.TaskPackageImportViewModel
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraftStore
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupViewModel
 import com.inscopexlabs.gitana.bbranch.setup.TemplateStore
@@ -276,6 +277,19 @@ class BuildBranchGraph(
         draftStore = drafts,
         credentialPersistence = credentialPersistence,
         provisionedTaskRepository = provisionedTaskRepository,
+        share = share,
+    )
+
+    /**
+     * Builds the ViewModel for importing a `bbranch-task-package` document as local drafts.
+     *
+     * Intentionally wired without GitHub, provisioner, or provisioned-task repository access.
+     */
+    fun buildTaskPackageImportViewModel(): TaskPackageImportViewModel = TaskPackageImportViewModel(
+        draftStore = drafts,
+        identity = identity,
+        clipboard = clipboard,
+        clipboardReader = clipboardReader,
     )
 
     /**
@@ -322,6 +336,7 @@ class BuildBranchGraph(
         patchApplication = patchApplicationService,
         credentialPersistence = credentialPersistence,
         ledger = auditLedger,
+        identity = identity,
     )
 
     /** Builds the ViewModel of the audit ledger screen of [taskId]. */
