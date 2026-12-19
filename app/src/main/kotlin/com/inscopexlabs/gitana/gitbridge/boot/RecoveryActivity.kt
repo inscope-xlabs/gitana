@@ -101,17 +101,19 @@ class RecoveryActivity : ComponentActivity() {
 
         btnCopy.setOnClickListener {
             try {
-                val reportText = """
-                    === GITANA STARTUP FAILURE REPORT ===
-                    Stage: $stageText
-                    Message: $messageText
-
-                    === Device Metadata ===
-                    $metadataText
-
-                    === Stack Trace ===
-                    $stackText
-                """.trimIndent()
+                // Joined explicitly: trimIndent() over interpolated multi-line values
+                // finds an indent of 0 and leaves the leading spaces in place.
+                val reportText = listOf(
+                    "=== GITANA STARTUP FAILURE REPORT ===",
+                    "Stage: $stageText",
+                    "Message: $messageText",
+                    "",
+                    "=== Device Metadata ===",
+                    metadataText,
+                    "",
+                    "=== Stack Trace ===",
+                    stackText,
+                ).joinToString("\n")
 
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val clip = ClipData.newPlainText("Gitana Diagnostic Report", reportText)
