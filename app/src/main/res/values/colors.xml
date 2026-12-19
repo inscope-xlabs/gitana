@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Same colour as the launcher icon background, so the launch window and the icon are one surface. -->
+    <color name="launch_background">#0C1729</color>
+    <color name="launch_progress">#53DBD3</color>
+
+    <color name="recovery_background">#0C1729</color>
+    <color name="recovery_text">#E6EDF7</color>
+    <color name="recovery_text_secondary">#9FB0C8</color>
+    <color name="recovery_accent">#FF8A80</color>
+    <color name="recovery_panel">#162540</color>
+    <color name="recovery_button">#53DBD3</color>
+    <color name="recovery_button_text">#003734</color>
+</resources>
