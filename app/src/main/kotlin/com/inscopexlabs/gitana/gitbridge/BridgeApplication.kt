@@ -3,8 +3,8 @@ package com.inscopexlabs.gitana.gitbridge
 import android.app.Application
 import com.inscopexlabs.gitana.bbranch.di.BuildBranchGraph
 import com.inscopexlabs.gitana.gitbridge.boot.BootGuard
-import com.inscopexlabs.gitana.gitbridge.boot.StartupCrashRecorder
 import com.inscopexlabs.gitana.gitbridge.di.BridgeGraph
+import com.inscopexlabs.gitana.gitbridge.diagnostics.GlobalExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -23,8 +23,8 @@ class BridgeApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // A crash before startup has finished is recorded, so the next launch shows the recovery screen.
-        StartupCrashRecorder.install(this)
+        // First, so that anything below that throws gets an error screen and a report.
+        GlobalExceptionHandler.install(this)
         // A failure here must not kill the process: it is recorded, and MainActivity routes to recovery.
         BootGuard.guard(this, "application.graph") {
             bridgeGraph.serviceScope.launch(Dispatchers.IO) {
