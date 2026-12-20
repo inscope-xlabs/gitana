@@ -26,6 +26,7 @@ specification file is not edited in place while the pilot runs; approved addenda
 | ADD-011 | v3 requirement status and contract operations | §17.2, §18 | Approved | P2.7, P7.4 |
 | ADD-012 | Deferred items inherited from earlier plans | §3.2 | Approved | — |
 | ADD-013 | Audit ledger as a resume brief for a successor agent | §12, §16 | Proposed | — |
+| ADD-014 | Delivery manifest: levels, structure authority, delivery mode policy | §6.3, §10, §11, §12 | Proposed | — |
 
 ## Entries
 
@@ -199,5 +200,28 @@ authorises no work package.
 - **Not authorised:** approval authorises no work package. If approved it needs a package in the plan, a Coding
   Standards target and tests: redaction, brief content, and that an injected instruction in an error text is
   presented as data.
+- **Decision:** Proposed by the owner's request, 2026-12-19. Awaiting owner approval  
+- **Date:** 2026-12-19
+
+### ADD-014: Delivery manifest
+
+- **Reason:** a deliverable is today an exact path with a true or false `required`. That fits a fixed list of files and
+  fits poorly a task whose structure the agent should decide (for example scaffolding a module), or a task in another
+  discipline. "Required" also does not say what is checked and what is not. The agent receives paths, not the intent
+  behind them. The delivery transport already has `allowed`, `preferred` and `fallback_order` in the contract, but the
+  operator can set it only in the wizard, the task package cannot carry it, and nothing says who selects the mode.
+- **Change:** [design/delivery-manifest.md](design/delivery-manifest.md). Entry levels (`required`, `expected`,
+  `optional`, `agent_decides`); entries as paths or patterns with counts; a manifest block with `structure`, `intent`
+  and `write_roots`; `delivery.transport.selection`; the rule that a task needs a required entry or an agent-decides
+  entry with a minimum count; a handoff section that states the manifest's intent; package version 2.
+- **Add** to §6.3: "**CON-8** A contract's deliverables are described by manifest entries. Each entry has a level that
+  states exactly what Gitana checks. Existing 1.3 contracts are read unchanged."
+- **Add** to §11: "**DLV-1** The handoff states, for every manifest entry, what Gitana checks, and states the
+  operator's manifest intent. The agent's notes never change the contract."
+- **Add** to §12: "**AEI-8** The delivery mode policy states which modes are allowed, which is preferred and who
+  selects. A delivery by a mode outside the allowed set is refused. The recorded mode and its write assurance level
+  are those of the mode actually used."
+- **Not authorised:** approval authorises no work package. It needs DM-2 to DM-6 in the plan, a Coding Standards
+  target and the tests in the design's exit check. Five questions for the owner are in the design, §12.
 - **Decision:** Proposed by the owner's request, 2026-12-19. Awaiting owner approval  
 - **Date:** 2026-12-19
