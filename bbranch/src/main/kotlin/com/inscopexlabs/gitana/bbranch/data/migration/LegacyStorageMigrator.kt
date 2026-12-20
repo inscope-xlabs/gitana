@@ -13,6 +13,8 @@ import com.inscopexlabs.gitana.bbranch.data.repository.ChainHealthStatus
 import com.inscopexlabs.gitana.bbranch.data.repository.TrustedRecordProjectionHelpers
 import com.inscopexlabs.gitana.bbranch.data.repository.TrustedRecordProjectionReport
 import com.inscopexlabs.gitana.bbranch.data.repository.TrustedRecordProjector
+import com.inscopexlabs.gitana.bbranch.ledger.LedgerCategory
+import com.inscopexlabs.gitana.bbranch.ledger.RoomAuditLedger
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchTask
 import com.inscopexlabs.gitana.bbranch.setup.TaskSetupDraft
 import com.inscopexlabs.gitana.bbranch.v31.records.FileTrustedRecordStore
@@ -218,8 +220,24 @@ class LegacyStorageMigrator(
             recordTaskAttentionEventsInTransaction(issues, eventWriter)
         }
 
-        // 8. Persist atomic completion marker only after DB transaction succeeds (MIG-3, MIG-5).
-        val markerWritten = writeCompletionMarkerAtomically()
+        // 8. Keep the findings that belong to no task, so they outlive this report (MIG-4, PIR-024).
+        persistNonTaskIssues(issues)
+
+        // 9. Persist the atomic completion marker only after the DB transaction succeeded and nothing is
+        //    left unresolved (MIG-3, MIG-5, PIR-024). A preserved source or a colliding ID may be repaired,
+        //    and a marker would make the next run skip it. Imports are idempotent, so a repeat is safe.
+        val totalConflicts = pocCounts.conflictsDetected +
+            guidedCounts.conflictsDetected +
+            journalCounts.conflicts +
+            contractCollisions
+        val deferredReason = when {
+            preservedCorrupt.isNotEmpty() ->
+                "${preservedCorrupt.size} source(s) preserved as unreadable or inconsistent; the next run imports again."
+            totalConflicts > 0 ->
+                "$totalConflicts collision(s) need an operator decision; the next run imports again."
+            else -> null
+        }
+        val markerWritten = deferredReason == null && writeCompletionMarkerAtomically()
 
         return MigrationReport(
             skippedAlreadyMigrated = false,
@@ -245,7 +263,37 @@ class LegacyStorageMigrator(
                 contractCollisions,
             issues = issues,
             preservedCorruptFiles = preservedCorrupt.toList(),
+            completionDeferredReason = deferredReason,
         )
+    }
+
+    /**
+     * Writes every finding that names no task to the ledger subject [MigrationConstants.LEDGER_SUBJECT].
+     * A finding already recorded with the same text and source is not recorded again, so repeated runs
+     * add nothing. The text is capped; no file content is copied.
+     */
+    private suspend fun persistNonTaskIssues(issues: List<MigrationIssue>) {
+        val findings = issues.filter { it.taskId == null && it.severity != MigrationSeverity.INFO }
+        if (findings.isEmpty()) return
+        val ledger = RoomAuditLedger(database.auditLedgerDao(), clock = clock)
+        val known = ledger.entries(MigrationConstants.LEDGER_SUBJECT)
+            .map { it.summary + "|" + it.detail }
+            .toMutableSet()
+        findings.forEach { issue ->
+            val summary = issue.message.take(MigrationConstants.LEDGER_TEXT_LIMIT)
+            val detail = "severity=${issue.severity.name}; source=${issue.sourcePath}"
+                .take(MigrationConstants.LEDGER_TEXT_LIMIT)
+            if (known.add(summary + "|" + detail)) {
+                ledger.record(
+                    taskId = MigrationConstants.LEDGER_SUBJECT,
+                    category = LedgerCategory.SYSTEM,
+                    event = "migration_issue",
+                    summary = summary,
+                    actor = "migration",
+                    detail = detail,
+                )
+            }
+        }
     }
 
     private suspend fun projectTrustedRecords(

@@ -10,6 +10,7 @@ import com.inscopexlabs.gitana.bbranch.data.database.BuildBranchDatabase
 import com.inscopexlabs.gitana.bbranch.delivery.ArtifactManifest
 import com.inscopexlabs.gitana.bbranch.delivery.ArtifactManifestEntry
 import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
+import com.inscopexlabs.gitana.bbranch.ledger.RoomAuditLedger
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchLifecycle
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchTask
 import com.inscopexlabs.gitana.bbranch.model.DeliveryState
@@ -183,7 +184,10 @@ class LegacyStorageMigratorTest {
         assertEquals("COMPLETE", pocRow!!.phase)
         assertEquals("single_branch", pocRow.profile)
         assertEquals("DELETED", db.taskBranchDao().get("poc-1", "task")?.ownershipState)
-        assertEquals("SIGNED_OFF", db.executionAttemptDao().get("poc-1", "exec-1")?.state)
+        // No validation or sign-off record exists in the legacy store, so the attempt is only SUBMITTED (§14.2, ATT-5).
+        assertEquals("SUBMITTED", db.executionAttemptDao().get("poc-1", "exec-1")?.state)
+        // The journal shows that the branch of guided-1 was created, so it is owned.
+        assertEquals("OWNED", db.taskBranchDao().get("guided-1", "task")?.ownershipState)
         assertEquals("DELIVERED", db.deliveryRecordDao().listByTask("poc-1").single().state)
         assertEquals(2, db.artifactDao().listByTask("poc-1").size) // collected + archived; .tmp excluded
         assertTrue(db.artifactDao().listByTask("poc-1").all { it.admissionStatus == "VERIFIED" })
@@ -392,6 +396,19 @@ class LegacyStorageMigratorTest {
         assertEquals(before, snapshotLegacyFiles(rootDir))
 
         assertTrue(report.requiresOperatorAttention)
+        // PIR-024: unreadable sources are preserved, so the marker is not written and the next run imports again.
+        assertFalse(report.completionMarkerWritten)
+        assertNotNull(report.completionDeferredReason)
+        // PIR-023: no sign-off or validation record exists, so the attempt is SUBMITTED; the branch was updated by the app.
+        assertEquals("SUBMITTED", db.executionAttemptDao().get("poc-no-archive", "exec-9")?.state)
+        assertEquals("OWNED", db.taskBranchDao().get("poc-no-archive", "task")?.ownershipState)
+        // PIR-024: a finding that names no task is kept in the ledger, and a repeat run adds nothing.
+        val ledger = RoomAuditLedger(db.auditLedgerDao())
+        val findings = ledger.entries("migration")
+        assertTrue(findings.any { it.detail.orEmpty().contains("operators.json") })
+        assertTrue(findings.all { it.summary.length <= 300 && (it.detail?.length ?: 0) <= 300 })
+        LegacyStorageMigrator(rootDir, db, clock = { nowMillis }).migrate()
+        assertEquals(findings.size, ledger.entries("migration").size)
         assertEquals("COLLECTING", db.taskDao().getById("poc-no-archive")?.phase)
         assertEquals("FAILED", db.deliveryRecordDao().listByTask("poc-no-archive").single().state)
         assertEquals(2, report.artifactsFlagged) // tampered .record + orphan unreferenced
@@ -477,6 +494,118 @@ class LegacyStorageMigratorTest {
             cleanDb.close()
             cleanRoot.deleteRecursively()
         }
+    }
+
+    @Test
+    fun aTaskWaitingForAnAgentGetsNoAttemptBecauseNoHandoffIsRecorded() = runBlocking {
+        FileTaskRecordStore(rootDir).saveTask(
+            BuildBranchTask(
+                taskId = "poc-waiting",
+                executionId = "exec-w",
+                repository = RepositoryRef("octo", "r"),
+                branch = "bbranch/poc-waiting",
+                title = "Waiting",
+                objective = "Obj",
+                outputFileName = "out.txt",
+                baseCommitSha = "6".repeat(40),
+                lifecycle = BuildBranchLifecycle.WAITING_FOR_AGENT,
+                repositoryState = RepositoryState.BRANCH_CREATED,
+                deliveryState = DeliveryState.NOT_REQUIRED,
+                contractDigest = "",
+                createdAtMillis = 100L,
+            ),
+        )
+
+        val report = LegacyStorageMigrator(rootDir, db, clock = { nowMillis }).migrate()
+
+        assertEquals("ACTIVE", db.taskDao().getById("poc-waiting")?.phase)
+        assertEquals(null, db.executionAttemptDao().get("poc-waiting", "exec-w"))
+        assertEquals(0, report.attemptsImported)
+        assertTrue(report.issues.any { it.taskId == "poc-waiting" && it.message.contains("No attempt imported") })
+        assertEquals("OWNED", db.taskBranchDao().get("poc-waiting", "task")?.ownershipState)
+    }
+
+    @Test
+    fun aBranchWithNoEvidenceOfItsCreationIsMarkedUnverified() = runBlocking {
+        FileTaskSetupDraftStore(rootDir).save(
+            TaskSetupDraft(id = "no-journal", repository = "octo/r", title = "No journal", updatedAtMillis = 100L),
+        )
+        val contractJson = """{"contract":{"version":"1.3"}}"""
+        writePublishedContractFile(
+            PublishedContract(
+                taskId = "no-journal",
+                repository = "octo/r",
+                branch = "bbranch/task-no-journal",
+                title = "No journal",
+                contractJson = contractJson,
+                digest = sha256Hex(contractJson.toByteArray(Charsets.UTF_8)),
+                publishedAtMillis = 200L,
+            ),
+        )
+        FileTaskRecordStore(rootDir).saveTask(
+            BuildBranchTask(
+                taskId = "poc-absent",
+                executionId = "exec-a",
+                repository = RepositoryRef("octo", "r"),
+                branch = "bbranch/poc-absent",
+                title = "Absent",
+                objective = "Obj",
+                outputFileName = "out.txt",
+                baseCommitSha = "7".repeat(40),
+                lifecycle = BuildBranchLifecycle.CREATING,
+                repositoryState = RepositoryState.ABSENT,
+                deliveryState = DeliveryState.NOT_REQUIRED,
+                contractDigest = "",
+                createdAtMillis = 100L,
+            ),
+        )
+
+        val report = LegacyStorageMigrator(rootDir, db, clock = { nowMillis }).migrate()
+
+        assertEquals("UNVERIFIED", db.taskBranchDao().get("no-journal", "task")?.ownershipState)
+        assertEquals("UNVERIFIED", db.taskBranchDao().get("poc-absent", "task")?.ownershipState)
+        assertTrue(report.issues.any { it.taskId == "no-journal" && it.message.contains("UNVERIFIED") })
+        assertTrue(report.issues.any { it.taskId == "poc-absent" && it.message.contains("UNVERIFIED") })
+    }
+
+    @Test
+    fun aRepairedSourceIsImportedOnTheNextRunBecauseNoMarkerWasWritten() = runBlocking {
+        val draftsDir = File(rootDir, "drafts").apply { mkdirs() }
+        val broken = File(draftsDir, "broken.json").apply { writeText("{not-json") }
+        FileTaskSetupDraftStore(rootDir).save(
+            TaskSetupDraft(id = "good-draft", repository = "octo/r", title = "Good", updatedAtMillis = 100L),
+        )
+        val migrator = LegacyStorageMigrator(rootDir, db, clock = { nowMillis })
+
+        val first = migrator.migrate()
+        assertFalse(first.completionMarkerWritten)
+        assertFalse(migrator.hasCompletedMarker())
+        assertNotNull(db.taskDao().getById("good-draft"))
+
+        // The operator repairs the source: the broken file is removed and a valid draft takes its place.
+        broken.delete()
+        FileTaskSetupDraftStore(rootDir).save(
+            TaskSetupDraft(id = "repaired-draft", repository = "octo/r", title = "Repaired", updatedAtMillis = 200L),
+        )
+
+        val second = migrator.migrate()
+        assertFalse("the second run must not be skipped", second.skippedAlreadyMigrated)
+        assertNotNull(db.taskDao().getById("repaired-draft"))
+        assertTrue(second.completionMarkerWritten)
+        assertEquals(null, second.completionDeferredReason)
+        assertTrue(migrator.migrate().skippedAlreadyMigrated)
+    }
+
+    @Test
+    fun aCleanMigrationStillWritesTheMarker() = runBlocking {
+        FileTaskSetupDraftStore(rootDir).save(
+            TaskSetupDraft(id = "clean", repository = "octo/r", title = "Clean", updatedAtMillis = 100L),
+        )
+
+        val report = LegacyStorageMigrator(rootDir, db, clock = { nowMillis }).migrate()
+
+        assertTrue(report.completionMarkerWritten)
+        assertEquals(null, report.completionDeferredReason)
     }
 
     private fun writePublishedContractFile(contract: PublishedContract) {
