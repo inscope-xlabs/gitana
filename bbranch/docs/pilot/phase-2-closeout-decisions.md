@@ -1,6 +1,6 @@
 # Build Branch pilot: Phase 2 closeout and Phase 3 clearance
 
-**For:** the owner. **Prepared:** 2026-12-19 by the implementing agent. **Status:** `Awaiting answers`. Nothing here is
+**For:** the owner. **Prepared:** 2026-12-19 by the implementing agent. **Status:** `Answered 2026-12-20` (recorded as D-11 and D-12). Nothing here is
 decided, authorised or recorded until you answer. Merging the change that records your answers is what makes them
 binding (the pattern of D-08).
 
@@ -42,7 +42,7 @@ unverified (MIG-2). Spec §14.2: an imported task must not be more advanced than
 **Recommendation: A.** P3.5 runs the final migration and then stops writing the legacy stores. Whatever the importer
 claims then becomes the authoritative record, and P4.1 would be repairing it after the fact.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A **Date:** 20 Dec, 2026 **Notes:**
 
 ### Q2: PIR-024, the completion marker hides repairable failures
 
@@ -55,7 +55,7 @@ early, so a repaired source is never imported. Issues from non-task sources are 
 **Recommendation: A**, in the same PR as Q1. B is workable only if P3.5 is not allowed to start until it is fixed,
 which is A with a delay.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026 **Notes:**
 
 ### Q3: PIR-025, source of `created_by`
 
@@ -68,7 +68,7 @@ I did not re-check CI on that merge.
 
 **Recommendation: A**, conditional on me confirming that CI result in the closeout PR.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q4: PIR-022, files collected before P2.3
 
@@ -81,7 +81,7 @@ to end on a device, so these may be test data only.
 
 **Recommendation: B**, if you confirm no real task output sits in the old layout. If any does, choose A.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** B  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q5: Design §7 step 4, the legacy contract classes stay live
 
@@ -96,7 +96,7 @@ Phase 3 and touches the files P3.2 to P3.4 are about to change.
 
 **Consequence for AC-10** ("one contract model"): under A it is only partly true until P6.6. See Q9.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q6: Continuing a legacy (1.1 or 1.2) task through a new 1.3 revision (CON-5)
 
@@ -108,7 +108,7 @@ Not built. Legacy tasks open read-only; the way forward today is a new task.
 
 **Recommendation: A.** The two known 1.1 contracts may be test runs (design §6), so urgency is low.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q7: PLN-4, contract operations still undocumented
 
@@ -121,7 +121,7 @@ and transfer gates, and legacy migration. PLN-4 says "by the end of the BTC 1.3 
 
 **Recommendation: A.** It is documentation only, and P3.1's transition tables will need those pre- and post-conditions.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q8: `AgentPromptBuilder` is unchanged
 
@@ -133,7 +133,7 @@ recorded.
 
 **Recommendation: A** for the check; a fix that is more than a wording change moves to P6.3.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q9: Phase 2 acceptance (AC-02, AC-10, AC-11)
 
@@ -148,7 +148,7 @@ recorded.
 **Recommendation: A.** C would record AC-10 as met when the code still has three contract models. Acceptance is yours
 alone; I will record exactly what you choose.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### What the closeout PR contains if you answer as recommended
 
@@ -177,7 +177,7 @@ Phase 2 closed ────────┘        P3.3 ├──► P3.5 cut-ove
 
 **Recommendation: A.** It is documents only and can run in parallel with the Phase 2 closeout.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q11: Authorise the Phase 3 packages
 
@@ -198,9 +198,9 @@ Each is authorised under AUTH-3 with the **gates** shown. A gate not met means t
 Why P3.5 has a harder gate: it is the one step that cannot be undone by reverting code. Once the legacy stores stop
 being written, a downgrade loses what was written after.
 
-Per package, write YES or NO: P3.1 ____  P3.2 ____  P3.3 ____  P3.4 ____  P3.5 ____
+Per package, write YES or NO: P3.1 YES  P3.2 YES  P3.3 YES  P3.4 YES  P3.5 YES
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q12: How Phase 3 lands (no dual writing, PLN-2)
 
@@ -215,7 +215,7 @@ applies.
 
 **Recommendation: A.** B keeps two writers of lifecycle state on `main`, which is what Phase 3's exit forbids.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q13: Coding Standards target
 
@@ -226,7 +226,7 @@ Spec PLN-3: transition, persistence, journal and recovery code reaches Standard 
 
 **Recommendation: A.** The transition boundary is the code everything else trusts.
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q14: The audit ledger and transitions
 
@@ -241,7 +241,7 @@ transaction for state and event".
 **Recommendation: A.** Same database, so it costs nothing extra, and it makes the ledger complete for transitions.
 It also removes the gap behind ADD-013 (#134, Proposed).
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q15: Work already pulled forward by D-09
 
@@ -254,7 +254,7 @@ not written down in one place.
 
 **Recommendation: A.**
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ### Q16: Standing authorisations during Phase 3
 
@@ -264,7 +264,7 @@ not written down in one place.
 | AUTH-5 | Merge without separate approval | NO | **unchanged: you merge every PR** |
 | AUTH-6 | Live GitHub or device operations by an agent | YES | unchanged |
 
-**Answer (change any?):** ____  **Date:** ____
+**Answer (change any?):** NO  **Date:** 20 Dec, 2026
 
 ### Q17: ADD-013 (ledger as a resume brief, proposed in #134)
 
@@ -274,7 +274,7 @@ not written down in one place.
 
 **Recommendation: A.**
 
-**Answer:** ____  **Date:** ____  **Notes:**
+**Answer:** A  **Date:** 20 Dec, 2026  **Notes:**
 
 ## 4. What I will record when you answer
 

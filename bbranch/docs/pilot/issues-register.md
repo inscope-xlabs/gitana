@@ -37,7 +37,7 @@ condition therefore starts with a test that shows the problem.
 | PIR-019 | No record of v3 requirement status or contract operation conditions | Medium | Gap | P2.7, P7.4 (ADD-011) | Open |
 | PIR-020 | Patch delivery extension is still proposed, with approvals open | Low | Gap | Owner | Open |
 | PIR-021 | A dossier contract with a checkable invariant cannot be delivered | Medium | Gap | P6.2 | Open |
-| PIR-022 | Files collected or archived before P2.3 cannot be opened or verified | Medium | Defect | Owner | Open |
+| PIR-022 | Files collected or archived before P2.3 cannot be opened or verified | Medium | Defect | Owner | Accepted |
 | PIR-026 | Task sheet and Git handoff drop text for required files | Medium | Defect | Owner instruction 2026-12-16 | Open |
 | PIR-027 | Task branch carries no operating instructions for agents | Medium | Gap | Owner instruction 2026-12-16 | Open |
 
@@ -164,6 +164,7 @@ P2.3 reads only `<taskId>/<attemptId>/`. Files collected or archived by an earli
 reproduced on a device. `P2.6` imports them into the database but does not change what the current screens read.
 **Closes when:** an upgrade test opens a file and verifies an archive written in the old layout, or the owner accepts
 the loss.
+**Disposition (2026-12-20):** accepted as a loss (closeout Q4 B, D-11). Not fixed. The files stay on the device untouched.
 
 ### PIR-023: Migration claims more than the evidence proves
 Found by reading `LegacyTaskAndContractImporter` at `cd7f322`; not reproduced. Spec §14.2 says an imported task must
@@ -172,12 +173,14 @@ record, maps a verified archive to attempt `SIGNED_OFF` without a sign-off recor
 contract a branch row `OWNED` without a journal entry that created it. MIG-2 also asks that records stay marked
 unverified; no such marker is set.
 **Closes when:** each state is derived only from evidence, or recorded as unknown with attention, and a test asserts it.
+**Fixed (2026-12-20):** #138. No attempt without a handoff record; `SUBMITTED` instead of `SIGNED_OFF`; branches `OWNED` only with evidence, else `UNVERIFIED` with a warning. Tests in `LegacyStorageMigratorTest`; Build Debug APK green.
 
 ### PIR-024: Completion marker hides repairable failures
 `LegacyStorageMigrator.migrate` writes the completion marker even when a source was corrupt or a chain was broken, and
 later runs then return early, so a repaired source is never imported. Issues from non-task sources are returned in the
 report but not stored. Found by reading at `cd7f322`; not reproduced. Touches MIG-3 and MIG-4.
 **Closes when:** the marker is written only when nothing is left unresolved (or is per source), and issues persist.
+**Fixed (2026-12-20):** #138. The marker is held back while a source is preserved or an ID collides; findings that name no task are kept in the ledger under `migration`. Repair and re-run is tested.
 
 ### PIR-025: Source of `created_by` for BTC 1.3
 Design §7 requires `created_by` to be the authenticated operator subject and refuses freeze without one. The dossier
@@ -186,6 +189,7 @@ write a 1.3 contract from the original flow or guided setup.
 **Viable path:** pass the verifier into the setup and provision paths and refuse freeze when it returns none.
 **Closes when:** every 1.3 writer sets `created_by` from the verified identity and a test shows freeze refused without it.
 **Progress (2026-12-15):** guided setup done in #117 (`OPERATOR_NOT_VERIFIED` test). The dossier flow now checks it too (#119): `V31Workflow.freeze` takes the operator token, verifies it, and refuses unless `contract.created_by` equals the verified subject. Closes when #119 is merged.
+**Closed (2026-12-20):** #117 and #119 merged; `Build Debug APK #209` and `Relay Worker Tests #163` succeeded on #119's head `0fcc6a2`. The merge commit `6023f28` has no check runs of its own.
 
 ### PIR-026: Task sheet and Git handoff drop text for required files
 An `if … else … + …` without parentheses in `TaskFileRenderer.renderTaskMarkdown` and
