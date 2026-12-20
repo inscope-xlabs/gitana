@@ -1,0 +1,36 @@
+{
+  "package": "bbranch-task-package",
+  "version": 2,
+  "tasks": [
+    {
+      "title": "Tier 1 exception handling module",
+      "objective": "Scaffold an Android Kotlin module that handles exceptions to the project's tier 1 standard.",
+      "description": "Create a new Gradle module under exceptions/. The agent chooses the types and files.",
+      "success_criteria": [
+        "Every public type has KDoc and at least one unit test",
+        "ExceptionHandling.kt is the only public entry point",
+        "USAGE.md shows installation, handling a caught exception and the global handler, each with a compiling snippet",
+        "No file outside exceptions/ changes"
+      ],
+      "manifest": {
+        "structure": "spine_and_folder",
+        "intent": "The three listed files are fixed so the module can be found and built. Everything else is yours to design inside exceptions/. Prefer more small files to fewer large ones. If a listed file does not suit the design, deliver it anyway and say why in the notes.",
+        "write_roots": ["exceptions/"],
+        "entries": [
+          { "path": "exceptions/build.gradle.kts", "level": "required", "purpose": "Lets the module build." },
+          { "path": "exceptions/src/main/kotlin/ExceptionHandling.kt", "level": "required", "purpose": "The single public entry point." },
+          { "path": "exceptions/USAGE.md", "level": "required", "media_type": "text/markdown", "purpose": "How to use the module." },
+          { "pattern": "exceptions/src/main/kotlin/**/*.kt", "level": "agent_decides", "min_count": 2, "max_count": 40, "purpose": "The types behind the entry point." },
+          { "pattern": "exceptions/src/test/kotlin/**/*.kt", "level": "expected", "min_count": 1, "purpose": "Unit tests." },
+          { "path": "exceptions/CHANGELOG.md", "level": "optional", "purpose": "Only if the agent finds it useful." }
+        ]
+      },
+      "delivery": {
+        "modes": ["patch", "git", "text"],
+        "preferred": "patch",
+        "selection": "agent"
+      },
+      "limits": { "max_files": 60, "max_total_bytes": 400000 }
+    }
+  ]
+}
