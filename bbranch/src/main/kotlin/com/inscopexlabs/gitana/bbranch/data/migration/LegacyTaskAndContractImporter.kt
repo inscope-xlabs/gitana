@@ -121,13 +121,41 @@ internal class LegacyTaskAndContractImporter(
                     baseSha = task.baseCommitSha,
                     observedHead = null,
                     observedAtMillis = created,
-                    ownershipState = if (task.repositoryState == RepositoryState.BRANCH_DELETED) "DELETED" else "OWNED",
+                    ownershipState = pocBranchOwnership(task, journalEntries),
                 ),
             )
             resultCounts.branchesImported++
+            if (pocBranchOwnership(task, journalEntries) == MigrationConstants.OWNERSHIP_UNVERIFIED) {
+                issues += MigrationIssue(
+                    sourcePath = taskFile.absolutePath,
+                    taskId = task.taskId,
+                    severity = MigrationSeverity.WARNING_ATTENTION,
+                    message = "Branch of '${task.taskId}' registered as UNVERIFIED: nothing shows that the app created it (§14.2, MIG-2). Verify it with the provider.",
+                )
+            }
         }
 
-        val attemptState = derivePocAttemptState(task, archiveVerified)
+        val attemptState = derivePocAttemptState(task)
+        if (attemptState == null && task.lifecycle == BuildBranchLifecycle.WAITING_FOR_AGENT) {
+            issues += MigrationIssue(
+                sourcePath = taskFile.absolutePath,
+                taskId = task.taskId,
+                severity = MigrationSeverity.WARNING_ATTENTION,
+                message = "No attempt imported for '${task.taskId}': the legacy store holds no handoff record (§14.2). Issue the handoff again to start an attempt.",
+            )
+        } else if (attemptState != null && task.lifecycle in setOf(
+                BuildBranchLifecycle.COLLECTED,
+                BuildBranchLifecycle.CLEANUP_PENDING,
+                BuildBranchLifecycle.COMPLETE,
+            )
+        ) {
+            issues += MigrationIssue(
+                sourcePath = taskFile.absolutePath,
+                taskId = task.taskId,
+                severity = MigrationSeverity.INFO,
+                message = "Attempt of '${task.taskId}' imported as SUBMITTED: the legacy store holds no validation or sign-off record (§14.2, ATT-5).",
+            )
+        }
         if (attemptState != null && task.executionId.isNotBlank() && database.executionAttemptDao().get(task.taskId, task.executionId) == null) {
             database.executionAttemptDao().insert(
                 ExecutionAttemptEntity(
@@ -348,10 +376,22 @@ internal class LegacyTaskAndContractImporter(
                             baseSha = baseSha,
                             observedHead = null,
                             observedAtMillis = createdMillis,
-                            ownershipState = "OWNED",
+                            ownershipState = if (hasSucceededBranchCreation(journalEntries)) {
+                                MigrationConstants.OWNERSHIP_OWNED
+                            } else {
+                                MigrationConstants.OWNERSHIP_UNVERIFIED
+                            },
                         ),
                     )
                     branchesImported++
+                    if (!hasSucceededBranchCreation(journalEntries)) {
+                        issues += MigrationIssue(
+                            sourcePath = sourcePath,
+                            taskId = taskId,
+                            severity = MigrationSeverity.WARNING_ATTENTION,
+                            message = "Branch of '$taskId' registered as UNVERIFIED: no journal entry shows its creation (§14.2, MIG-2). Verify it with the provider.",
+                        )
+                    }
                 }
             }
 
@@ -409,14 +449,40 @@ internal class LegacyTaskAndContractImporter(
         }
     }
 
-    private fun derivePocAttemptState(task: BuildBranchTask, archiveVerified: Boolean?): String? = when (task.lifecycle) {
-        BuildBranchLifecycle.WAITING_FOR_AGENT -> "ISSUED"
-        BuildBranchLifecycle.OUTPUT_AVAILABLE -> "SUBMITTED"
-        BuildBranchLifecycle.COLLECTED, BuildBranchLifecycle.CLEANUP_PENDING, BuildBranchLifecycle.COMPLETE ->
-            if (archiveVerified == true) "SIGNED_OFF" else "VALIDATED"
+    /**
+     * The attempt state that the legacy record proves, and no more (§14.2).
+     *
+     * The legacy store holds no handoff, validation or sign-off record. `WAITING_FOR_AGENT` therefore
+     * gives no attempt, and a collected or finished task gives `SUBMITTED`: output exists, nothing
+     * shows it was validated or signed off.
+     */
+    private fun derivePocAttemptState(task: BuildBranchTask): String? = when (task.lifecycle) {
+        BuildBranchLifecycle.OUTPUT_AVAILABLE,
+        BuildBranchLifecycle.COLLECTED,
+        BuildBranchLifecycle.CLEANUP_PENDING,
+        BuildBranchLifecycle.COMPLETE,
+        -> "SUBMITTED"
         BuildBranchLifecycle.FAILED -> "FAILED"
         else -> null
     }
+
+    /**
+     * Branch ownership of a PoC task, from what the app recorded. Deleted is the app's own record.
+     * Owned needs the app's own record of creating or updating the branch, or a journal entry that
+     * shows the creation. Anything else stays unverified until the provider confirms it.
+     */
+    private fun pocBranchOwnership(task: BuildBranchTask, journalEntries: List<ClassifiedJournalEntry>): String = when {
+        task.repositoryState == RepositoryState.BRANCH_DELETED -> MigrationConstants.OWNERSHIP_DELETED
+        task.repositoryState == RepositoryState.BRANCH_CREATED ||
+            task.repositoryState == RepositoryState.BRANCH_UPDATED ||
+            hasSucceededBranchCreation(journalEntries) -> MigrationConstants.OWNERSHIP_OWNED
+        else -> MigrationConstants.OWNERSHIP_UNVERIFIED
+    }
+
+    private fun hasSucceededBranchCreation(journalEntries: List<ClassifiedJournalEntry>): Boolean =
+        journalEntries.any {
+            it.disposition == MigrationJournalDisposition.SUCCEEDED && it.operationType == "create_branch"
+        }
 
     private fun deriveGuidedPhase(
         draft: TaskSetupDraft?,

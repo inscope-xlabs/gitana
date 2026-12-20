@@ -73,6 +73,12 @@ data class MigrationReport(
     val conflictsDetected: Int = 0,
     val issues: List<MigrationIssue> = emptyList(),
     val preservedCorruptFiles: List<String> = emptyList(),
+    /**
+     * Why the completion marker was not written, or null when it was (`MIG-3`, `PIR-024`). While a
+     * source is preserved as unreadable or an ID collides, the next run imports again, so a repaired
+     * source is not skipped.
+     */
+    val completionDeferredReason: String? = null,
 ) {
     /** True when any task or source file requires operator attention or repair (`MIG-4`). */
     val requiresOperatorAttention: Boolean
@@ -88,6 +94,24 @@ internal object MigrationConstants {
 
     const val MIGRATION_DIR = "migration"
     const val MIGRATION_MARKER_FILE = "migration-v1.done"
+
+    /** Branch ownership shown when the legacy record or the journal proves the app created the branch. */
+    const val OWNERSHIP_OWNED = "OWNED"
+
+    /** Branch ownership shown when the legacy record says the branch was deleted. */
+    const val OWNERSHIP_DELETED = "DELETED"
+
+    /**
+     * Branch ownership shown when nothing proves who created the branch. It stays so until the
+     * provider confirms it (`MIG-2`, spec §14.2).
+     */
+    const val OWNERSHIP_UNVERIFIED = "UNVERIFIED"
+
+    /** The ledger subject that holds migration findings that belong to no task (`MIG-4`). */
+    const val LEDGER_SUBJECT = "migration"
+
+    /** Longest finding text kept in the ledger. */
+    const val LEDGER_TEXT_LIMIT = 300
 
     /**
      * Fixed sibling directories under `<filesDir>/bbranch/` that MUST be excluded when scanning
