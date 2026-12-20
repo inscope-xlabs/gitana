@@ -84,7 +84,7 @@ against the code on `main` after #117 and #118; the test that covers it is named
 
 ## 9. The proof-of-concept prompt builder (`AgentPromptBuilder`)
 
-`AgentPromptBuilder` serves the proof-of-concept flow (`BuildBranchCoordinator`). Its prompt text is accurate for that flow: one output file, nothing else written, no merge, no branch deletion, no change to the contract or instruction file, and no request for the app's credentials. It does not mention BTC 1.3, and it writes a contract of its own, `build-task` version `1.0`, with a single output file, `outputs_only` delivery and `max_attempts` 1. That file is not a BTC 1.3 document and has no digest field that the 1.3 reader accepts.
+`AgentPromptBuilder` serves the proof-of-concept flow (`BuildBranchCoordinator`). Its prompt text is accurate for that flow: one output file, nothing else written, no merge, no branch deletion, no change to the contract or instruction file, and no request for the app's credentials. It does not mention BTC 1.3, and it writes a contract of its own, `build-task` version `1.0`, with a single output file, `outputs_only` delivery and `max_attempts` 1. That file is not a BTC 1.3 document.
 
 This is a difference of scope, not a wording error: the BTC 1.3 handoff is `AgentHandoffPromptBuilder` (section 4). Nothing was changed in this package. The decision about whether the proof-of-concept flow keeps its own contract or moves to 1.3 belongs to P6.3. Until then the two builders must not be described as one flow.
 
