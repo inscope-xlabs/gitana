@@ -94,6 +94,7 @@ specification file is not edited in place while the pilot runs; approved addenda
 - **Add** to §6.3: "New contracts use BTC 1.3, one format for both delivery profiles. BTC 1.1 and 1.2 remain live until
   P2.7 and are read-only afterwards. Their bytes and digests are never converted."
 - **Unchanged:** CON-2 to CON-8 and AC-10.
+- **Amended 2026-12-20 (closeout Q5 A, D-11):** `BuildTaskContract` and `Btc12Contract` remain live until P6.6, then legacy readers only. Moving about 57 call sites is P6.6, not P2.7. AC-10 is accepted in part: digests are unchanged, and "one model" waits for P6.6.
 - **Supersedes:** ADD-001, and for this pilot the V31-OI-01 choice of BTC 1.2 as the target format. BTC 1.3 extends the
   same model, and digest compatibility is kept by storing legacy bytes verbatim.
 - **Design record:** `bbranch/docs/pilot/design/contract-mapping.md` and `btc-1.3.schema.json` (P0.4).

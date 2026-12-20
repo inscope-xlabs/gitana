@@ -23,6 +23,8 @@ words. **A is always the proposed default.** Do not put secrets in this file.
 | D-08 | What happens to the earlier Build Branch plans? | Close them; keep specifications and registers | — | Decided |
 | D-09 | Pull workflow merge forward ahead of full P3/P5? | Parts of P3.3, P5.1, P5.2 and P5.3 pulled forward | Stage 1–5 (PIR-003) | Decided |
 | D-10 | Add task package import and export outside the pilot phases? | Task package import and export added outside the pilot phases (`bbranch-task-package` v1) | Stage 6.1–6.3 | Decided |
+| D-11 | How is Phase 2 closed? | Closed on the answered questionnaire; PIR-022 accepted as a loss, PIR-023 and PIR-024 fixed (#138) | Phase 3 | Decided |
+| D-12 | How does Phase 3 land? | Integration branch `phase-3`; transition boundary writes the ledger entry in the same Room transaction, with redaction; P3.3 lists what D-09 delivered | P3.1 to P3.5 | Decided |
 
 ## Entries
 
@@ -127,6 +129,28 @@ change the status of specification v2. Disposition: [plan-closure.md](plan-closu
 **Date:** 2026-12-17  
 **Notes:** Task package import and export added outside the pilot phases per [task-package-plan.md](task-package-plan.md).
 
+### D-11: Phase 2 closeout
+
+Answered by the owner in [phase-2-closeout-decisions.md](phase-2-closeout-decisions.md), dated 2026-12-20.
+
+- **Answer:** Q1 to Q3 A, Q4 B, Q5 to Q15 A, Q16 NO, Q17 A. P3.1 to P3.5 each YES.
+- **Q4 B:** PIR-022 (files collected before P2.3 cannot be opened) is accepted as a loss. It is not fixed. Build Branch has not been operated end to end on a device, so the owner accepted that no old-layout files need rescuing.
+- **Q1, Q2 A:** PIR-023 and PIR-024 fixed before closing P2.6 (#138, merged; Build Debug APK green on `e269360`).
+- **Q3 A:** PIR-025 closed on CI evidence: #117, #119, and `Build Debug APK #209` on `0fcc6a2`. The merge commit `6023f28` has no check runs of its own.
+- **Q5 A:** `BuildTaskContract` and `Btc12Contract` stay live until P6.6, then legacy readers only (ADD-005 amended).
+- **Q7 A, Q8 A:** PLN-4 sections written (#139) and `AgentPromptBuilder` checked; it serves the proof-of-concept flow and is unchanged. Moving that flow to 1.3 is P6.3.
+- **Q10 A:** P0.2 is written in `design/transition-tables.md` (#140). The owner's merge is the approval, and P3.1 code does not start before it.
+- **Q16:** NO change to AUTH-4, AUTH-5 or AUTH-6. The owner merges every pull request.
+- **Q17 A:** ADD-013 stays Proposed.
+- **Takes effect** when the owner merges the change that records it. It marks nothing Done by itself.
+
+### D-12: How Phase 3 lands
+
+- **Q12 A:** work lands on an integration branch `phase-3`, reviewed per package, and merges to `main` when P3.5's gates are met.
+- **Q13 A:** each package is a separate pull request, in order P3.1, then P3.2 to P3.4, then P3.5.
+- **Q14 A:** the transition boundary writes the ledger entry in the same Room transaction as the state change (LIF-6). Text entering the ledger is redacted first, and the GitHub token is never recorded.
+- **Q15 A:** the first pull request of P3.3 lists what D-09 already delivered and what remains.
+
 ## Related authorisations
 
 Separate from the decisions above. Blank means **not authorised**.
@@ -135,7 +159,7 @@ Separate from the decisions above. Blank means **not authorised**.
 |---|---|---|---|
 | AUTH-1 | Implement Phase 0 documents | YES | 2026-12-12 |
 | AUTH-2 | Implement Phase 1 | P1.1, P1.2, P1.3: YES | 2026-12-12 |
-| AUTH-3 | Implement later phases (name them) | P2.1, P2.2, P2.3, P2.4: YES (2026-12-13); P2.5, P2.6: YES (2026-12-14); P2.7: YES (2026-12-15); Pre-phase workflow merge Stage 1 (parts of P3.3, P5.1, P5.2, P5.3): YES | 2026-12-16 |
+| AUTH-3 | Implement later phases (name them) | P2.1, P2.2, P2.3, P2.4: YES (2026-12-13); P2.5, P2.6: YES (2026-12-14); P2.7: YES (2026-12-15); Pre-phase workflow merge Stage 1 (parts of P3.3, P5.1, P5.2, P5.3): YES; **P3.1 to P3.5: YES (2026-12-20), each with its gate:** P3.1 after P0.2 and this closeout are merged; P3.2, P3.3 and P3.4 after P3.1 is merged; P3.5 after P3.2 to P3.4 are done, an automated upgrade test from a populated old install passes, and the owner has checked a device | 2026-12-20 |
 | AUTH-4 | Add approved dependencies | YES | 2026-12-12 |
 | AUTH-5 | Merge without separate approval | NO | 2026-12-12 |
 | AUTH-6 | Live GitHub or device operations by an agent | YES | 2026-12-12 |

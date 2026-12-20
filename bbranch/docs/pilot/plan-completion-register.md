@@ -13,10 +13,10 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | Phase | Packages | Done | State |
 |---|---|---|---|
-| 0 Decisions and designs | 6 | 4 | In progress (P0.2, P0.3 not started) |
+| 0 Decisions and designs | 6 | 4 | In progress (P0.2 in review in #140; P0.3 not started) |
 | 1 Containment | 3 | 3 | Done |
-| 2 Contract, persistence, migration | 7 | 5 | P2.6 in review (3 findings, PIR-023 to PIR-025); P2.7 in review (gaps listed on its row) |
-| 3 Transition authority | 5 | 0 | Not started |
+| 2 Contract, persistence, migration | 7 | 6 | P2.6 Done (#138). P2.7 in review; Done when #139 is merged |
+| 3 Transition authority | 5 | 0 | Authorised 2026-12-20 with gates; not started. P3.1 waits for P0.2 (#140) |
 | 4 Recovery and concurrency | 5 | 0 | P4.0 in review (pending physical-device WP-3 verification); P4.1–P4.4 not started |
 | 5 Operator interface | 3 | 0 | Not started |
 | 6 Boundaries and legacy removal | 6 | 0 | Not started |
@@ -29,7 +29,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
 | P0.1 | Decisions D-01 to D-07 | Owner | Yes (2026-12-12) | Done | #104 | Owner answers recorded 2026-12-12 |
-| P0.2 | Transition tables | D-06 | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
+| P0.2 | Transition tables | D-06 | Yes (AUTH-1, 2026-12-12) | In review | #140 | `design/transition-tables.md`. Done when the owner merges it (closeout Q10 A) |
 | P0.3 | Threat model | — | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
 | P0.4 | Contract mapping design | D-02, ADD-005 | Yes (AUTH-1, 2026-12-12) | Done | #106 | `design/contract-mapping.md`, `design/btc-1.3.schema.json`; owner approval recorded by merging |
 | P0.5 | Migration inventory | ADD-002 | Yes (AUTH-1, 2026-12-12) | Done | none (direct to `main`, `11e1270`, `a1a1330`); refreshed in #114 | `design/migration-inventory.md`, checked against `bb:` at `0737a0b`; merging #114 records the owner's acceptance |
@@ -52,18 +52,18 @@ The only place where status is recorded. Work packages are defined in the [imple
 | P2.3 | Artifact store | P2.2 | Yes (AUTH-3, 2026-12-13) | Done | #111 | `ArtifactStoreTest` (interrupted write, attempts do not overwrite), `VerifiedArchiveTest`; CI: Build Debug APK #186 |
 | P2.4 | Durable journal and events | P2.2, P1.2 | Yes (AUTH-3, 2026-12-13) | Done | #112, #113 | `RoomOperationJournalTest`, `OperationJournalTest` (each state, restart to `OUTCOME_UNKNOWN`, retry); CI: Build Debug APK #188, #189 |
 | P2.5 | Trusted record projection | P2.2 | Yes (AUTH-3, 2026-12-14) | Done | CI green (owner confirmed 2026-12-14) | `gradle :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `gradle :app:testDebugUnitTest` (pass); `TrustedRecordStoreTest` (truncated trailing line preserved + append refused, corrupt intermediate line detected); `TrustedRecordProjectionTest` (idempotent lifecycle re-projection + delta append, broken chain fail-closed per affected task & index 0, truncated tail preserved/blocked + unattributed store-wide fail-closed, corrupt intermediate line stop, `PER-3` gate isolation) |
-| P2.6 | Migration | P0.5, P2.1 to P2.5 | Yes (AUTH-3, 2026-12-14) | In review | On `main` as `c32b440`, `cd7f322`; CI green. Kept In review for PIR-023 to PIR-025 | `gradle :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `gradle :app:testDebugUnitTest` (pass; `:app:lintDebug` not run); `OperationJournalClassifierTest` (5 tests: `CANDIDATE:`-only -> `OUTCOME_UNKNOWN`, `COMMITTED:`, provisioner/committer/response strings, `FAILED:`, `OUTCOME_UNKNOWN`, pending `.intent`, unrecognised/empty `.done` & corrupt `.intent` flagged/preserved); `LegacyStorageMigratorTest` (5 tests: full non-destructive migration + legacy SHA-256 unchanged `MIG-5` + BTC 1.1 verbatim `CON-5`, pre-P2.3 flat artifact/archive verification, repeat & interrupted idempotency `MIG-3`, corrupt/mismatched/unreferenced preservation `MIG-4`, `CLEANUP_PENDING`/`FAILED` mapping & `MIG-1` collision) |
-| P2.7 | Move producers and consumers to BTC 1.3 | P2.1 | Yes (AUTH-3, 2026-12-15) | In review | #116, #117, #118 | Slice a: `Btc13Mapper`. Slice b: guided setup freezes 1.3 with a verified operator. Slice c: dossier flow validates and freezes 1.3 only; 1.2 and 1.1 open read-only and cannot be frozen. CI green on #117 and on the code of #118. Gaps: design §7 step 4 not done (`BuildTaskContract`, `Btc12Contract` still live); continuing a legacy task through a new revision not built; PLN-4 partial (`design/contract-operations.md`); `AgentPromptBuilder` unchanged. Owner decides whether these close P2.7 |
+| P2.6 | Migration | P0.5, P2.1 to P2.5 | Yes (AUTH-3, 2026-12-14) | Done | On `main` as `c32b440`, `cd7f322`; PIR-023 and PIR-024 fixed in #138 (merged); CI green on #138 (`test`, `export-schema`, `build-debug-apk` on `e269360`). PIR-022 accepted as a loss (D-11) | `gradle :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `gradle :app:testDebugUnitTest` (pass; `:app:lintDebug` not run); `OperationJournalClassifierTest` (5 tests: `CANDIDATE:`-only -> `OUTCOME_UNKNOWN`, `COMMITTED:`, provisioner/committer/response strings, `FAILED:`, `OUTCOME_UNKNOWN`, pending `.intent`, unrecognised/empty `.done` & corrupt `.intent` flagged/preserved); `LegacyStorageMigratorTest` (5 tests: full non-destructive migration + legacy SHA-256 unchanged `MIG-5` + BTC 1.1 verbatim `CON-5`, pre-P2.3 flat artifact/archive verification, repeat & interrupted idempotency `MIG-3`, corrupt/mismatched/unreferenced preservation `MIG-4`, `CLEANUP_PENDING`/`FAILED` mapping & `MIG-1` collision); #138 adds tests for no attempt on a waiting task, `SUBMITTED` instead of `SIGNED_OFF`, `UNVERIFIED` branches, marker held back, repair and re-run, ledger findings without duplicates. Nothing calls `migrate` yet; P3.5 will |
+| P2.7 | Move producers and consumers to BTC 1.3 | P2.1 | Yes (AUTH-3, 2026-12-15) | In review | #116, #117, #118 | Slice a: `Btc13Mapper`. Slice b: guided setup freezes 1.3 with a verified operator. Slice c: dossier flow validates and freezes 1.3 only; 1.2 and 1.1 open read-only and cannot be frozen. CI green on #117 and on the code of #118. Gaps: design §7 step 4 not done (`BuildTaskContract`, `Btc12Contract` still live); continuing a legacy task through a new revision not built; PLN-4 partial (`design/contract-operations.md`); `AgentPromptBuilder` unchanged. Owner decides whether these close P2.7. **2026-12-20:** the owner decided (Q5 to Q8 A): the old classes stay until P6.6; PLN-4 sections and the prompt-builder check are in #139. P2.7 is Done when #139 is merged |
 
 ### Phase 3
 
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
-| P3.1 | Transition boundary | Phase 2, P0.2 | No | Not started | — | — |
-| P3.2 | Original flow | P3.1 | No | Not started | — | — |
-| P3.3 | Guided setup | P3.1 | No | Not started | — | — |
-| P3.4 | v3.1 flow | P3.1, P1.1 | No | Not started | — | — |
-| P3.5 | Cut-over | P3.2 to P3.4 | No | Not started | — | — |
+| P3.1 | Transition boundary | Phase 2, P0.2 | Yes (AUTH-3, 2026-12-20) | Not started | — | — |
+| P3.2 | Original flow | P3.1 | Yes (AUTH-3, 2026-12-20) | Not started | — | — |
+| P3.3 | Guided setup | P3.1 | Yes (AUTH-3, 2026-12-20) | Not started | — | — |
+| P3.4 | v3.1 flow | P3.1, P1.1 | Yes (AUTH-3, 2026-12-20) | Not started | — | — |
+| P3.5 | Cut-over | P3.2 to P3.4 | Yes (AUTH-3, 2026-12-20) | Not started | — | — |
 
 ### Phase 4
 
@@ -108,7 +108,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 | ID | Outcome | Status | Evidence | Accepted by owner |
 |---|---|---|---|---|
 | AC-01 | Independent tasks in both profiles | Not demonstrated | — | — |
-| AC-02 | Stable task ID | Not demonstrated | — | — |
+| AC-02 | Stable task ID | Accepted | P2.1, P2.2, P2.6: `BuildBranchContractTest`, `BuildBranchDatabaseTest`, `LegacyStorageMigratorTest` (legacy IDs kept) | Owner, Q9 A, 2026-12-20 |
 | AC-03 | Survives restart, all three flows | Not demonstrated | — | — |
 | AC-04 | UI reconstructs each workspace | Not demonstrated | — | — |
 | AC-05 | Interrupted operations reconciled | Not demonstrated | — | — |
@@ -116,8 +116,8 @@ The only place where status is recorded. Work packages are defined in the [imple
 | AC-07 | No cross-repository redirection | Not demonstrated | — | — |
 | AC-08 | Manual handoff, agent-neutral | Not demonstrated | — | — |
 | AC-09 | Task-scoped, auditable validation and delivery | Not demonstrated | — | — |
-| AC-10 | One contract model, digests unchanged | Not demonstrated | — | — |
-| AC-11 | Non-destructive migration | Not demonstrated | — | — |
+| AC-10 | One contract model, digests unchanged | Accepted in part | Digests unchanged: `BuildBranchContractTest` (legacy digests), `LegacyStorageMigratorTest` (`MIG-5`). "One model" is not met: the old classes stay until P6.6 (ADD-005 amended) | Owner, Q9 A, 2026-12-20 (part) |
+| AC-11 | Non-destructive migration | Accepted | `LegacyStorageMigratorTest` (legacy files untouched, repeat run, preserved sources); #138. Not yet run on a device or by the app; P3.5 runs it and has its own upgrade-test gate | Owner, Q9 A, 2026-12-20 |
 | AC-12 | No global in-memory dependence | Not demonstrated | — | — |
 | AC-13 | True assurance level shown | Not demonstrated | — | — |
 | AC-14 | Required tests pass in CI | Not demonstrated | — | — |
@@ -157,3 +157,6 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-16 | Workflow merge Stage 3 (`pre-phase-workflow-merge-plan.md`): replaced home screen (`BuildBranchScreen.kt`, `BuildBranchViewModel.kt`, `BuildBranchGraph.kt`) with newest-first `LazyColumn` of drafts and provisioned tasks (published unprovisioned drafts shown as `Draft`, deduplicated by `taskId` when provisioned) and pinned **Create task** bottom CTA; routed draft taps to `TaskSetupScreen` and provisioned task taps to `TaskScreen` in `BridgeNavHost.kt`; added **Close** on all five wizard steps (`closeAndKeepDraft`) and confirmed local-only **Discard draft** (`discardDraft` / `discardDraftAndClose`). Pending owner build and device check before Stage 4. |
 | 2026-12-17 | Workflow merge Stage 4 (`pre-phase-workflow-merge-plan.md`): added **Edit task** on `TaskScreen`, read-only repository copy-of-frozen edit mode in `TaskSetupScreen`/`TaskSetupViewModel` (Step 5 **Update task**, Close without mutation), immutable BTC 1.3 `contract_revisions` versioning (`1 -> 2 -> ...`) in `ProvisionedTaskRepository`, atomic Git Data `ContractProvisioner.update(...)` on the same branch, voiding handoff prompts in `AgentHandoffPromptBuilder`, update refusal guards (`DELIVERY_COMMITTED`, `UNFINISHED_OPERATION`, `BRANCH_HEAD_MISMATCH`, `BRANCH_MISSING`, `PROVIDER_UNREACHABLE`) with **Copy as new task**, and `BridgeNavHost` reload wiring. Pending owner verification before Stage 5. |
 | 2026-12-17 | Workflow merge Stage 5 (`pre-phase-workflow-merge-plan.md`): retired the no-wizard create form (`BuildBranchInputSection` and `bbranch_legacy_form_toggle`) from `BuildBranchScreen.kt` and removed its unused string resources, kept `workflow/` (`BuildBranchCoordinator`) intact, exposed any saved old-form task (`HomeTaskKind.LEGACY`) in `BuildBranchViewModel.homeTasks` so it appears in the home list, opens into the legacy task view (`bbranch_legacy_task_screen`), and can still be collected and have its branch deleted while staying listed (`Committed`), and verified `TaskTemplates.SINGLE_DOCUMENT` covers the single-output use. |
+| 2026-12-20 | Owner answered the Phase 2 closeout questionnaire ([phase-2-closeout-decisions.md](phase-2-closeout-decisions.md)): Q1 to Q3 A, Q4 B, Q5 to Q15 A, Q16 NO, Q17 A, P3.1 to P3.5 YES. Recorded as D-11 and D-12; AUTH-3 names P3.1 to P3.5 with their gates; ADD-005 amended (old classes live until P6.6). AUTH-4, AUTH-5 and AUTH-6 unchanged. |
+| 2026-12-20 | PIR-023 and PIR-024 fixed in #138 (merged, CI green). PIR-022 accepted as a loss. PIR-025 closed with #117, #119 and `Build Debug APK #209` on `0fcc6a2`. P2.6 marked Done on that evidence. AC-02 and AC-11 accepted, AC-10 accepted in part (digests unchanged; one model waits for P6.6). |
+| 2026-12-20 | #139 (PLN-4 sections, `AgentPromptBuilder` check) and #140 (P0.2 transition tables) opened. P2.7 is Done when #139 is merged; P0.2 is Done when #140 is merged. Phase 3 stays Not started: P3.1 waits for P0.2. |
