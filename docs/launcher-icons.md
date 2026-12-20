@@ -1,8 +1,9 @@
 # Launcher icons
 
-The debug APK workflow (`Build Debug APK`) replaces the project's launcher icons with the ones on the
-orphan branch `assets/launcher-icons`, if that branch exists. Nothing is committed back; the icons are
-placed in the build's working tree only. Without the branch, the icons already in `app/src/main/res` are used.
+The debug and release APK workflows (`Build Debug APK`, `Build Release APK`) replace the project's launcher
+icons with the ones on the orphan branch `assets/launcher-icons`, if that branch exists. Nothing is committed
+back; the icons are placed in the build's working tree only. Without the branch, the icons already in
+`app/src/main/res` are used.
 
 ## Branch layout
 
