@@ -184,7 +184,7 @@ jobs:
           version_code="$(sed -nE "s/.*versionCode='([0-9]+)'.*/\1/p" <<<"$badging")"
           version_name="$(sed -nE "s/.*versionName='([^']*)'.*/\1/p" <<<"$badging")"
           echo "package=$package versionCode=$version_code versionName=$version_name"
-          test "$package" = "com.inscopexlabs.gitana.gitbridge"
+          test "$package" = "com.inscopexlabs.gitana"
           test "$version_code" = "$VERSION_CODE"
           test -n "$version_name"
 
