@@ -1,8 +1,10 @@
 name: Build Release APK
 
 # Builds a signed release APK of the :app module and keeps it as a workflow artifact. It can also
-# publish the APK as a GitHub pre-release. Modelled on android-debug-apk.yml (same JDK, Gradle
-# provisioning, launcher icon handling and version code rule).
+# publish the APK as a GitHub pre-release. It builds the signed Android App Bundle (.aab) in the same
+# run, which is what Google Play requires; the bundle is kept as the separate artifact
+# `app-release-bundle` and is never attached to the GitHub release. Modelled on android-debug-apk.yml
+# (same JDK, Gradle provisioning, launcher icon handling and version code rule).
 #
 # Nothing here runs on a push or a pull request. The job runs only for main and only when the word
 # `release` is typed. Gate it further by adding a required reviewer to the `android-release`
@@ -153,11 +155,11 @@ jobs:
         # installs over the previous one.
         run: echo "VERSION_CODE=$(( ($(date -u +%s) - 1735689600) / 60 ))" >> "$GITHUB_ENV"
 
-      - name: Build release APK
+      - name: Build release APK and bundle
         env:
           STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: gradle --no-daemon --stacktrace :app:assembleRelease
+        run: gradle --no-daemon --stacktrace :app:assembleRelease :app:bundleRelease
 
       - name: Verify APK signature and version
         id: apk-info
@@ -212,6 +214,45 @@ jobs:
           path: |
             dist/*.apk
             dist/*.sha256
+          if-no-files-found: error
+
+      - name: Verify release bundle signature
+        # An .aab is jar-signed, not APK-signed, so it is checked with jarsigner and keytool. It must be
+        # signed by the same upload key as the APK. Google Play re-signs it with the app signing key.
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          VERSION_NAME: ${{ steps.apk-info.outputs.version-name }}
+          VERSION_CODE_OUT: ${{ steps.apk-info.outputs.version-code }}
+        run: |
+          set -euo pipefail
+          aab="app/build/outputs/bundle/release/app-release.aab"
+          test -f "$aab" || { echo "::error::Release bundle not found at $aab"; ls -R app/build/outputs/bundle || true; exit 1; }
+
+          jarsigner -verify "$aab" | tee "$RUNNER_TEMP/jarsigner.txt"
+          grep -q "jar verified" "$RUNNER_TEMP/jarsigner.txt" || { echo "::error::The bundle signature does not verify"; exit 1; }
+
+          bundle_cert="$(keytool -printcert -jarfile "$aab" \
+            | sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*([0-9A-Fa-f:]+)$/\1/p' | head -n 1 | tr -d ':' | tr 'A-F' 'a-f')"
+          key_cert="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$RELEASE_STORE_PASSWORD" -alias upload \
+            | sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*([0-9A-Fa-f:]+)$/\1/p' | tr -d ':' | tr 'A-F' 'a-f')"
+          test -n "$bundle_cert" && test "$bundle_cert" = "$key_cert" \
+            || { echo "::error::The bundle is not signed by the upload key from the keystore secret"; exit 1; }
+          echo "Bundle signed by the upload key (SHA-256 $bundle_cert)."
+
+          aab_name="gitana-${VERSION_NAME}-vc${VERSION_CODE_OUT}-release.aab"
+          mkdir -p dist-bundle
+          cp "$aab" "dist-bundle/$aab_name"
+          (cd dist-bundle && sha256sum "$aab_name" > "$aab_name.sha256" && cat "$aab_name.sha256")
+
+      - name: Upload release bundle
+        # A separate artifact from the APK, so the publish job (which downloads app-release only)
+        # never puts the Play bundle on a public release.
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-bundle
+          path: |
+            dist-bundle/*.aab
+            dist-bundle/*.sha256
           if-no-files-found: error
 
       - name: Remove release keystore
