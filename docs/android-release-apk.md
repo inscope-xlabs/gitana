@@ -44,7 +44,7 @@ pre-release.
 
 ## What the run checks
 
-- The APK's package is `com.inscopexlabs.gitana.gitbridge` and its version code equals the one the run set.
+- The APK's package is `com.inscopexlabs.gitana` and its version code equals the one the run set.
 - `apksigner verify` passes for the APK, and its signing certificate's SHA-256 equals the certificate of the
   keystore secret. A debug or throwaway key fails the run.
 - The bundle verifies with `jarsigner` and is signed by the same certificate. (An `.aab` is jar-signed, so
