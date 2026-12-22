@@ -28,6 +28,7 @@ specification file is not edited in place while the pilot runs; approved addenda
 | ADD-013 | Audit ledger as a resume brief for a successor agent | §12, §16 | Proposed | — |
 | ADD-014 | Delivery manifest: levels, structure authority, delivery mode policy | §6.3, §10, §11, §12 | Proposed | — |
 | ADD-015 | Staged execution, gates and the task permission envelope | §7.2 to §7.4, §10, §12 | Proposed | P0.2 |
+| ADD-016 | Build Branch Agentic Execution Service Entrance Protocol | §3.2, §15 | Proposed | — |
 
 ## Entries
 
@@ -249,3 +250,30 @@ authorises no work package.
   target and the tests in the design's exit check. Open questions are in the design, §7.
 - **Decision:** Proposed by the owner's request, 2026-12-19. Awaiting owner approval  
 - **Date:** 2026-12-19
+
+### ADD-016: Build Branch Agentic Execution Service Entrance Protocol
+
+- **Reason:** the owner stated a standard on 2026-12-22: agents are assigned available tasks, in the order they
+  requested, according to their capacity, across tasks and role execution stages. The specification defines no
+  assignment order.
+- **Add** to §15: "**SEP-1** Agents are assigned available work in the order they requested it, according to their
+  capacity. This applies across tasks and role execution stages."
+- **Proposed rules to implement SEP-1** (not part of the owner's statement):
+  1. Each agent holds one open request stating its eligible roles and free capacity. Gitana timestamps it.
+  2. Only ready work is offered: the task and stage allow it to start, including any earlier blocking gate.
+  3. The oldest request gets the oldest ready work that fits its roles and capacity. If nothing fits, it keeps its
+     place and later requests are served.
+  4. An assignment is a lease with a heartbeat. An expired lease is closed and its late output is never applied. The
+     work returns to the queue only once its outcome is known.
+  5. An agent with spare capacity rejoins at the back.
+  6. After a rejection, the work is reserved for the same agent for a set time, then released. Any operator decision
+     needed for a new attempt is still required.
+  7. Requests, offers, skips, expiries and assignments are recorded in the audit ledger.
+- **Conflict:** ADD-012 (`Approved`) puts leases and heartbeats out of scope. Approving this entry would lift that
+  exclusion for rule 4 only; otherwise rule 4 is dropped and the operator releases an abandoned assignment.
+- **Depends on:** a model of roles and stages (ADD-015, `Proposed`).
+- **Open:** capacity units, lease length and reservation time.
+- **Not authorised:** approval authorises no work package. It needs packages in the plan, a Coding Standards target
+  and tests.
+- **Decision:** Proposed by the owner's request, 2026-12-22. Awaiting owner approval  
+- **Date:** 2026-12-22
