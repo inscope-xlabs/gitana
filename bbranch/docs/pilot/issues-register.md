@@ -47,6 +47,8 @@ condition therefore starts with a test that shows the problem.
 | PIR-032 | The operation journal is still file-based: the Room journal needs a task row before intent and shares IDs with the transition boundary | Medium | Gap | P4.1 | Open |
 | PIR-033 | The boundary could not read `OWNED` or `UNVERIFIED` branch rows written by the migration | High | Defect | P3.5 | Fixed in #149 |
 | PIR-034 | `createTask` of the retired no-wizard flow keeps no record after cut-over; no screen calls it | Low | Gap | P6.6 | Open |
+| PIR-035 | A published contract with no draft and no provisioned record may be listed as a legacy task that the original screen cannot open (found by reading code, not reproduced) | Low | Defect | P6.6 | Open |
+| PIR-036 | `GraphSessionFlowPortTest` "draftPlan maps IR-006 digested fields..." failed once on `phase-3` and passed on later runs | Low | Defect | Owner | Open |
 
 ## Entries
 
