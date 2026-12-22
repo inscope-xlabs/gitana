@@ -40,6 +40,10 @@ condition therefore starts with a test that shows the problem.
 | PIR-022 | Files collected or archived before P2.3 cannot be opened or verified | Medium | Defect | Owner | Accepted |
 | PIR-026 | Task sheet and Git handoff drop text for required files | Medium | Defect | Owner instruction 2026-12-16 | Open |
 | PIR-027 | Task branch carries no operating instructions for agents | Medium | Gap | Owner instruction 2026-12-16 | Open |
+| PIR-028 | Migration imports setup drafts as `single_branch` tasks, which the home list would show a second time and keep after discard (found by reading code) | High | Defect | P3.5 | Open |
+| PIR-029 | Room holds no objective or output file name, and newly collected files get no artifact row, so `task.txt` and `.record` writes cannot stop yet | High | Gap | P3.5 | Open |
+| PIR-030 | Drafts and unprovisioned published contracts have no Room store, so whether cut-over stops writing them needs an owner decision | High | Gap | Owner | Open |
+| PIR-031 | `BuildBranchGraphPersistenceTest` "credential unreadable failure..." failed once with a test dispatcher error and passed on rerun | Low | Defect | P3.5 | Open |
 
 ## Entries
 
