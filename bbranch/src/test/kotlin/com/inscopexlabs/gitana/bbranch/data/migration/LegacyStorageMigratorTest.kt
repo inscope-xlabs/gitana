@@ -606,6 +606,9 @@ class LegacyStorageMigratorTest {
         FileTaskSetupDraftStore(rootDir).save(
             TaskSetupDraft(id = "good-draft", repository = "octo/r", title = "Good", updatedAtMillis = 100L),
         )
+        // A journalled step makes each draft a task that is imported (ADD-016).
+        val opsDir = File(rootDir, "operations").apply { mkdirs() }
+        File(opsDir, "create-task-good-draft.done").writeText("COMMITTED: created branch bbranch/good-draft")
         val migrator = LegacyStorageMigrator(rootDir, db, clock = { nowMillis })
 
         val first = migrator.migrate()
@@ -618,6 +621,8 @@ class LegacyStorageMigratorTest {
         FileTaskSetupDraftStore(rootDir).save(
             TaskSetupDraft(id = "repaired-draft", repository = "octo/r", title = "Repaired", updatedAtMillis = 200L),
         )
+
+        File(opsDir, "create-task-repaired-draft.done").writeText("COMMITTED: created branch bbranch/repaired-draft")
 
         val second = migrator.migrate()
         assertFalse("the second run must not be skipped", second.skippedAlreadyMigrated)
