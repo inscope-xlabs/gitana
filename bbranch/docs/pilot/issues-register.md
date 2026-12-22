@@ -46,6 +46,7 @@ condition therefore starts with a test that shows the problem.
 ### PIR-001: One task only
 `FileTaskRecordStore` writes `bbranch/task/task.txt`; `loadTask()` returns one task.
 **Closes when:** ten tasks persist across a restart.
+**Progress (2026-12-21):** P3.2 routed `BuildBranchCoordinator` through `RoomTaskTransitionBoundary` (`BuildBranchGraph`) and surfaced boundary-persisted `single_branch` tasks in `BuildBranchViewModel.homeTasks`. Verified locally by `OriginalFlowMultiTaskPersistenceTest` (10 tasks persist independently across disk-backed Room DB and ViewModel restart with intact `audit_ledger` chains). Remains `Open` until P3.2 is merged with green CI and P3.5 stops writing legacy `task.txt`.
 
 ### PIR-002: Branch before record
 `BuildBranchCoordinator.createTask` calls `createBranch` and three `writeFile`s, and saves the task only after
@@ -58,6 +59,7 @@ Drafts and published contracts persist. The provisioned task, task state, delive
 live in `TaskSetupUiState`, and loading a draft sets them to empty.
 **Closes when:** each survives a restart. Could be pulled into Phase 1 if the owner wants it sooner.
 **Progress (2026-12-16):** Workflow merge Stage 1 implemented Room schema v2 (`MIGRATION_1_2`, `record_version`, `provisioned_tasks`), `ProvisionedTaskRepository` (sole writer with optimistic concurrency), `BuildBranchGraph` database wiring, and `TaskSetupViewModel` persistence + reload re-validation. Workflow merge Stage 2 separated provisioned tasks onto `TaskScreen` / `TaskViewModel` backed solely by persisted repository records and frozen BTC 1.3 JSON, and cleaned Step 5 to a single **Provision task** action. Remains `Open` pending Stage 3, owner build, and physical-device restart verification.
+**Progress (2026-12-21):** P3.3 routed guided setup (`TaskSetupViewModel`, `TaskViewModel`, `RoomProvisionedTaskRepository`, `BuildBranchGraph`) through `TaskTransitionBoundary` via `GuidedSetupTransitionAdapter`, removed direct lifecycle DAO writes from `RoomProvisionedTaskRepository`, persisted attention records before clearing `busy`, and fixed `RoomAuditLedger` secret redaction, transactional append, and `ledgerSeq` verification. Verified locally by `GuidedSetupRestartPersistenceTest` (4 tests across draft, provision failure, full delivery/archive/branch-delete lifecycle, and contract update restarts with disk-backed Room DB, zero secret leaks, and intact hash chains) and `ProvisionedTaskRepositoryTest` (4 tests). Remains `Open` until P3.3 is merged with green CI and verified on a device.
 
 ### PIR-004: Name-only adoption
 `ContractProvisioner.createBranch`: if the branch exists, it records the step as done, then writes onto it.
@@ -108,7 +110,7 @@ The v3.1 addendum records (V31-OI-03, 8 December 2026) that the broker is not de
 ### PIR-012: State vocabularies
 `BuildBranchLifecycle`, `TaskStates` and the v3.1 task and response states.
 **Closes when:** one transition authority exists and the others are removed or are legacy import inputs only.
-**Progress (2026-12-21):** P3.1 added the canonical `bb:domain/` enums, transition tables (`TaskPhase`, `AttemptState`, `BranchState`, `DeliveryLifecycleState`, `OperationState`), `LegacyStateMapping`, and `RoomTaskTransitionBoundary` (`bb:application/`). Remains `Open` until P3.2–P3.5 switch all flows through the boundary and P6.6 removes replaced vocabularies.
+**Progress (2026-12-21):** P3.1 added the canonical `bb:domain/` enums, transition tables (`TaskPhase`, `AttemptState`, `BranchState`, `DeliveryLifecycleState`, `OperationState`), `LegacyStateMapping`, and `RoomTaskTransitionBoundary` (`bb:application/`). P3.2 routed the original single-branch flow (`BuildBranchCoordinator` / `OriginalFlowTransitionAdapter`) through `TaskTransitionBoundary` and wired it in `BuildBranchGraph` and `BuildBranchViewModel`. P3.3 routed guided setup (`GuidedSetupTransitionAdapter` / `RoomProvisionedTaskRepository` / `TaskSetupViewModel` / `TaskViewModel`) through `TaskTransitionBoundary` and fixed `RoomAuditLedger` redaction, transactional hash-chain append, and `ledgerSeq` verification. P3.4 routed the v3.1 `dossier` flow (`V31TransitionAdapter` / `V31WorkflowService` / `V31Graph` / `BuildBranchGraph`) through `TaskTransitionBoundary` with profile gates (`DEL-1`, `ATT-3`), stale-base pause/rebuild (`STA-4`), and exception-safe `OUTCOME_UNKNOWN`/`RESTART` handling on freeze failure (`LIF-4`); all three flows now route through the single boundary. Remains `Open` until P3.5 cut-over and P6.6 removes replaced vocabularies.
 
 ### PIR-013: No backup
 `allowBackup="false"`; accepted for the pilot by specification §3.3 if the owner approves v2.

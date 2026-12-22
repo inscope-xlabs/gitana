@@ -1,17 +1,10 @@
 package com.inscopexlabs.gitana.bbranch.application
 
 import androidx.room.withTransaction
-import com.inscopexlabs.gitana.bbranch.contract.Json
-import com.inscopexlabs.gitana.bbranch.contract.jsonObject
-import com.inscopexlabs.gitana.bbranch.contract.toJson
 import com.inscopexlabs.gitana.bbranch.data.database.BuildBranchDatabase
 import com.inscopexlabs.gitana.bbranch.data.database.ContractRevisionEntity
-import com.inscopexlabs.gitana.bbranch.data.database.DeliveryRecordEntity
-import com.inscopexlabs.gitana.bbranch.data.database.ExecutionAttemptEntity
 import com.inscopexlabs.gitana.bbranch.data.database.ProvisionedTaskEntity
-import com.inscopexlabs.gitana.bbranch.data.database.TaskBranchEntity
 import com.inscopexlabs.gitana.bbranch.data.database.TaskEntity
-import com.inscopexlabs.gitana.bbranch.data.database.TaskEventEntity
 import com.inscopexlabs.gitana.bbranch.delivery.ArchiveResult
 import com.inscopexlabs.gitana.bbranch.delivery.Attestation
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchAuditEvent
@@ -126,14 +119,18 @@ fun derivePilotPhase(
         return PilotTaskPhase.COMPLETE
     }
     if (commitSha.isNotBlank() ||
-        deliveryText.isNotBlank() ||
+        taskState.delivery == DeliveryState.DELIVERED ||
+        taskState.patchStatus == PatchDeliveryStatus.PATCH_COMMITTED
+    ) {
+        return PilotTaskPhase.DELIVERING
+    }
+    if (deliveryText.isNotBlank() ||
         patchText.isNotBlank() ||
         taskState.delivery in setOf(
             DeliveryState.PREPARING,
             DeliveryState.SUBMITTED,
             DeliveryState.CHECKS_PASSED,
             DeliveryState.CHECKS_FAILED,
-            DeliveryState.DELIVERED,
             DeliveryState.REJECTED,
         ) ||
         taskState.patchStatus != PatchDeliveryStatus.NOT_RECEIVED ||
@@ -234,11 +231,20 @@ interface ProvisionedTaskRepository {
 
 /**
  * Room-backed implementation of [ProvisionedTaskRepository].
+ *
+ * Owns payload tables (`provisioned_tasks`, `contract_revisions`) while delegating all lifecycle
+ * state mutations (`tasks`, `task_branches`, `execution_attempts`, `delivery_records`,
+ * `task_operations`, `task_events`, `audit_ledger`) exclusively to [transitionBoundary].
  */
 class RoomProvisionedTaskRepository(
     private val database: BuildBranchDatabase,
+    transitionBoundary: TaskTransitionBoundary? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) : ProvisionedTaskRepository {
+
+    private val boundary: TaskTransitionBoundary =
+        transitionBoundary ?: RoomTaskTransitionBoundary(database = database, clock = clock)
+    private val adapter = GuidedSetupTransitionAdapter(boundary)
 
     override suspend fun load(taskId: String): ProvisionedTaskRecord? {
         val task = database.taskDao().getById(taskId) ?: return null
@@ -281,60 +287,27 @@ class RoomProvisionedTaskRepository(
             )
         }
 
-        val initialPhase = derivePilotPhase(
-            provisioned = record.provisioned,
-            taskState = record.taskState,
-            commitSha = record.commitSha,
-            deliveryText = record.deliveryText,
-            patchText = record.patchText,
-            archiveVerified = record.taskState.execution == ExecutionState.COMPLETED,
-        )
-        val nextVersion: Long
         val createdAt = existingTask?.createdAtMillis ?: record.createdAtMillis.takeIf { it > 0L } ?: now
         val updatedAt = maxOf(createdAt, now)
-
-        if (existingTask == null) {
-            database.taskDao().insert(
-                TaskEntity(
-                    taskId = record.taskId,
-                    profile = PROFILE_SINGLE_BRANCH,
-                    title = record.provisioned.title,
-                    repositoryId = null,
-                    repositorySlug = record.provisioned.repository,
-                    baseSha = record.provisioned.baseCommitSha,
-                    phase = initialPhase,
-                    archived = false,
-                    createdAtMillis = createdAt,
-                    updatedAtMillis = updatedAt,
-                    recordVersion = 1L,
-                ),
-            )
-            nextVersion = 1L
-        } else {
-            val updatedRows = database.taskDao().updateIfVersionMatches(
-                taskId = record.taskId,
-                title = record.provisioned.title,
-                repositorySlug = record.provisioned.repository,
-                baseSha = record.provisioned.baseCommitSha,
-                phase = initialPhase,
-                archived = existingTask.archived,
-                updatedAtMillis = updatedAt,
-                expectedRecordVersion = existingTask.recordVersion,
-            )
-            if (updatedRows != 1) {
-                val actual = database.taskDao().getById(record.taskId)?.recordVersion
-                throw StaleRecordVersionException(record.taskId, existingTask.recordVersion, actual)
-            }
-            nextVersion = existingTask.recordVersion + 1L
-        }
-
-        val saved = record.copy(
-            recordVersion = nextVersion,
-            phase = initialPhase,
+        val activeRevisionNumber = computeContractRevisionNumber(record)
+        val phaseSnapshot = adapter.ensureProvisionedInBoundary(
+            record = record,
+            activeContractRevision = activeRevisionNumber,
+            eventKind = eventKind,
+            eventDetail = eventDetail,
+        )
+        persistContractRevisionIfNeeded(
+            record = record,
             createdAtMillis = createdAt,
             updatedAtMillis = updatedAt,
         )
-        persistChildRows(saved, createdAt, updatedAt, eventKind, eventDetail)
+        val saved = record.copy(
+            recordVersion = phaseSnapshot.recordVersion,
+            phase = phaseSnapshot.phase.wireName,
+            createdAtMillis = createdAt,
+            updatedAtMillis = updatedAt,
+        )
+        persistProvisionedPayload(saved, updatedAt)
         saved
     }
 
@@ -354,52 +327,36 @@ class RoomProvisionedTaskRepository(
             ?: throw IllegalStateException("Provisioned task '$taskId' has no provisioned_tasks row.")
 
         val currentRecord = currentProvisioned.toRecord(currentTask)
-        val candidate = transform(currentRecord)
+        val candidate = transform(currentRecord).copy(taskId = taskId)
         val now = maxOf(clock(), currentTask.updatedAtMillis)
-        val nextPhase = candidate.phase.takeIf { it == PilotTaskPhase.ABORTED }
-            ?: derivePilotPhase(
-                provisioned = candidate.provisioned,
-                taskState = candidate.taskState,
-                commitSha = candidate.commitSha,
-                deliveryText = candidate.deliveryText,
-                patchText = candidate.patchText,
-                archiveVerified = candidate.taskState.execution == ExecutionState.COMPLETED ||
-                    candidate.taskState.patchStatus == PatchDeliveryStatus.ARTIFACTS_VERIFIED,
-                aborted = candidate.phase == PilotTaskPhase.ABORTED,
-            )
-
-        val updatedRows = database.taskDao().updateIfVersionMatches(
-            taskId = taskId,
-            title = candidate.provisioned.title,
-            repositorySlug = candidate.provisioned.repository,
-            baseSha = candidate.provisioned.baseCommitSha,
-            phase = nextPhase,
-            archived = currentTask.archived,
-            updatedAtMillis = now,
+        val activeRevisionNumber = computeContractRevisionNumber(candidate)
+        val phaseSnapshot = adapter.applyUpdateTransitions(
+            previous = currentRecord,
+            candidate = candidate,
             expectedRecordVersion = expectedRecordVersion,
+            activeContractRevision = activeRevisionNumber,
+            eventKind = eventKind,
+            eventDetail = eventDetail,
         )
-        if (updatedRows != 1) {
-            val actual = database.taskDao().getById(taskId)?.recordVersion
-            throw StaleRecordVersionException(taskId, expectedRecordVersion, actual)
-        }
-
-        val updatedRecord = candidate.copy(
-            taskId = taskId,
-            recordVersion = expectedRecordVersion + 1L,
-            phase = nextPhase,
+        persistContractRevisionIfNeeded(
+            record = candidate,
             createdAtMillis = currentTask.createdAtMillis,
             updatedAtMillis = now,
         )
-        persistChildRows(updatedRecord, currentTask.createdAtMillis, now, eventKind, eventDetail)
+        val updatedRecord = candidate.copy(
+            taskId = taskId,
+            recordVersion = phaseSnapshot.recordVersion,
+            phase = phaseSnapshot.phase.wireName,
+            createdAtMillis = currentTask.createdAtMillis,
+            updatedAtMillis = now,
+        )
+        persistProvisionedPayload(updatedRecord, now)
         updatedRecord
     }
 
-    private suspend fun persistChildRows(
+    private suspend fun persistProvisionedPayload(
         record: ProvisionedTaskRecord,
-        createdAtMillis: Long,
         updatedAtMillis: Long,
-        eventKind: String,
-        eventDetail: String,
     ) {
         val provisioned = record.provisioned
         val (archiveLocation, archiveManifestJson) = ProvisionedTaskCodecs.encodeArchive(record.archive)
@@ -441,35 +398,34 @@ class RoomProvisionedTaskRepository(
                 updatedAtMillis = updatedAtMillis,
             ),
         )
+    }
 
-        database.taskBranchDao().upsert(
-            TaskBranchEntity(
-                taskId = record.taskId,
-                role = "task",
-                repositoryId = null,
-                repositorySlug = provisioned.repository,
-                fullName = provisioned.branch,
-                baseSha = provisioned.baseCommitSha,
-                observedHead = provisioned.branchHeadSha,
-                observedAtMillis = updatedAtMillis,
-                ownershipState = if (record.taskState.repository == RepositoryState.BRANCH_DELETED) {
-                    "DELETED"
-                } else {
-                    "OWNED"
-                },
-            ),
-        )
+    private suspend fun computeContractRevisionNumber(record: ProvisionedTaskRecord): Int {
+        val existingRevisions = database.contractRevisionDao().listByTask(record.taskId)
+        val matchingRevision = existingRevisions.firstOrNull { it.digest == record.provisioned.contractDigest }
+        val frozenJson = record.frozenContractJson
+        return if (!frozenJson.isNullOrBlank() && matchingRevision == null) {
+            (existingRevisions.maxOfOrNull { it.revision } ?: 0) + 1
+        } else {
+            matchingRevision?.revision ?: (existingRevisions.maxOfOrNull { it.revision } ?: 1)
+        }
+    }
 
+    private suspend fun persistContractRevisionIfNeeded(
+        record: ProvisionedTaskRecord,
+        createdAtMillis: Long,
+        updatedAtMillis: Long,
+    ): Int {
         val frozenJson = record.frozenContractJson
         val existingRevisions = database.contractRevisionDao().listByTask(record.taskId)
-        val matchingRevision = existingRevisions.firstOrNull { it.digest == provisioned.contractDigest }
-        val activeRevisionNumber = if (!frozenJson.isNullOrBlank() && matchingRevision == null) {
+        val matchingRevision = existingRevisions.firstOrNull { it.digest == record.provisioned.contractDigest }
+        return if (!frozenJson.isNullOrBlank() && matchingRevision == null) {
             val nextRevision = (existingRevisions.maxOfOrNull { it.revision } ?: 0) + 1
             database.contractRevisionDao().insert(
                 ContractRevisionEntity(
                     taskId = record.taskId,
                     revision = nextRevision,
-                    digest = provisioned.contractDigest,
+                    digest = record.provisioned.contractDigest,
                     canonicalBytes = frozenJson.toByteArray(Charsets.UTF_8),
                     frozen = ProvisionedTaskCodecs.isFrozenContract(frozenJson),
                     wireVersion = ProvisionedTaskCodecs.extractContractWireVersion(frozenJson),
@@ -480,98 +436,6 @@ class RoomProvisionedTaskRepository(
         } else {
             matchingRevision?.revision ?: (existingRevisions.maxOfOrNull { it.revision } ?: 1)
         }
-
-        val attemptState = mapAttemptState(provisioned.state, record.taskState)
-        val existingAttempt = database.executionAttemptDao().get(record.taskId, provisioned.executionId)
-        if (existingAttempt == null) {
-            database.executionAttemptDao().insert(
-                ExecutionAttemptEntity(
-                    taskId = record.taskId,
-                    attemptId = provisioned.executionId,
-                    attemptNumber = 1,
-                    state = attemptState,
-                    contractRevision = activeRevisionNumber,
-                    contractDigest = provisioned.contractDigest,
-                    issueBaseSha = provisioned.baseCommitSha,
-                    assuranceLevel = "W3",
-                    createdAtMillis = createdAtMillis,
-                    updatedAtMillis = updatedAtMillis,
-                ),
-            )
-        } else if (existingAttempt.state != attemptState ||
-            existingAttempt.contractRevision != activeRevisionNumber ||
-            existingAttempt.contractDigest != provisioned.contractDigest
-        ) {
-            database.executionAttemptDao().update(
-                existingAttempt.copy(
-                    state = attemptState,
-                    contractRevision = activeRevisionNumber,
-                    contractDigest = provisioned.contractDigest,
-                    updatedAtMillis = updatedAtMillis,
-                ),
-            )
-        }
-
-        if (record.commitSha.isNotBlank()) {
-            val deliveryId = "commit-${record.commitSha.take(12)}"
-            val existingDeliveries = database.deliveryRecordDao().listByTask(record.taskId)
-            val deliveryState = if (record.phase == PilotTaskPhase.COMPLETE) "DELIVERED" else "IN_PROGRESS"
-            val matched = existingDeliveries.firstOrNull { it.deliveryId == deliveryId }
-            if (matched == null) {
-                database.deliveryRecordDao().insert(
-                    DeliveryRecordEntity(
-                        taskId = record.taskId,
-                        deliveryId = deliveryId,
-                        mode = record.attestation?.transport ?: record.selectedTransport ?: "single_branch",
-                        target = provisioned.branch,
-                        deliveryBaseSha = provisioned.baseCommitSha,
-                        commitSha = record.commitSha,
-                        pullRequestNumber = null,
-                        state = deliveryState,
-                        createdAtMillis = updatedAtMillis,
-                        updatedAtMillis = updatedAtMillis,
-                    ),
-                )
-            } else if (matched.state != deliveryState) {
-                database.deliveryRecordDao().update(
-                    matched.copy(state = deliveryState, updatedAtMillis = updatedAtMillis),
-                )
-            }
-        }
-
-        database.taskEventDao().insert(
-            TaskEventEntity(
-                taskId = record.taskId,
-                kind = eventKind,
-                payloadJson = Json.write(
-                    jsonObject(
-                        "record_version" to record.recordVersion.toJson(),
-                        "phase" to record.phase.toJson(),
-                        "detail" to eventDetail.toJson(),
-                    ),
-                ),
-                recordedAtMillis = updatedAtMillis,
-            ),
-        )
-    }
-
-    private fun mapAttemptState(
-        provisioningState: ProvisioningState,
-        taskState: TaskState,
-    ): String = when {
-        taskState.execution == ExecutionState.COMPLETED ||
-            taskState.patchStatus == PatchDeliveryStatus.ARTIFACTS_VERIFIED -> "SIGNED_OFF"
-        taskState.delivery == DeliveryState.CHECKS_PASSED ||
-            taskState.patchStatus == PatchDeliveryStatus.PATCH_READY_FOR_REVIEW -> "VALIDATED"
-        taskState.delivery == DeliveryState.DELIVERED ||
-            taskState.patchStatus == PatchDeliveryStatus.PATCH_COMMITTED -> "VALIDATED"
-        taskState.delivery == DeliveryState.CHECKS_FAILED ||
-            taskState.patchStatus == PatchDeliveryStatus.PATCH_REJECTED -> "REJECTED"
-        provisioningState == ProvisioningState.SUBMITTED -> "ISSUED"
-        provisioningState == ProvisioningState.ACCEPTED ||
-            provisioningState == ProvisioningState.RUNNING -> "IN_PROGRESS"
-        provisioningState == ProvisioningState.FAILED -> "FAILED"
-        else -> "OPEN"
     }
 
     private fun ProvisionedTaskEntity.toRecord(task: TaskEntity): ProvisionedTaskRecord =
@@ -623,23 +487,21 @@ class RoomProvisionedTaskRepository(
             createdAtMillis = task.createdAtMillis,
             updatedAtMillis = updatedAtMillis,
         )
-
-    private companion object {
-        const val PROFILE_SINGLE_BRANCH: String = "single_branch"
-    }
 }
 
 /**
  * Pure in-memory implementation of [ProvisionedTaskRepository] preserving identical
- * optimistic-concurrency and phase derivation semantics for unit tests.
+ * optimistic-concurrency, contract-revision, and transition-boundary semantics for unit tests.
  */
 class InMemoryProvisionedTaskRepository(
+    private val transitionBoundary: TaskTransitionBoundary? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) : ProvisionedTaskRepository {
 
     private val mutex = Mutex()
     private val records = linkedMapOf<String, ProvisionedTaskRecord>()
     private val revisions = linkedMapOf<String, MutableList<ContractRevisionRecord>>()
+    private val adapter = transitionBoundary?.let(::GuidedSetupTransitionAdapter)
 
     override suspend fun load(taskId: String): ProvisionedTaskRecord? = mutex.withLock {
         records[taskId]
@@ -663,23 +525,38 @@ class InMemoryProvisionedTaskRepository(
             throw StaleRecordVersionException(record.taskId, 0L, existing.recordVersion)
         }
         val now = clock()
-        val phase = derivePilotPhase(
-            provisioned = record.provisioned,
-            taskState = record.taskState,
-            commitSha = record.commitSha,
-            deliveryText = record.deliveryText,
-            patchText = record.patchText,
-            archiveVerified = record.taskState.execution == ExecutionState.COMPLETED,
-        )
         val createdAt = record.createdAtMillis.takeIf { it > 0L } ?: now
-        val created = record.copy(
-            recordVersion = 1L,
-            phase = phase,
-            createdAtMillis = createdAt,
-            updatedAtMillis = now,
-        )
+        val activeRevision = recordRevisionIfNeeded(record, createdAt)
+        val created = if (adapter != null) {
+            val phaseSnapshot = adapter.ensureProvisionedInBoundary(
+                record = record,
+                activeContractRevision = activeRevision,
+                eventKind = eventKind,
+                eventDetail = eventDetail,
+            )
+            record.copy(
+                recordVersion = phaseSnapshot.recordVersion,
+                phase = phaseSnapshot.phase.wireName,
+                createdAtMillis = createdAt,
+                updatedAtMillis = now,
+            )
+        } else {
+            val phase = derivePilotPhase(
+                provisioned = record.provisioned,
+                taskState = record.taskState,
+                commitSha = record.commitSha,
+                deliveryText = record.deliveryText,
+                patchText = record.patchText,
+                archiveVerified = record.taskState.execution == ExecutionState.COMPLETED,
+            )
+            record.copy(
+                recordVersion = 1L,
+                phase = phase,
+                createdAtMillis = createdAt,
+                updatedAtMillis = now,
+            )
+        }
         records[record.taskId] = created
-        recordRevisionIfNeeded(created, createdAt)
         created
     }
 
@@ -695,48 +572,69 @@ class InMemoryProvisionedTaskRepository(
         if (current.recordVersion != expectedRecordVersion) {
             throw StaleRecordVersionException(taskId, expectedRecordVersion, current.recordVersion)
         }
-        val candidate = transform(current)
+        val candidate = transform(current).copy(taskId = taskId)
         val now = maxOf(clock(), current.updatedAtMillis)
-        val nextPhase = candidate.phase.takeIf { it == PilotTaskPhase.ABORTED }
-            ?: derivePilotPhase(
-                provisioned = candidate.provisioned,
-                taskState = candidate.taskState,
-                commitSha = candidate.commitSha,
-                deliveryText = candidate.deliveryText,
-                patchText = candidate.patchText,
-                archiveVerified = candidate.taskState.execution == ExecutionState.COMPLETED ||
-                    candidate.taskState.patchStatus == PatchDeliveryStatus.ARTIFACTS_VERIFIED,
-                aborted = candidate.phase == PilotTaskPhase.ABORTED,
+        val activeRevision = recordRevisionIfNeeded(candidate, now)
+        val updated = if (adapter != null) {
+            val phaseSnapshot = adapter.applyUpdateTransitions(
+                previous = current,
+                candidate = candidate,
+                expectedRecordVersion = expectedRecordVersion,
+                activeContractRevision = activeRevision,
+                eventKind = eventKind,
+                eventDetail = eventDetail,
             )
-        val updated = candidate.copy(
-            taskId = taskId,
-            recordVersion = expectedRecordVersion + 1L,
-            phase = nextPhase,
-            createdAtMillis = current.createdAtMillis,
-            updatedAtMillis = now,
-        )
+            candidate.copy(
+                taskId = taskId,
+                recordVersion = phaseSnapshot.recordVersion,
+                phase = phaseSnapshot.phase.wireName,
+                createdAtMillis = current.createdAtMillis,
+                updatedAtMillis = now,
+            )
+        } else {
+            val nextPhase = candidate.phase.takeIf { it == PilotTaskPhase.ABORTED }
+                ?: derivePilotPhase(
+                    provisioned = candidate.provisioned,
+                    taskState = candidate.taskState,
+                    commitSha = candidate.commitSha,
+                    deliveryText = candidate.deliveryText,
+                    patchText = candidate.patchText,
+                    archiveVerified = candidate.taskState.execution == ExecutionState.COMPLETED ||
+                        candidate.taskState.patchStatus == PatchDeliveryStatus.ARTIFACTS_VERIFIED,
+                    aborted = candidate.phase == PilotTaskPhase.ABORTED,
+                )
+            candidate.copy(
+                taskId = taskId,
+                recordVersion = expectedRecordVersion + 1L,
+                phase = nextPhase,
+                createdAtMillis = current.createdAtMillis,
+                updatedAtMillis = now,
+            )
+        }
         records[taskId] = updated
-        recordRevisionIfNeeded(updated, now)
         updated
     }
 
     private fun recordRevisionIfNeeded(
         record: ProvisionedTaskRecord,
         timestampMillis: Long,
-    ) {
-        val frozenJson = record.frozenContractJson?.takeIf { it.isNotBlank() } ?: return
-        val digest = record.provisioned.contractDigest
+    ): Int {
         val list = revisions.getOrPut(record.taskId) { mutableListOf() }
-        if (list.any { it.digest == digest }) return
-        val nextRevision = (list.maxOfOrNull { it.revision } ?: 0) + 1
-        list += ContractRevisionRecord(
-            taskId = record.taskId,
-            revision = nextRevision,
-            digest = digest,
-            contractJson = frozenJson,
-            frozen = ProvisionedTaskCodecs.isFrozenContract(frozenJson),
-            wireVersion = ProvisionedTaskCodecs.extractContractWireVersion(frozenJson),
-            createdAtMillis = timestampMillis,
-        )
+        val matching = list.firstOrNull { it.digest == record.provisioned.contractDigest }
+        val frozenJson = record.frozenContractJson?.takeIf { it.isNotBlank() }
+        if (frozenJson != null && matching == null) {
+            val nextRevision = (list.maxOfOrNull { it.revision } ?: 0) + 1
+            list += ContractRevisionRecord(
+                taskId = record.taskId,
+                revision = nextRevision,
+                digest = record.provisioned.contractDigest,
+                contractJson = frozenJson,
+                frozen = ProvisionedTaskCodecs.isFrozenContract(frozenJson),
+                wireVersion = ProvisionedTaskCodecs.extractContractWireVersion(frozenJson),
+                createdAtMillis = timestampMillis,
+            )
+            return nextRevision
+        }
+        return matching?.revision ?: (list.maxOfOrNull { it.revision } ?: 1)
     }
 }

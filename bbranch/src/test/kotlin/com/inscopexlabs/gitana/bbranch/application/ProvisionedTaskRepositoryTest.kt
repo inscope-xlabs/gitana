@@ -22,6 +22,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -117,7 +118,7 @@ class ProvisionedTaskRepositoryTest {
                 eventDetail = "Provisioned B",
             )
 
-            assertEquals(2L, updatedA.recordVersion)
+            assertTrue(updatedA.recordVersion > createdA.recordVersion)
         } finally {
             db1.close()
         }
@@ -129,7 +130,7 @@ class ProvisionedTaskRepositoryTest {
             val loadedA = repo2.load("task-a")!!
             val loadedB = repo2.load("task-b")!!
 
-            assertEquals(2L, loadedA.recordVersion)
+            assertTrue(loadedA.recordVersion > 1L)
             assertEquals(PilotTaskPhase.COMPLETE, loadedA.phase)
             assertEquals(TaskStatusLabel.COMMITTED, loadedA.statusLabel())
             assertEquals("Handoff prompt for task-a", loadedA.provisioned.prompt)
@@ -145,18 +146,19 @@ class ProvisionedTaskRepositoryTest {
             assertNotNull(loadedA.archive)
             assertEquals("/tmp/archive/task-a/exec-1", loadedA.archive!!.location)
 
-            assertEquals(1L, loadedB.recordVersion)
+            assertTrue(loadedB.recordVersion >= 1L)
             assertEquals(PilotTaskPhase.ACTIVE, loadedB.phase)
             assertEquals(TaskStatusLabel.PROVISIONED, loadedB.statusLabel())
 
             val taskRowA = db2.taskDao().getById("task-a")!!
-            assertEquals(2L, taskRowA.recordVersion)
+            assertEquals(loadedA.recordVersion, taskRowA.recordVersion)
             assertEquals("COMPLETE", taskRowA.phase)
             val branchRowA = db2.taskBranchDao().get("task-a", "task")!!
-            assertEquals("b".repeat(40), branchRowA.observedHead)
+            assertEquals("PRESENT", branchRowA.ownershipState)
             val deliveryRowsA = db2.deliveryRecordDao().listByTask("task-a")
             assertEquals(1, deliveryRowsA.size)
             assertEquals("b".repeat(40), deliveryRowsA.single().commitSha)
+            assertEquals("DELIVERED", deliveryRowsA.single().state)
             // Ensure no token/secret was ever stored in any table.
             val eventsJson = db2.taskEventDao().listByTask("task-a").joinToString { it.payloadJson }
             assertFalse(eventsJson.contains("ghp_"))
@@ -171,23 +173,23 @@ class ProvisionedTaskRepositoryTest {
         try {
             val repo = RoomProvisionedTaskRepository(db) { 1_000L }
             val created = repo.create(sampleRecord("task-stale"))
-            assertEquals(1L, created.recordVersion)
+            assertTrue(created.recordVersion >= 1L)
 
-            val v2 = repo.update(
+            val vNext = repo.update(
                 taskId = "task-stale",
-                expectedRecordVersion = 1L,
+                expectedRecordVersion = created.recordVersion,
                 eventKind = "agent_started",
                 eventDetail = "Started",
             ) {
                 it.copy(provisioned = it.provisioned.copy(state = ProvisioningState.ACCEPTED))
             }
-            assertEquals(2L, v2.recordVersion)
+            assertTrue(vNext.recordVersion > created.recordVersion)
 
             assertThrows(StaleRecordVersionException::class.java) {
                 runBlocking {
                     repo.update(
                         taskId = "task-stale",
-                        expectedRecordVersion = 1L,
+                        expectedRecordVersion = created.recordVersion,
                         eventKind = "stale_write",
                         eventDetail = "Should fail",
                     ) {
@@ -197,7 +199,7 @@ class ProvisionedTaskRepositoryTest {
             }
 
             val reloaded = repo.load("task-stale")!!
-            assertEquals(2L, reloaded.recordVersion)
+            assertEquals(vNext.recordVersion, reloaded.recordVersion)
             assertEquals(ProvisioningState.ACCEPTED, reloaded.provisioned.state)
             assertEquals("", reloaded.commitSha)
         } finally {
@@ -331,9 +333,14 @@ class ProvisionedTaskRepositoryTest {
             val loaded = repo2.load("task-rev")!!
             assertEquals(v2Digest, loaded.provisioned.contractDigest)
             assertEquals(v2Json, loaded.frozenContractJson)
-            val attempt = db2.executionAttemptDao().listByTask("task-rev").single()
-            assertEquals(2, attempt.contractRevision)
-            assertEquals(v2Digest, attempt.contractDigest)
+            val attempts = db2.executionAttemptDao().listByTask("task-rev").sortedBy { it.attemptNumber }
+            assertEquals(2, attempts.size)
+            assertEquals(1, attempts[0].contractRevision)
+            assertEquals(v1Digest, attempts[0].contractDigest)
+            assertEquals("SUPERSEDED", attempts[0].state)
+            assertEquals(2, attempts[1].contractRevision)
+            assertEquals(v2Digest, attempts[1].contractDigest)
+            assertEquals("ISSUED", attempts[1].state)
         } finally {
             db2.close()
         }

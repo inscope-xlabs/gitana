@@ -3,10 +3,12 @@ package com.inscopexlabs.gitana.bbranch.setup
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.inscopexlabs.gitana.bbranch.application.GuidedSetupTransitionAdapter
 import com.inscopexlabs.gitana.bbranch.application.PilotTaskPhase
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
+import com.inscopexlabs.gitana.bbranch.application.TaskTransitionBoundary
 import com.inscopexlabs.gitana.bbranch.application.deriveStatusLabel
 import com.inscopexlabs.gitana.bbranch.contract.Btc13Mapper
 import com.inscopexlabs.gitana.bbranch.contract.BuildBranchContract
@@ -204,7 +206,11 @@ class TaskSetupViewModel(
     private val operationJournal: OperationJournal? = null,
     private val clipboard: BuildBranchClipboard? = null,
     private val ledger: AuditLedger = NoOpAuditLedger,
+    transitionBoundary: TaskTransitionBoundary? = null,
 ) : ViewModel() {
+
+    private val transitionAdapter: GuidedSetupTransitionAdapter? =
+        transitionBoundary?.let(::GuidedSetupTransitionAdapter)
 
     private val _state = MutableStateFlow(TaskSetupUiState())
 
@@ -964,6 +970,27 @@ class TaskSetupViewModel(
                 frozenJsonOverride = published.contractJson,
             )
 
+            val provisionOpId = "provision-${published.taskId}-${contract.task.executionId}"
+            val creatorSubject = runCatching {
+                Json.parse(published.contractJson).asObject()?.obj("contract")?.string("created_by")
+            }.getOrNull().orEmpty().ifBlank { _state.value.uploadedBy.ifBlank { "operator" } }
+            runCatching {
+                transitionAdapter?.beginProvisioning(
+                    taskId = published.taskId,
+                    title = published.title,
+                    repositorySlug = published.repository,
+                    baseSha = frozenBaseSha,
+                    operationId = provisionOpId,
+                    operatorSubject = creatorSubject,
+                )
+                transitionAdapter?.onContractFrozen(
+                    taskId = published.taskId,
+                    contractRevision = 1,
+                    contractDigest = published.digest,
+                    operatorSubject = creatorSubject,
+                )
+            }
+
             val inputs = _state.value.draft.inputs.associate { input -> input.path to input.content }
             runCatching { worker.provision(frozenContract, inputs) }
                 .onSuccess { task ->
@@ -1011,11 +1038,19 @@ class TaskSetupViewModel(
                     recompute()
                 }
                 .onFailure { failure ->
-                    _state.value = _state.value.copy(busy = false)
+                    val detail = (failure::class.simpleName + ": " + failure.message).take(MAX_AUDIT_DETAIL)
+                    runCatching {
+                        transitionAdapter?.onProvisionFailed(
+                            taskId = published.taskId,
+                            operationId = provisionOpId,
+                            reason = detail,
+                        )
+                    }
                     audit(
                         LedgerCategory.NOTIFICATION, "provision_failed", "The task branch could not be provisioned",
-                        detail = (failure::class.simpleName + ": " + failure.message).take(MAX_AUDIT_DETAIL),
+                        detail = detail,
                     )
+                    _state.value = _state.value.copy(busy = false)
                     reportProviderFailure(
                         fallbackCode = "TASK_NOT_PROVISIONED",
                         fallbackPrefix = "The task branch could not be provisioned: ",

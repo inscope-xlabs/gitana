@@ -1,5 +1,6 @@
 package com.inscopexlabs.gitana.bbranch.di
 
+import com.inscopexlabs.gitana.bbranch.application.TaskTransitionBoundary
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
 import com.inscopexlabs.gitana.bbranch.v31.delivery.AcceptanceCheckRunner
@@ -76,6 +77,7 @@ class V31Graph(
     journal: OperationJournal,
     rootDirectory: File,
     adapters: V31Adapters = V31Adapters(),
+    val transitionBoundary: TaskTransitionBoundary? = null,
 ) {
 
     /** The append-only, hash-chained store of the trusted records. */
@@ -186,6 +188,7 @@ class V31Graph(
         operatorVerifier = adapters.operatorVerifier,
         operatorAdministration = adapters.operatorDirectory as? OperatorAdministration,
         acceptanceRunner = adapters.acceptanceRunner,
+        transitionBoundary = transitionBoundary,
     )
 
     /**

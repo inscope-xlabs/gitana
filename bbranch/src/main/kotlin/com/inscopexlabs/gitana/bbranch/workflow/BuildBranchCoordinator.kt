@@ -1,5 +1,8 @@
 package com.inscopexlabs.gitana.bbranch.workflow
 
+import com.inscopexlabs.gitana.bbranch.application.InMemoryTaskTransitionBoundary
+import com.inscopexlabs.gitana.bbranch.application.TaskLifecycleSnapshot
+import com.inscopexlabs.gitana.bbranch.application.TaskTransitionBoundary
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubFileEntry
 import com.inscopexlabs.gitana.bbranch.github.GitHubProviderException
@@ -85,7 +88,10 @@ class BuildBranchCoordinator(
     private val journal: OperationJournal = InMemoryOperationJournal(),
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val newCorrelationId: () -> String = { UUID.randomUUID().toString().take(8) },
+    private val transitionBoundary: TaskTransitionBoundary = InMemoryTaskTransitionBoundary(clock = clock),
 ) {
+
+    private val lifecycle = OriginalFlowTransitionAdapter(boundary = transitionBoundary)
 
     /**
      * Provisions the task branch and writes the task files, then reads them back.
@@ -125,54 +131,84 @@ class BuildBranchCoordinator(
                         recordedAtMillis = clock(),
                     ),
                 )
-                gitHub.createBranch(repository, branch, repositoryInfo.headSha)
-
-                val task = BuildBranchTask(
+                lifecycle.beginCreateTask(
                     taskId = taskId,
-                    executionId = identity.newExecutionId(taskId),
                     repository = repository,
-                    branch = branch,
                     title = title.trim(),
-                    objective = objective.trim(),
-                    outputFileName = outputFileName.trim(),
-                    baseCommitSha = repositoryInfo.headSha,
-                    lifecycle = BuildBranchLifecycle.CREATING,
-                    repositoryState = RepositoryState.BRANCH_CREATED,
-                    deliveryState = DeliveryState.PENDING,
-                    contractDigest = "",
-                    createdAtMillis = clock(),
+                    baseSha = repositoryInfo.headSha,
+                    operationId = operationId,
+                    correlationId = correlationId,
                 )
+                val task = try {
+                    gitHub.createBranch(repository, branch, repositoryInfo.headSha)
 
-                val contract = promptBuilder.buildTaskContract(task)
-                gitHub.writeFile(repository, branch, task.contractPath, contract)
-                gitHub.writeFile(repository, branch, task.instructionPath, promptBuilder.buildTaskInstructions(task))
-                gitHub.writeFile(repository, branch, placeholderPath(task), "")
-
-                val branchExists = gitHub.branchExists(repository, branch)
-                val written = gitHub.listFiles(repository, branch, task.taskDirectory).map { it.path }.toSet()
-                val contractWritten = written.contains(task.contractPath)
-                val instructionsWritten = written.contains(task.instructionPath)
-                if (!branchExists || !contractWritten || !instructionsWritten) {
-                    throw BuildBranchException(
-                        BuildBranchFailure.providerError(
-                            operation,
-                            "The task branch was created but the task files could not be read back.",
-                            correlationId,
-                            retryable = false,
-                        ),
+                    val draftTask = BuildBranchTask(
+                        taskId = taskId,
+                        executionId = identity.newExecutionId(taskId),
+                        repository = repository,
+                        branch = branch,
+                        title = title.trim(),
+                        objective = objective.trim(),
+                        outputFileName = outputFileName.trim(),
+                        baseCommitSha = repositoryInfo.headSha,
+                        lifecycle = BuildBranchLifecycle.CREATING,
+                        repositoryState = RepositoryState.BRANCH_CREATED,
+                        deliveryState = DeliveryState.PENDING,
+                        contractDigest = "",
+                        createdAtMillis = clock(),
                     )
+
+                    val contract = promptBuilder.buildTaskContract(draftTask)
+                    gitHub.writeFile(repository, branch, draftTask.contractPath, contract)
+                    gitHub.writeFile(repository, branch, draftTask.instructionPath, promptBuilder.buildTaskInstructions(draftTask))
+                    gitHub.writeFile(repository, branch, placeholderPath(draftTask), "")
+
+                    val branchExists = gitHub.branchExists(repository, branch)
+                    val written = gitHub.listFiles(repository, branch, draftTask.taskDirectory).map { it.path }.toSet()
+                    val contractWritten = written.contains(draftTask.contractPath)
+                    val instructionsWritten = written.contains(draftTask.instructionPath)
+                    if (!branchExists || !contractWritten || !instructionsWritten) {
+                        throw BuildBranchException(
+                            BuildBranchFailure.providerError(
+                                operation,
+                                "The task branch was created but the task files could not be read back.",
+                                correlationId,
+                                retryable = false,
+                            ),
+                        )
+                    }
+
+                    val digest = promptBuilder.digestOf(contract)
+                    lifecycle.completeCreateTask(
+                        taskId = taskId,
+                        repository = repository,
+                        branch = branch,
+                        baseSha = repositoryInfo.headSha,
+                        contractDigest = digest,
+                        operationId = operationId,
+                        correlationId = correlationId,
+                    )
+                    draftTask.copy(
+                        lifecycle = BuildBranchLifecycle.READY_FOR_AGENT,
+                        contractDigest = digest,
+                    )
+                } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                    throw cancellation
+                } catch (failure: Throwable) {
+                    lifecycle.recordCreateTaskFailure(
+                        taskId = taskId,
+                        operationId = operationId,
+                        reason = failure.message ?: "Provisioning did not complete.",
+                    )
+                    throw failure
                 }
 
-                val created = task.copy(
-                    lifecycle = BuildBranchLifecycle.READY_FOR_AGENT,
-                    contractDigest = promptBuilder.digestOf(contract),
-                )
-                records.saveTask(created)
+                records.saveTask(task)
                 journal.record(
                     operationId,
                     "COMMITTED: created branch $branch from ${repositoryInfo.headSha} for $taskId",
                 )
-                created
+                task
             }
         }.recoverCatching { throwable -> throw toFailure(throwable, operation, correlationId) }
     }
@@ -212,6 +248,7 @@ class BuildBranchCoordinator(
                 val updated = if (accepted.isEmpty()) {
                     task.copy(lifecycle = BuildBranchLifecycle.WAITING_FOR_AGENT)
                 } else {
+                    lifecycle.onOutputsDiscovered(task, accepted, correlationId)
                     task.copy(lifecycle = BuildBranchLifecycle.OUTPUT_AVAILABLE)
                 }
                 OutputDiscovery(updated, accepted, rejected)
@@ -262,6 +299,7 @@ class BuildBranchCoordinator(
                 }
                 val fileName = output.path.substring(output.path.lastIndexOf('/') + 1)
                 val artifact = artifacts.save(task.taskId, task.executionId, fileName, bytes)
+                lifecycle.onOutputCollected(task, artifact, correlationId)
                 val updated = task.copy(
                     lifecycle = BuildBranchLifecycle.COLLECTED,
                     deliveryState = DeliveryState.DELIVERED,
@@ -295,17 +333,28 @@ class BuildBranchCoordinator(
         }
         return runCatchingCancellable {
             withContext(dispatcher) {
-                gitHub.deleteBranch(task.repository, task.branch)
-                val stillExists = gitHub.branchExists(task.repository, task.branch)
-                if (stillExists) {
-                    throw BuildBranchException(
-                        BuildBranchFailure.providerError(
-                            operation,
-                            "The branch was not deleted and still exists on the provider.",
-                            correlationId,
-                        ),
+                try {
+                    gitHub.deleteBranch(task.repository, task.branch)
+                    val stillExists = gitHub.branchExists(task.repository, task.branch)
+                    if (stillExists) {
+                        throw BuildBranchException(
+                            BuildBranchFailure.providerError(
+                                operation,
+                                "The branch was not deleted and still exists on the provider.",
+                                correlationId,
+                            ),
+                        )
+                    }
+                } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                    throw cancellation
+                } catch (failure: Throwable) {
+                    lifecycle.onBranchDeleteFailed(
+                        task,
+                        failure.message ?: "The branch could not be deleted.",
                     )
+                    throw failure
                 }
+                lifecycle.onBranchDeleted(task, correlationId)
                 val completed = task.copy(
                     lifecycle = BuildBranchLifecycle.COMPLETE,
                     repositoryState = RepositoryState.BRANCH_DELETED,
@@ -332,14 +381,29 @@ class BuildBranchCoordinator(
         return runCatchingCancellable {
             withContext(dispatcher) {
                 val stored = records.loadTask() ?: return@withContext null
-                recovery.reconcile(stored).getOrElse { failure ->
+                val reconciled = recovery.reconcile(stored).getOrElse { failure ->
                     val code = (failure as? BuildBranchException)?.failure?.code
-                    if (code == BuildBranchErrorCode.BRANCH_MISSING) throw failure
+                    if (code == BuildBranchErrorCode.BRANCH_MISSING) {
+                        lifecycle.onReconcileMissingBranch(stored, delivered = false, correlationId = correlationId)
+                        throw failure
+                    }
                     stored
                 }
+                if (reconciled.repositoryState == RepositoryState.BRANCH_DELETED &&
+                    stored.repositoryState != RepositoryState.BRANCH_DELETED
+                ) {
+                    lifecycle.onReconcileMissingBranch(stored, delivered = true, correlationId = correlationId)
+                }
+                reconciled
             }
         }.recoverCatching { throwable -> throw toFailure(throwable, operation, correlationId) }
     }
+
+    /**
+     * Lists all active tasks persisted through the transition boundary (P3.2 / PIR-001).
+     */
+    suspend fun trackedTasks(): List<TaskLifecycleSnapshot> =
+        runCatchingCancellable { transitionBoundary.listActiveTasks() }.getOrDefault(emptyList())
 
     /**
      * Lists the artifacts that were collected for [taskId].

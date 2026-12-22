@@ -1,9 +1,11 @@
 package com.inscopexlabs.gitana.bbranch.ui
 
 import com.inscopexlabs.gitana.bbranch.application.InMemoryProvisionedTaskRepository
+import com.inscopexlabs.gitana.bbranch.application.InMemoryTaskTransitionBoundary
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
+import com.inscopexlabs.gitana.bbranch.domain.TaskPhase
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchRecovery
 import com.inscopexlabs.gitana.bbranch.storage.InMemoryTaskRecordStore
 import androidx.lifecycle.SavedStateHandle
@@ -74,6 +76,7 @@ class BuildBranchViewModelTest {
     }
 
     private val records = InMemoryTaskRecordStore()
+    private val transitionBoundary = InMemoryTaskTransitionBoundary(clock = { 1_000L })
 
     private class FakeSecureTokenStore : SecureTokenStore {
         var readGate: CompletableDeferred<Unit>? = null
@@ -125,6 +128,7 @@ class BuildBranchViewModelTest {
             recovery = BuildBranchRecovery(provider, UnconfinedTestDispatcher(testScheduler)),
             clock = { 1_000L },
             newCorrelationId = { "cid" },
+            transitionBoundary = transitionBoundary,
         )
         return BuildBranchViewModel(
             savedStateHandle = SavedStateHandle(),
@@ -134,6 +138,7 @@ class BuildBranchViewModelTest {
             draftStore = draftStore,
             credentialPersistence = credentialPersistence,
             provisionedTaskRepository = provisionedTaskRepository,
+            transitionBoundary = transitionBoundary,
         )
     }
 
@@ -635,5 +640,25 @@ class BuildBranchViewModelTest {
         advanceUntilIdle()
         assertEquals(1, restarted.homeTasks.value.size)
         assertEquals(HomeTaskKind.PROVISIONED, restarted.homeTasks.value.single().kind)
+    }
+
+    @Test
+    fun `multiple tasks created through the transition boundary all appear in homeTasks without duplication`() = runTest {
+        val first = newViewModel()
+        collectStates(first)
+        fillForm(first)
+        first.createTask()
+        advanceUntilIdle()
+        val firstTaskId = (first.uiState.value as BuildBranchUiState.Success).view.task.taskId
+
+        first.onTitleChanged("Second pilot task")
+        first.createTask()
+        advanceUntilIdle()
+        val secondTaskId = (first.uiState.value as BuildBranchUiState.Success).view.task.taskId
+
+        assertEquals(TaskPhase.ACTIVE, transitionBoundary.getSnapshot(firstTaskId)?.phase)
+        assertEquals(TaskPhase.ACTIVE, transitionBoundary.getSnapshot(secondTaskId)?.phase)
+        assertEquals(setOf(firstTaskId, secondTaskId), first.homeTasks.value.map { it.id }.toSet())
+        assertEquals(2, first.homeTasks.value.size)
     }
 }

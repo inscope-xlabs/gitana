@@ -35,6 +35,19 @@ import com.inscopexlabs.gitana.bbranch.ledger.RoomAuditLedger
 import com.inscopexlabs.gitana.bbranch.provision.OperationDisposition
 
 /**
+ * Read side of the task transition boundary so callers inspect authoritative phase,
+ * `record_version`, branch, delivery, and operation state without bypassing the boundary.
+ */
+interface TaskLifecycleReader {
+    suspend fun getSnapshot(taskId: String, branchRole: String = DEFAULT_BRANCH_ROLE): TaskLifecycleSnapshot?
+    suspend fun listActiveTasks(branchRole: String = DEFAULT_BRANCH_ROLE): List<TaskLifecycleSnapshot>
+
+    companion object {
+        const val DEFAULT_BRANCH_ROLE: String = "task"
+    }
+}
+
+/**
  * The single authoritative transition boundary for Build Branch lifecycle state
  * (P3.1, PR-3, PR-8, LIF-1..6, ATT-1..5, STA-1..4, closeout Q13 A / Q14 A, D-12).
  *
@@ -46,7 +59,7 @@ import com.inscopexlabs.gitana.bbranch.provision.OperationDisposition
  *
  * Any validation rejection or database/ledger failure rolls back the entire transaction.
  */
-interface TaskTransitionBoundary {
+interface TaskTransitionBoundary : TaskLifecycleReader {
     suspend fun createTask(command: CreateTaskCommand): TransitionResult<TransitionOutcome<TaskPhaseSnapshot>>
     suspend fun transitionPhase(command: TransitionPhaseCommand): TransitionResult<TransitionOutcome<TaskPhaseSnapshot>>
     suspend fun issueAttempt(command: IssueAttemptCommand): TransitionResult<TransitionOutcome<AttemptSnapshot>>
@@ -59,6 +72,7 @@ interface TaskTransitionBoundary {
     suspend fun transitionOperation(command: TransitionOperationCommand): TransitionResult<TransitionOutcome<OperationSnapshot>>
     suspend fun setArchived(command: SetTaskArchivedCommand): TransitionResult<TransitionOutcome<TaskPhaseSnapshot>>
     suspend fun recordAttention(command: RecordAttentionCommand): TransitionResult<TransitionOutcome<TaskPhaseSnapshot>>
+    suspend fun recordStep(command: RecordStepCommand): TransitionResult<TransitionOutcome<TaskPhaseSnapshot>>
 }
 
 /**
@@ -74,6 +88,70 @@ class RoomTaskTransitionBoundary(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val extraSecretsProvider: () -> Collection<String> = { emptyList() },
 ) : TaskTransitionBoundary {
+
+    override suspend fun getSnapshot(taskId: String, branchRole: String): TaskLifecycleSnapshot? =
+        database.withTransaction {
+            val task = database.taskDao().getById(taskId) ?: return@withTransaction null
+            buildSnapshot(task, branchRole)
+        }
+
+    override suspend fun listActiveTasks(branchRole: String): List<TaskLifecycleSnapshot> =
+        database.withTransaction {
+            database.taskDao().listActive().mapNotNull { task -> buildSnapshot(task, branchRole) }
+        }
+
+    private suspend fun buildSnapshot(task: TaskEntity, branchRole: String): TaskLifecycleSnapshot? {
+        val profile = TaskProfile.fromWire(task.profile) ?: return null
+        val phase = TaskPhase.fromWire(task.phase) ?: return null
+        val branch = database.taskBranchDao().get(task.taskId, branchRole)?.let { entity ->
+            val state = BranchState.fromWire(entity.ownershipState) ?: return@let null
+            BranchSnapshot(
+                taskId = entity.taskId,
+                role = entity.role,
+                repositorySlug = entity.repositorySlug,
+                fullName = entity.fullName,
+                baseSha = entity.baseSha,
+                observedHead = entity.observedHead,
+                state = state,
+            )
+        }
+        val latestDelivery = database.deliveryRecordDao().listByTask(task.taskId)
+            .maxByOrNull { it.updatedAtMillis }
+            ?.let { entity ->
+                val state = DeliveryLifecycleState.fromWire(entity.state) ?: return@let null
+                entity.toSnapshot(state)
+            }
+        val operations = database.taskOperationDao().listByTask(task.taskId).mapNotNull { entity ->
+            val state = OperationState.fromWire(entity.state) ?: return@mapNotNull null
+            entity.toSnapshot(state, parseDisposition(entity.detail))
+        }
+        val attempts = database.executionAttemptDao().listByTask(task.taskId).mapNotNull { entity ->
+            val state = AttemptState.fromWire(entity.state) ?: return@mapNotNull null
+            entity.toSnapshot(state)
+        }
+        return TaskLifecycleSnapshot(
+            taskId = task.taskId,
+            profile = profile,
+            title = task.title,
+            repositorySlug = task.repositorySlug,
+            baseSha = task.baseSha,
+            phase = phase,
+            archived = task.archived,
+            recordVersion = task.recordVersion,
+            createdAtMillis = task.createdAtMillis,
+            updatedAtMillis = task.updatedAtMillis,
+            branch = branch,
+            latestDelivery = latestDelivery,
+            operations = operations,
+            attempts = attempts,
+        )
+    }
+
+    private fun parseDisposition(detail: String?): OperationDisposition? {
+        if (detail.isNullOrBlank()) return null
+        val match = DISPOSITION_REGEX.find(detail)?.groupValues?.getOrNull(1) ?: return null
+        return OperationDisposition.entries.firstOrNull { it.wireName == match }
+    }
 
     override suspend fun createTask(
         command: CreateTaskCommand,
@@ -802,6 +880,44 @@ class RoomTaskTransitionBoundary(
         )
     }
 
+    override suspend fun recordStep(
+        command: RecordStepCommand,
+    ): TransitionResult<TransitionOutcome<TaskPhaseSnapshot>> = runTransactional {
+        if (command.eventKind.isBlank()) reject(TransitionError.InvalidInput("Step eventKind must not be blank."))
+        val task = requireTaskAtVersion(command.taskId, command.expectedRecordVersion)
+        val phase = TaskPhase.fromWire(task.phase)
+            ?: reject(TransitionError.PhaseMismatch(command.taskId, TaskPhase.ACTIVE, null, task.phase))
+        val profile = requireProfile(task)
+        val now = nextTimestamp(task.updatedAtMillis)
+        val nextVersion = bumpTaskVersion(task, command.expectedRecordVersion, task.phase, task.archived, now)
+
+        val (eventId, ledgerSeq) = appendEventAndLedger(
+            taskId = command.taskId,
+            recordedAtMillis = now,
+            eventKind = command.eventKind,
+            category = LedgerCategory.STEP,
+            actor = command.actor,
+            summary = command.summary.ifBlank { command.eventKind },
+            detail = command.detail,
+            extraPayload = mapOf(
+                "record_version" to nextVersion.toJson(),
+                "phase" to phase.wireName.toJson(),
+            ),
+        )
+        TransitionOutcome(
+            value = TaskPhaseSnapshot(
+                taskId = task.taskId,
+                profile = profile,
+                phase = phase,
+                archived = task.archived,
+                recordVersion = nextVersion,
+            ),
+            recordVersion = nextVersion,
+            eventId = eventId,
+            ledgerSeq = ledgerSeq,
+        )
+    }
+
     private suspend fun <T> runTransactional(block: suspend () -> T): TransitionResult<T> = try {
         TransitionResult.Applied(database.withTransaction { block() })
     } catch (rejected: TransitionRejectedException) {
@@ -939,4 +1055,8 @@ class RoomTaskTransitionBoundary(
         disposition = disposition,
         detail = detail,
     )
+
+    companion object {
+        private val DISPOSITION_REGEX = Regex("""disposition=([a-z_]+)""")
+    }
 }

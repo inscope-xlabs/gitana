@@ -1,5 +1,11 @@
 package com.inscopexlabs.gitana.bbranch.workflow
 
+import com.inscopexlabs.gitana.bbranch.application.InMemoryTaskTransitionBoundary
+import com.inscopexlabs.gitana.bbranch.application.TaskTransitionBoundary
+import com.inscopexlabs.gitana.bbranch.domain.BranchState
+import com.inscopexlabs.gitana.bbranch.domain.DeliveryLifecycleState
+import com.inscopexlabs.gitana.bbranch.domain.OperationState
+import com.inscopexlabs.gitana.bbranch.domain.TaskPhase
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubBranch
@@ -46,11 +52,13 @@ class BuildBranchCoordinatorTest {
 
     private val provider = FakeGitHubPort()
     private val artifacts = InMemoryArtifactStore()
+    private val transitionBoundary = InMemoryTaskTransitionBoundary(clock = { 1_000L })
 
     private fun coordinator(
         gitHub: BBranchGitHubPort = provider,
         records: TaskRecordStore = InMemoryTaskRecordStore(),
         journal: OperationJournal = FileOperationJournal(temporaryFolder.root, UnconfinedTestDispatcher()),
+        boundary: TaskTransitionBoundary = transitionBoundary,
     ) = BuildBranchCoordinator(
         gitHub = gitHub,
         artifacts = artifacts,
@@ -61,6 +69,7 @@ class BuildBranchCoordinatorTest {
         journal = journal,
         clock = { 1_000L },
         newCorrelationId = { "cid" },
+        transitionBoundary = boundary,
     )
 
     private suspend fun createTask(): BuildBranchTask {
@@ -402,6 +411,104 @@ class BuildBranchCoordinatorTest {
         assertTrue(journal.isDone("create-task-${task.taskId}"))
         assertEquals(listOf("create-task-${task.taskId}.done"), journal.doneOperations())
         assertEquals(task.taskId, records.loadTask()?.taskId)
+    }
+
+    @Test
+    fun `full original flow routes phase, branch, delivery, and operation transitions through boundary`() = runTest {
+        val task = createTask()
+        var snapshot = transitionBoundary.getSnapshot(task.taskId)!!
+        assertEquals(TaskPhase.ACTIVE, snapshot.phase)
+        assertEquals(BranchState.PRESENT, snapshot.branch?.state)
+        assertEquals(OperationState.SUCCEEDED, snapshot.operations.single().state)
+
+        // Empty discovery stays in ACTIVE (P0.2 §6.1).
+        val emptyDiscovery = coordinator().discoverOutputs(task).getOrThrow()
+        assertTrue(emptyDiscovery.accepted.isEmpty())
+        assertEquals(TaskPhase.ACTIVE, transitionBoundary.getSnapshot(task.taskId)!!.phase)
+
+        // Non-empty discovery transitions ACTIVE -> COLLECTING.
+        provider.listFilesAnswer = listOf(
+            GitHubFileEntry(path = task.outputDirectory + "/result.md", sizeBytes = 5L, sha = "abc123"),
+        )
+        val discovery = coordinator().discoverOutputs(task).getOrThrow()
+        assertEquals(1, discovery.accepted.size)
+        assertEquals(TaskPhase.COLLECTING, transitionBoundary.getSnapshot(task.taskId)!!.phase)
+
+        // Collection drives delivery to DELIVERED and phase COLLECTING -> DELIVERING -> COMPLETE.
+        provider.downloadAnswer = "hello".toByteArray()
+        val collected = coordinator().collectOutput(discovery.task, discovery.accepted.single()).getOrThrow()
+        snapshot = transitionBoundary.getSnapshot(task.taskId)!!
+        assertEquals(TaskPhase.COMPLETE, snapshot.phase)
+        assertEquals(DeliveryLifecycleState.DELIVERED, snapshot.latestDelivery?.state)
+        assertEquals(BranchState.PRESENT, snapshot.branch?.state)
+
+        // Branch cleanup transitions PRESENT -> DELETED even after COMPLETE (LIF-3).
+        coordinator().deleteTaskBranch(collected.task).getOrThrow()
+        snapshot = transitionBoundary.getSnapshot(task.taskId)!!
+        assertEquals(TaskPhase.COMPLETE, snapshot.phase)
+        assertEquals(BranchState.DELETED, snapshot.branch?.state)
+
+        val eventSummaries = transitionBoundary.eventsFor(task.taskId).map { it.summary }
+        assertTrue(eventSummaries.contains("Task created in DRAFT"))
+        assertTrue(eventSummaries.contains("Phase DRAFT -> FROZEN"))
+        assertTrue(eventSummaries.contains("Phase FROZEN -> ACTIVE"))
+        assertTrue(eventSummaries.contains("Phase ACTIVE -> COLLECTING"))
+        assertTrue(eventSummaries.contains("Phase COLLECTING -> DELIVERING"))
+        assertTrue(eventSummaries.contains("Phase DELIVERING -> COMPLETE"))
+        assertTrue(eventSummaries.contains("Branch task PRESENT -> DELETED"))
+    }
+
+    @Test
+    fun `createTask failure marks operation OUTCOME_UNKNOWN and records attention without advancing phase`() = runTest {
+        val boundary = InMemoryTaskTransitionBoundary(clock = { 1_000L })
+        val port = DelegatingGitHubPort(
+            delegate = provider,
+            onCreateBranch = { _, _, _ -> throw IOException("network drop") },
+        )
+
+        val result = coordinator(gitHub = port, boundary = boundary)
+            .createTask("acme", "widgets", "New task", "Write output", "result.md")
+
+        assertTrue(result.isFailure)
+        val snapshot = boundary.listActiveTasks().single()
+        assertEquals(TaskPhase.DRAFT, snapshot.phase)
+        assertEquals(OperationState.OUTCOME_UNKNOWN, snapshot.operations.single().state)
+        assertTrue(boundary.eventsFor(snapshot.taskId).any { it.summary == "Attention: CREATE_TASK_FAILED" })
+    }
+
+    @Test
+    fun `failed branch deletion records attention and keeps branch PRESENT`() = runTest {
+        val task = createTask()
+        provider.downloadAnswer = "hello".toByteArray()
+        val collected = coordinator()
+            .collectOutput(task, DiscoveredOutput(task.outputPath, 5L, "sha"))
+            .getOrThrow()
+        provider.deleteFails = true
+
+        val result = coordinator().deleteTaskBranch(collected.task)
+
+        assertTrue(result.isFailure)
+        val snapshot = transitionBoundary.getSnapshot(task.taskId)!!
+        assertEquals(BranchState.PRESENT, snapshot.branch?.state)
+        assertTrue(transitionBoundary.eventsFor(task.taskId).any { it.summary == "Attention: BRANCH_DELETE_FAILED" })
+    }
+
+    @Test
+    fun `resumeTask records MISMATCH and attention when uncollected branch is missing`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val records = FileTaskRecordStore(temporaryFolder.root, dispatcher)
+        val task = coordinator(records = records)
+            .createTask("acme", "widgets", "Tracked task", "Write output", "result.md")
+            .getOrThrow()
+        provider.branches.clear()
+
+        val resumed = coordinator(records = records).resumeTask()
+
+        assertTrue(resumed.isFailure)
+        assertEquals(BuildBranchErrorCode.BRANCH_MISSING, (resumed.exceptionOrNull() as BuildBranchException).failure.code)
+        val snapshot = transitionBoundary.getSnapshot(task.taskId)!!
+        assertEquals(BranchState.MISMATCH, snapshot.branch?.state)
+        assertTrue(transitionBoundary.eventsFor(task.taskId).any { it.summary == "Attention: BRANCH_MISSING" })
     }
 
     private fun existingTask(): BuildBranchTask = BuildBranchTask(

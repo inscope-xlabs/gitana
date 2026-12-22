@@ -1,5 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.ledger
 
+import androidx.room.RoomDatabase
+import androidx.room.withTransaction
 import com.inscopexlabs.gitana.bbranch.contract.Json
 import com.inscopexlabs.gitana.bbranch.contract.asObject
 import com.inscopexlabs.gitana.bbranch.contract.string
@@ -33,6 +35,8 @@ class RoomAuditLedger(
     private val ledger: AuditLedgerDao,
     private val events: TaskEventDao? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val database: RoomDatabase? = null,
+    private val extraSecretsProvider: () -> Collection<String> = { emptyList() },
 ) : AuditLedger {
 
     private val mutex = Mutex()
@@ -46,22 +50,27 @@ class RoomAuditLedger(
         detail: String?,
     ): Boolean = mutex.withLock {
         runCatching {
-            val prev = ledger.lastHash(taskId)
-            val at = clock()
-            ledger.insert(
-                AuditLedgerEntity(
+            val write: suspend () -> Long = {
+                appendStrict(
+                    ledger = ledger,
                     subjectId = taskId,
-                    recordedAtMillis = at,
-                    category = category.wireName,
+                    recordedAtMillis = clock(),
+                    category = category,
                     event = event,
                     actor = actor,
                     summary = summary,
                     detail = detail,
-                    prevHash = prev,
-                    hash = entryHash(prev, taskId, at, category, event, actor, summary, detail),
-                ),
-            )
+                    explicitSecrets = extraSecretsProvider(),
+                )
+            }
+            if (database != null) database.withTransaction { write() } else write()
         }.isSuccess
+    }
+
+    override suspend fun verify(taskId: String): LedgerVerification {
+        val chained = ledger.listBySubject(taskId).sortedBy { it.ledgerSeq }.map { it.toEntry() }
+        val unchainedCount = events?.listByTask(taskId).orEmpty().count { it.kind != LEGACY_LEDGER_KIND }
+        return verifyChain(chained).copy(unchained = unchainedCount)
     }
 
     override suspend fun entries(taskId: String): List<AuditEntry> {

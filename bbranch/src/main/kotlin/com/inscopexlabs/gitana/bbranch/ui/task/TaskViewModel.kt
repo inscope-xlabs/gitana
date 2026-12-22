@@ -3,12 +3,14 @@ package com.inscopexlabs.gitana.bbranch.ui.task
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.inscopexlabs.gitana.bbranch.application.GuidedSetupTransitionAdapter
 import com.inscopexlabs.gitana.bbranch.application.PilotTaskPhase
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRecord
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.application.StagedPatchFileSummary
 import com.inscopexlabs.gitana.bbranch.application.StaleRecordVersionException
 import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
+import com.inscopexlabs.gitana.bbranch.application.TaskTransitionBoundary
 import com.inscopexlabs.gitana.bbranch.application.derivePilotPhase
 import com.inscopexlabs.gitana.bbranch.application.deriveStatusLabel
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
@@ -172,7 +174,11 @@ class TaskViewModel(
     private val credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
     private val ledger: AuditLedger = NoOpAuditLedger,
     private val identity: TaskIdentityGenerator = DefaultTaskIdentityGenerator(),
+    transitionBoundary: TaskTransitionBoundary? = null,
 ) : ViewModel() {
+
+    private val transitionAdapter: GuidedSetupTransitionAdapter? =
+        transitionBoundary?.let(::GuidedSetupTransitionAdapter)
 
     private val initialTab = savedStateHandle.get<String>(KEY_SELECTED_TAB)
         ?.let { name -> TaskTab.entries.firstOrNull { it.name == name } }
@@ -788,6 +794,13 @@ class TaskViewModel(
                 )
                 _state.value = _state.value.copy(busy = false)
             }.onFailure { failure ->
+                runCatching {
+                    transitionAdapter?.onDeliveryFailed(
+                        taskId = task.taskId,
+                        code = "DELIVERY_NOT_COMMITTED",
+                        reason = failure.message ?: "The delivery could not be committed.",
+                    )
+                }
                 _state.value = _state.value.copy(busy = false)
                 reportProviderFailure(
                     fallbackCode = "DELIVERY_NOT_COMMITTED",
@@ -1057,6 +1070,13 @@ class TaskViewModel(
                         eventKind = "patch_apply_failed",
                         eventDetail = "Patch application failed: ${result.rejection.code.name}",
                     )
+                    runCatching {
+                        transitionAdapter?.onDeliveryFailed(
+                            taskId = _state.value.taskId,
+                            code = result.rejection.code.name,
+                            reason = result.rejection.message,
+                        )
+                    }
                     _state.value = _state.value.copy(busy = false)
                 }
             }
@@ -1119,6 +1139,14 @@ class TaskViewModel(
                             "Collected archive but verification reported problems"
                         },
                     )
+                    if (!verification.verified) {
+                        runCatching {
+                            transitionAdapter?.onArchiveVerificationFailed(
+                                taskId = task.taskId,
+                                reason = "Collected archive failed verification.",
+                            )
+                        }
+                    }
                     _state.value = _state.value.copy(busy = false)
                 }.onFailure { failure ->
                     _state.value = _state.value.copy(busy = false)
@@ -1195,6 +1223,14 @@ class TaskViewModel(
                             "Collected patched archive but verification reported problems"
                         },
                     )
+                    if (!verification.verified) {
+                        runCatching {
+                            transitionAdapter?.onArchiveVerificationFailed(
+                                taskId = task.taskId,
+                                reason = "Collected patched archive failed verification.",
+                            )
+                        }
+                    }
                     _state.value = _state.value.copy(busy = false)
                 }.onFailure { failure ->
                     _state.value = _state.value.copy(busy = false)
@@ -1241,6 +1277,12 @@ class TaskViewModel(
                 )
                 _state.value = _state.value.copy(busy = false)
             }.onFailure { failure ->
+                runCatching {
+                    transitionAdapter?.onBranchDeleteFailed(
+                        taskId = task.taskId,
+                        reason = failure.message ?: "The task branch could not be deleted.",
+                    )
+                }
                 _state.value = _state.value.copy(busy = false)
                 reportProviderFailure(
                     fallbackCode = "BRANCH_NOT_DELETED",

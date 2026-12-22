@@ -73,6 +73,26 @@ data class OperationSnapshot(
     val detail: String?,
 )
 
+/**
+ * Consistent read projection of a task's current lifecycle state across dimensions (P3.2).
+ */
+data class TaskLifecycleSnapshot(
+    val taskId: String,
+    val profile: TaskProfile,
+    val title: String,
+    val repositorySlug: String,
+    val baseSha: String,
+    val phase: TaskPhase,
+    val archived: Boolean,
+    val recordVersion: Long,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long,
+    val branch: BranchSnapshot?,
+    val latestDelivery: DeliverySnapshot?,
+    val operations: List<OperationSnapshot>,
+    val attempts: List<AttemptSnapshot> = emptyList(),
+)
+
 data class CreateTaskCommand(
     val taskId: String,
     val profile: TaskProfile,
@@ -234,3 +254,17 @@ data class RecordAttentionCommand(
     val message: String,
     val actor: TransitionActor = TransitionActor.SYSTEM,
 )
+
+/**
+ * LIF-6: records a non-phase-changing operational step through the transition boundary so
+ * `tasks.record_version`, `task_events`, and `audit_ledger` stay atomically synchronized.
+ */
+data class RecordStepCommand(
+    val taskId: String,
+    val expectedRecordVersion: Long,
+    val eventKind: String,
+    val summary: String,
+    val detail: String? = null,
+    val actor: TransitionActor = TransitionActor.SYSTEM,
+)
+

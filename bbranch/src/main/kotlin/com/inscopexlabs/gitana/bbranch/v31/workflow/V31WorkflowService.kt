@@ -1,8 +1,11 @@
 package com.inscopexlabs.gitana.bbranch.v31.workflow
 
+import com.inscopexlabs.gitana.bbranch.application.TaskTransitionBoundary
 import com.inscopexlabs.gitana.bbranch.contract.JsonValue
 import com.inscopexlabs.gitana.bbranch.contract.jsonObject
+import com.inscopexlabs.gitana.bbranch.contract.obj
 import com.inscopexlabs.gitana.bbranch.contract.sha256Hex
+import com.inscopexlabs.gitana.bbranch.contract.string
 import com.inscopexlabs.gitana.bbranch.delivery.patch.ParsedPatch
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchParseResult
 import com.inscopexlabs.gitana.bbranch.delivery.patch.UnifiedDiffParser
@@ -109,11 +112,13 @@ class V31WorkflowService(
     private val credentialLifetime: Duration = Duration.ofHours(2),
     private val clock: () -> Instant = { Instant.now() },
     private val ids: () -> String = { UUID.randomUUID().toString().replace("-", "") },
+    private val transitionBoundary: TaskTransitionBoundary? = null,
 ) : V31Workflow {
 
     private val ledger = V31Ledger(store)
     private val registry = ResponseSubmissionRegistry(store)
     private val treeReader = GitHubTreeReader(gitHub)
+    private val transitionAdapter = transitionBoundary?.let(::V31TransitionAdapter)
 
     /**
      * Serializes the actions that change anything. Every action reads the state of the task and
@@ -283,12 +288,40 @@ class V31WorkflowService(
         if (!outcome.passed || baseline == null) {
             return V31ActionResult.refused(outcome.failures.map { it.gate + " " + it.code + ": " + it.message })
         }
-        val provision = dossierProvisioner.provision(repository, contractText, files)
+        val title = contract.document.obj("task")?.string("title")?.takeIf { it.isNotBlank() } ?: taskId
+        val freezePrep = transitionAdapter?.beginFreeze(
+            repository = repository,
+            taskId = taskId,
+            title = title,
+            baseSha = baseline.baseSha,
+            contractDigest = baseline.contractSha,
+            operatorSubject = operator.subject,
+        )
+        if (freezePrep is V31TransitionAdapter.FreezePrep.Refused) {
+            return V31ActionResult.refused(freezePrep.reason)
+        }
+        val provision = try {
+            dossierProvisioner.provision(repository, contractText, files)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val reason = error.message?.takeIf { it.isNotBlank() } ?: "Dossier provisioning failed."
+            if (freezePrep is V31TransitionAdapter.FreezePrep.Ready) {
+                transitionAdapter.onFreezeFailed(taskId, freezePrep.operationId, reason)
+            }
+            return V31ActionResult.refused(reason)
+        }
         if (provision.problems.isNotEmpty()) {
+            if (freezePrep is V31TransitionAdapter.FreezePrep.Ready) {
+                transitionAdapter.onFreezeFailed(taskId, freezePrep.operationId, provision.problems.joinToString("; "))
+            }
             return V31ActionResult.refused(provision.problems)
         }
         if (existing == null) {
             ledger.recordBaseline(baseline, at)
+        }
+        if (freezePrep is V31TransitionAdapter.FreezePrep.Ready) {
+            transitionAdapter.completeFreeze(repository, baseline, freezePrep.operationId, provision.commitSha)
         }
         return V31ActionResult.done(
             listOf("The task " + taskId + " is frozen on " + baseline.baseSha + "."),
@@ -302,6 +335,7 @@ class V31WorkflowService(
         agentId: String,
         assignmentId: String,
     ): V31ActionResult {
+        transitionAdapter?.checkDossierProfile(taskId)?.let { return V31ActionResult.refused(it) }
         val baseline = ledger.baseline(taskId) ?: return V31ActionResult.refused("The task is not frozen.")
         if (baseline.repository != repository.fullName) {
             return V31ActionResult.refused(
@@ -340,6 +374,7 @@ class V31WorkflowService(
             return V31ActionResult.refused(result.problems)
         }
         ledger.recordIssuance(issuance, issuedAt.toString())
+        transitionAdapter?.onResponseIssued(repository, issuance)?.let { return V31ActionResult.refused(it) }
         return V31ActionResult.done(
             listOf("The response " + responseId + " is issued on " + issuance.permittedBranch + "."),
             mapOf(
@@ -358,6 +393,7 @@ class V31WorkflowService(
         files: Map<String, ByteArray>,
         agentVerified: Boolean,
     ): V31ActionResult {
+        transitionAdapter?.checkDossierProfile(taskId)?.let { return V31ActionResult.refused(it) }
         val baseline = ledger.baseline(taskId) ?: return V31ActionResult.refused("The task is not frozen.")
         if (baseline.repository != repository.fullName) {
             return V31ActionResult.refused(
@@ -400,6 +436,7 @@ class V31WorkflowService(
         }
         moveState(responseId, ResponseState.ISSUED, ResponseState.IN_PROGRESS, "gitana", at, "The agent handed the response over.")
         moveState(responseId, ResponseState.IN_PROGRESS, ResponseState.SUBMITTED, "gitana", at, "The response is on its branch.")
+        transitionAdapter?.onSubmissionRecorded(submission)?.let { return V31ActionResult.refused(it) }
         return validate(repository, baseline, issuance, submission, base, dossier, at)
     }
 
@@ -410,6 +447,7 @@ class V31WorkflowService(
         decision: SignOffDecision,
         reason: String?,
     ): V31ActionResult {
+        transitionAdapter?.checkDossierProfile(taskId)?.let { return V31ActionResult.refused(it) }
         val authority = signOffAuthority
             ?: return V31ActionResult.refused("No operator is configured, so nobody can sign off. Add an operator first.")
         val baseline = ledger.baseline(taskId) ?: return V31ActionResult.refused("The task is not frozen.")
@@ -440,6 +478,8 @@ class V31WorkflowService(
         }
         val target = if (decision == SignOffDecision.ACCEPT) ResponseState.SIGNED_OFF else ResponseState.REJECTED
         moveState(responseId, ResponseState.VALIDATED, target, record.operatorSubject, at, reason)
+        transitionAdapter?.onSignOffRecorded(taskId, responseId, decision, record, latest.commitSha, reason)
+            ?.let { return V31ActionResult.refused(it) }
         return V31ActionResult.done(
             listOf("The response is " + target + " by " + record.operatorSubject + "."),
             mapOf("sign_off_record_id" to record.recordId),
@@ -447,6 +487,7 @@ class V31WorkflowService(
     }
 
     private suspend fun transferUnlocked(repository: RepositoryRef, taskId: String, responseId: String): V31ActionResult {
+        transitionAdapter?.checkDossierProfile(taskId)?.let { return V31ActionResult.refused(it) }
         val executor = transferExecutor
             ?: return V31ActionResult.refused("The transfer is not available: its provider adapters are missing.")
         val baseline = ledger.baseline(taskId) ?: return V31ActionResult.refused("The task is not frozen.")
@@ -459,6 +500,7 @@ class V31WorkflowService(
         if (state != ResponseState.SIGNED_OFF) {
             return V31ActionResult.refused("The response is " + state + ". Only a signed-off response can be transferred.")
         }
+        transitionAdapter?.checkTransferReady(taskId, responseId)?.let { return V31ActionResult.refused(it) }
         val submission = ledger.latestSubmission(taskId, responseId)
             ?: return V31ActionResult.refused("The response has no submission.")
         val signOff = ledger.signOffs(taskId, responseId)
@@ -481,6 +523,11 @@ class V31WorkflowService(
             return V31ActionResult.refused(error.message ?: "A patch could not be read.")
         }
         val at = now()
+        val transferPrep = transitionAdapter?.beginTransfer(taskId, responseId, submission.commitSha)
+        if (transferPrep is V31TransitionAdapter.TransferPrep.Refused) {
+            return V31ActionResult.refused(transferPrep.reason)
+        }
+        val transferOpId = (transferPrep as? V31TransitionAdapter.TransferPrep.Ready)?.operationId
         moveState(responseId, ResponseState.SIGNED_OFF, ResponseState.QUEUED, "gitana", at, "The transfer starts.")
         val outcome = executor.transfer(
             TransferInput(
@@ -500,6 +547,7 @@ class V31WorkflowService(
                 at = at,
             ),
         )
+        transitionAdapter?.onTransferOutcome(taskId, responseId, transferOpId, outcome)
         return when (outcome.status) {
             TransferStatus.TRANSFERRED -> {
                 moveState(responseId, ResponseState.QUEUED, ResponseState.TRANSFERRED, "gitana", at, null)
@@ -522,6 +570,7 @@ class V31WorkflowService(
     }
 
     private suspend fun deliverUnlocked(repository: RepositoryRef, taskId: String, targetBranch: String): V31ActionResult {
+        transitionAdapter?.checkDossierProfile(taskId)?.let { return V31ActionResult.refused(it) }
         val manager = deliveryManager
             ?: return V31ActionResult.refused("The delivery is not available: its provider adapters are missing.")
         val runner = acceptanceRunner
@@ -567,6 +616,17 @@ class V31WorkflowService(
             accepted += AcceptedTransferInput(submission, validation, signOff, transfer, patches)
         }
         val at = now()
+        val rebuildAuth = ledger.rebuildAuthorization(taskId)
+        val deliveryPrep = transitionAdapter?.beginDelivery(
+            taskId = taskId,
+            targetBranch = targetBranch,
+            baseSha = baseline.baseSha,
+            rebuildAuthorized = rebuildAuth != null,
+        )
+        if (deliveryPrep is V31TransitionAdapter.DeliveryPrep.Refused) {
+            return V31ActionResult.refused(deliveryPrep.reason)
+        }
+        val deliveryId = (deliveryPrep as? V31TransitionAdapter.DeliveryPrep.Ready)?.deliveryId
         val outcome = manager.deliver(
             DeliveryInput(
                 taskId = taskId,
@@ -575,11 +635,18 @@ class V31WorkflowService(
                 targetBranch = targetBranch,
                 acceptedTransfers = accepted,
                 unresolvedRequiredResponses = inFlight,
-                rebuildAuthorization = ledger.rebuildAuthorization(taskId),
+                rebuildAuthorization = rebuildAuth,
                 acceptanceRunner = runner,
                 secretScanStatus = scanStatus(scanned),
                 at = at,
             ),
+        )
+        transitionAdapter?.onDeliveryOutcome(
+            repository = repository,
+            taskId = taskId,
+            deliveryId = deliveryId,
+            targetBranch = targetBranch,
+            outcome = outcome,
         )
         return when (outcome.status) {
             DeliveryStatus.DELIVERED -> V31ActionResult.done(
@@ -611,6 +678,7 @@ class V31WorkflowService(
         token: String,
         reason: String,
     ): V31ActionResult {
+        transitionAdapter?.checkDossierProfile(taskId)?.let { return V31ActionResult.refused(it) }
         val authority = rebuildAuthority
             ?: return V31ActionResult.refused("No operator is configured, so nobody can authorize a rebuild. Add an operator first.")
         val baseline = ledger.baseline(taskId) ?: return V31ActionResult.refused("The task is not frozen.")
@@ -625,6 +693,7 @@ class V31WorkflowService(
         val record = result.getOrElse { error ->
             return V31ActionResult.refused(error.message ?: "The rebuild was refused.")
         }
+        transitionAdapter?.onRebuildAuthorized(taskId, newBaseSha, record)
         return V31ActionResult.done(
             listOf("The rebuild on " + newBaseSha + " is authorized by " + record.operatorSubject + "."),
             mapOf("authorization_record_id" to record.recordId),
@@ -694,15 +763,18 @@ class V31WorkflowService(
         )
         return if (outcome.accepted) {
             moveState(issuance.responseId, ResponseState.SUBMITTED, ResponseState.VALIDATED, "gitana", at, null)
+            transitionAdapter?.onValidationRecorded(record, failureReason = null)
             V31ActionResult.done(
                 listOf("The response passed every gate and waits for an operator."),
                 mapOf("response_id" to issuance.responseId, "validation_record_id" to record.recordId, "commit_sha" to submission.commitSha),
             )
         } else {
+            val failureMessages = outcome.failures.map { it.gate + " " + it.code + ": " + it.message }
             moveState(issuance.responseId, ResponseState.SUBMITTED, ResponseState.REJECTED, "gitana", at, "The gate refused it.")
+            transitionAdapter?.onValidationRecorded(record, failureReason = failureMessages.joinToString("; "))
             V31ActionResult(
                 ok = false,
-                messages = outcome.failures.map { it.gate + " " + it.code + ": " + it.message },
+                messages = failureMessages,
                 data = mapOf("response_id" to issuance.responseId, "validation_record_id" to record.recordId),
             )
         }

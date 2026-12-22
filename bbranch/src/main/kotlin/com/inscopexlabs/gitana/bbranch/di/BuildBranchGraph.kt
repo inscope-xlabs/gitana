@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.application.RoomProvisionedTaskRepository
+import com.inscopexlabs.gitana.bbranch.application.RoomTaskTransitionBoundary
+import com.inscopexlabs.gitana.bbranch.application.TaskTransitionBoundary
 import com.inscopexlabs.gitana.bbranch.data.database.BuildBranchDatabase
 import com.inscopexlabs.gitana.bbranch.ledger.AuditLedger
 import com.inscopexlabs.gitana.bbranch.ledger.RoomAuditLedger
@@ -103,20 +105,6 @@ class BuildBranchGraph(
     /** Room database for Build Branch orchestration state (migrated explicitly, never destructive). */
     val database: BuildBranchDatabase = database ?: BuildBranchDatabase.build(appContext)
 
-    /** Single persistence boundary for provisioned task progress (Stage 1 / PIR-003). */
-    val provisionedTaskRepository: ProvisionedTaskRepository = RoomProvisionedTaskRepository(
-        database = this.database,
-    )
-
-    /**
-     * The durable audit ledger of every task (proof of concept). One instance serves the whole
-     * application, because the ledger orders its appends with a lock that belongs to the instance.
-     */
-    val auditLedger: AuditLedger = RoomAuditLedger(
-        ledger = this.database.auditLedgerDao(),
-        events = this.database.taskEventDao(),
-    )
-
     private val tokenStore: SecureTokenStore = secureTokenStore ?: FileSecureTokenStore(
         rootDirectory = File(appContext.noBackupFilesDir, "bbranch"),
         dispatcher = dispatcher,
@@ -129,6 +117,32 @@ class BuildBranchGraph(
 
     /** Explicit lifecycle controller for the persisted GitHub credential. */
     val credentialPersistence: CredentialPersistence = persistentTokenSource
+
+    /**
+     * The durable audit ledger of every task (proof of concept). One instance serves the whole
+     * application, because the ledger orders its appends with a lock that belongs to the instance.
+     */
+    val auditLedger: AuditLedger = RoomAuditLedger(
+        ledger = this.database.auditLedgerDao(),
+        events = this.database.taskEventDao(),
+        database = this.database,
+        extraSecretsProvider = { listOfNotNull(tokenSource.currentToken()) },
+    )
+
+    /**
+     * Single authoritative transition boundary for Build Branch lifecycle state (P3.1/P3.2/P3.3).
+     * Redacts active GitHub token values from events and ledger rows as defense in depth.
+     */
+    val transitionBoundary: TaskTransitionBoundary = RoomTaskTransitionBoundary(
+        database = this.database,
+        extraSecretsProvider = { listOfNotNull(tokenSource.currentToken()) },
+    )
+
+    /** Single persistence boundary for provisioned task progress (Stage 1 / PIR-003 / P3.3). */
+    val provisionedTaskRepository: ProvisionedTaskRepository = RoomProvisionedTaskRepository(
+        database = this.database,
+        transitionBoundary = transitionBoundary,
+    )
 
     init {
         graphScope.launch {
@@ -249,6 +263,7 @@ class BuildBranchGraph(
             secretScan = PatternSecretScanner(),
             acceptanceRunner = StructuralAcceptanceRunner(),
         ),
+        transitionBoundary = transitionBoundary,
     )
 
     /** The coordinator that owns the workflow of the POC. */
@@ -261,6 +276,7 @@ class BuildBranchGraph(
         records = records,
         recovery = recovery,
         journal = journal,
+        transitionBoundary = transitionBoundary,
     )
 
     /**
@@ -278,6 +294,7 @@ class BuildBranchGraph(
         credentialPersistence = credentialPersistence,
         provisionedTaskRepository = provisionedTaskRepository,
         share = share,
+        transitionBoundary = transitionBoundary,
     )
 
     /**
@@ -313,6 +330,7 @@ class BuildBranchGraph(
         operationJournal = journal,
         clipboard = clipboard,
         ledger = auditLedger,
+        transitionBoundary = transitionBoundary,
     )
 
     /**
@@ -337,6 +355,7 @@ class BuildBranchGraph(
         credentialPersistence = credentialPersistence,
         ledger = auditLedger,
         identity = identity,
+        transitionBoundary = transitionBoundary,
     )
 
     /** Builds the ViewModel of the audit ledger screen of [taskId]. */

@@ -5,6 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
+import com.inscopexlabs.gitana.bbranch.application.TaskTransitionBoundary
+import com.inscopexlabs.gitana.bbranch.domain.TaskPhase
+import com.inscopexlabs.gitana.bbranch.domain.TaskProfile
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
@@ -97,6 +100,7 @@ class BuildBranchViewModel(
     private val credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
     private val provisionedTaskRepository: ProvisionedTaskRepository? = null,
     private val share: BuildBranchShare? = null,
+    private val transitionBoundary: TaskTransitionBoundary? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<BuildBranchUiState>(BuildBranchUiState.Loading)
@@ -334,8 +338,9 @@ class BuildBranchViewModel(
             )
         }
 
+        val activeLegacyId = legacyTask?.taskId?.takeIf { it.isNotBlank() && it !in provisionedIds }
         val legacyItems = legacyTask
-            ?.takeIf { it.taskId.isNotBlank() && it.taskId !in provisionedIds }
+            ?.takeIf { it.taskId == activeLegacyId }
             ?.let { task ->
                 listOf(
                     HomeTaskItem(
@@ -350,9 +355,36 @@ class BuildBranchViewModel(
             }
             .orEmpty()
 
+        val boundaryItems = runCatching {
+            transitionBoundary?.listActiveTasks().orEmpty()
+        }.getOrDefault(emptyList())
+            .filter { snapshot ->
+                snapshot.profile == TaskProfile.SINGLE_BRANCH &&
+                    snapshot.taskId !in provisionedIds &&
+                    snapshot.taskId != activeLegacyId
+            }
+            .map { snapshot ->
+                HomeTaskItem(
+                    id = snapshot.taskId,
+                    title = snapshot.title,
+                    repository = snapshot.repositorySlug,
+                    statusLabel = phaseStatusLabel(snapshot.phase),
+                    kind = HomeTaskKind.LEGACY,
+                    updatedAtMillis = maxOf(snapshot.updatedAtMillis, snapshot.createdAtMillis),
+                )
+            }
+
         _drafts.value = loadedDrafts
-        _homeTasks.value = (draftItems + provisionedItems + legacyItems)
+        _homeTasks.value = (draftItems + provisionedItems + legacyItems + boundaryItems)
             .sortedByDescending { it.updatedAtMillis }
+    }
+
+    private fun phaseStatusLabel(phase: TaskPhase): TaskStatusLabel = when (phase) {
+        TaskPhase.DRAFT -> TaskStatusLabel.DRAFT
+        TaskPhase.FROZEN, TaskPhase.ACTIVE -> TaskStatusLabel.PROVISIONED
+        TaskPhase.COLLECTING, TaskPhase.DELIVERING -> TaskStatusLabel.SUBMITTED
+        TaskPhase.COMPLETE -> TaskStatusLabel.COMMITTED
+        TaskPhase.ABORTED -> TaskStatusLabel.ABORTED
     }
 
     private fun legacyStatusLabel(task: BuildBranchTask): TaskStatusLabel = when {
