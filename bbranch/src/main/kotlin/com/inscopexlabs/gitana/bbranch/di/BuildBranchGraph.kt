@@ -7,6 +7,8 @@ import com.inscopexlabs.gitana.bbranch.application.RoomProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.application.RoomTaskTransitionBoundary
 import com.inscopexlabs.gitana.bbranch.application.TaskTransitionBoundary
 import com.inscopexlabs.gitana.bbranch.data.database.BuildBranchDatabase
+import com.inscopexlabs.gitana.bbranch.data.migration.LegacyStorageMigrator
+import com.inscopexlabs.gitana.bbranch.storage.CutoverTaskRecordStore
 import com.inscopexlabs.gitana.bbranch.ledger.AuditLedger
 import com.inscopexlabs.gitana.bbranch.ledger.RoomAuditLedger
 import com.inscopexlabs.gitana.bbranch.ui.ledger.LedgerViewModel
@@ -178,9 +180,21 @@ class BuildBranchGraph(
 
     private val identity: TaskIdentityGenerator = DefaultTaskIdentityGenerator()
 
-    private val records: TaskRecordStore = FileTaskRecordStore(
+    /** Imports the legacy stores into Room before the first use of a task record (P3.5). */
+    private val legacyMigrator = LegacyStorageMigrator(
         rootDirectory = File(appContext.filesDir, "bbranch"),
-        dispatcher = dispatcher,
+        database = this.database,
+    )
+
+    /** Legacy task records are read and no longer written (P3.5, MIG-6). */
+    private val records: TaskRecordStore = CutoverTaskRecordStore(
+        legacy = FileTaskRecordStore(
+            rootDirectory = File(appContext.filesDir, "bbranch"),
+            dispatcher = dispatcher,
+        ),
+        database = this.database,
+        boundary = transitionBoundary,
+        migrate = { legacyMigrator.migrate() },
     )
 
     private val recovery: BuildBranchRecovery = BuildBranchRecovery(

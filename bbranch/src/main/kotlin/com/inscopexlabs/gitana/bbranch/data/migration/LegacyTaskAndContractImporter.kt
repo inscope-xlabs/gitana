@@ -67,6 +67,10 @@ internal class LegacyTaskAndContractImporter(
             return
         }
 
+        // A record version above the initial one means the task changed after it was stored in Room.
+        // The legacy file is then the older evidence, so nothing is imported over the task (P3.5).
+        if (existing != null && existing.recordVersion > 1L) return
+
         val phaseOutcome = derivePocPhase(task, archiveVerified, hasCollectedArtifacts, journalEntries)
         val mappedPhase = phaseOutcome.first
         phaseOutcome.second?.let { attentionMsg ->
@@ -269,6 +273,10 @@ internal class LegacyTaskAndContractImporter(
             }
 
             val journalEntries = journalEntriesByTask[taskId].orEmpty()
+            // A draft that was never published and has no recorded external step stays in its file
+            // (ADD-016). A published contract is still imported, so MIG-2 applies to its branch.
+            if (existing == null && contract == null && journalEntries.isEmpty()) continue
+
             val archiveVerified = archivesVerifiedByTask[taskId]
             val phaseOutcome = deriveGuidedPhase(draft, contract, archiveVerified, journalEntries)
             phaseOutcome.second?.let { attention ->

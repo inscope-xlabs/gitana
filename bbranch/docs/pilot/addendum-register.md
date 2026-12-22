@@ -249,3 +249,12 @@ authorises no work package.
   target and the tests in the design's exit check. Open questions are in the design, §7.
 - **Decision:** Proposed by the owner's request, 2026-12-19. Awaiting owner approval  
 - **Date:** 2026-12-19
+
+### ADD-016: Drafts and unprovisioned contracts stay in files
+
+- **Reason:** Room has no store for setup drafts or for published contracts that were never provisioned.
+- **Change:** amends MIG-6 and §14.1. After cut-over, setup drafts and unprovisioned published contracts stay in
+  their file stores and are still written. A draft that was never published and has no journalled external step is
+  not imported. A published contract is still imported as a copy, so that MIG-2 applies to its branch.
+- **Decision:** Approved by the owner, 2026-12-22.
+- **Date:** 2026-12-22

@@ -377,6 +377,9 @@ internal class LegacyArtifactAndOperationImporter(
                     message = "Operation '${entry.operationId}' collides with existing operation under task '${existing.taskId}'.",
                 )
                 continue
+            } else if ((database.taskDao().getById(taskId)?.recordVersion ?: 1L) > 1L) {
+                // The task changed in Room after it was stored, so its operation row is newer (P3.5).
+                continue
             } else {
                 val updated = existing.copy(
                     operationType = existing.operationType.ifBlank { entry.operationType },

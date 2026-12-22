@@ -104,7 +104,7 @@ class RoomTaskTransitionBoundary(
         val profile = TaskProfile.fromWire(task.profile) ?: return null
         val phase = TaskPhase.fromWire(task.phase) ?: return null
         val branch = database.taskBranchDao().get(task.taskId, branchRole)?.let { entity ->
-            val state = BranchState.fromWire(entity.ownershipState) ?: return@let null
+            val state = storedBranchState(entity.ownershipState) ?: return@let null
             BranchSnapshot(
                 taskId = entity.taskId,
                 role = entity.role,
@@ -145,6 +145,13 @@ class RoomTaskTransitionBoundary(
             operations = operations,
             attempts = attempts,
         )
+    }
+
+    /** Reads a branch row, including the ownership words that the migration stores (§14.2). */
+    private fun storedBranchState(value: String): BranchState? = when (value) {
+        "OWNED" -> BranchState.PRESENT
+        "UNVERIFIED" -> BranchState.UNKNOWN
+        else -> BranchState.fromWire(value)
     }
 
     private fun parseDisposition(detail: String?): OperationDisposition? {
@@ -490,7 +497,7 @@ class RoomTaskTransitionBoundary(
         if (command.fullName.isBlank()) reject(TransitionError.InvalidInput("Branch name must not be blank."))
         val task = requireTaskAtVersion(command.taskId, command.expectedRecordVersion)
         val existing = database.taskBranchDao().get(command.taskId, command.role)
-        val actualState = existing?.let { BranchState.fromWire(it.ownershipState) } ?: BranchState.ABSENT
+        val actualState = existing?.let { storedBranchState(it.ownershipState) } ?: BranchState.ABSENT
         if (actualState != command.expectedState) {
             reject(
                 TransitionError.StateMismatch(
