@@ -224,7 +224,8 @@ class LegacyStorageMigratorTest {
         assertEquals("OUTCOME_UNKNOWN", db.taskOperationDao().getByOperationId("commit-poc-1-cleanup")?.state)
 
         // Verify Guided Setup draft & BTC 1.1 contract stored verbatim without re-serialising
-        assertEquals("DRAFT", db.taskDao().getById("draft-unpublished")?.phase)
+        // ADD-016: a draft with no external step stays in its file and gets no Room task.
+        assertEquals(null, db.taskDao().getById("draft-unpublished"))
         val guidedRow = db.taskDao().getById("guided-1")
         assertEquals("FROZEN", guidedRow?.phase) // held in FROZEN because CANDIDATE-only op is OUTCOME_UNKNOWN
         val rev = db.contractRevisionDao().get("guided-1", 1)!!

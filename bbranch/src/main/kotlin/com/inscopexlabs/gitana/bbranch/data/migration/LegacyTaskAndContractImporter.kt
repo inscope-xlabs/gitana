@@ -273,6 +273,10 @@ internal class LegacyTaskAndContractImporter(
             }
 
             val journalEntries = journalEntriesByTask[taskId].orEmpty()
+            // Drafts and unprovisioned contracts stay in their files (ADD-016). Only a task with a
+            // recorded external step is imported.
+            if (existing == null && journalEntries.isEmpty()) continue
+
             val archiveVerified = archivesVerifiedByTask[taskId]
             val phaseOutcome = deriveGuidedPhase(draft, contract, archiveVerified, journalEntries)
             phaseOutcome.second?.let { attention ->

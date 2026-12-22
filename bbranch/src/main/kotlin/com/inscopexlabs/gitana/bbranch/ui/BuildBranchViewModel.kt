@@ -355,12 +355,15 @@ class BuildBranchViewModel(
             }
             .orEmpty()
 
+        // A draft is listed from the draft store, so its stored task is not listed a second time.
+        val draftIds = loadedDrafts.mapTo(mutableSetOf()) { it.id }
         val boundaryItems = runCatching {
             transitionBoundary?.listActiveTasks().orEmpty()
         }.getOrDefault(emptyList())
             .filter { snapshot ->
                 snapshot.profile == TaskProfile.SINGLE_BRANCH &&
                     snapshot.taskId !in provisionedIds &&
+                    snapshot.taskId !in draftIds &&
                     snapshot.taskId != activeLegacyId
             }
             .map { snapshot ->
