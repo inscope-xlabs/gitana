@@ -19,7 +19,8 @@ name: Build Release APK
 # app, so a missing secret fails the run.
 #
 # Version: versionCode is minutes since 2025-01-01 UTC, the same rule as the debug build, so each
-# release installs over the previous one. versionName is the one in app/build.gradle.kts.
+# release installs over the previous one. versionName is <major>.<minor>.<patch> from
+# scripts/version.sh: the patch rises after every 64 successful release builds.
 #
 # This workflow does not run the unit tests; main is expected to be green in Build Debug APK first.
 
@@ -53,6 +54,7 @@ jobs:
       version-name: ${{ steps.apk-info.outputs.version-name }}
       version-code: ${{ steps.apk-info.outputs.version-code }}
       apk-name: ${{ steps.apk-info.outputs.apk-name }}
+      version-tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -150,10 +152,16 @@ jobs:
           java -version
           gradle --version
 
-      - name: Set version code
-        # Minutes since 2025-01-01 UTC: higher on every build, including a re-run, so a new APK
-        # installs over the previous one.
-        run: echo "VERSION_CODE=$(( ($(date -u +%s) - 1735689600) / 60 ))" >> "$GITHUB_ENV"
+      - name: Set version
+        # The version code is minutes since 2025-01-01 UTC: higher on every build, including a re-run,
+        # so a new APK installs over the previous one. The version name comes from scripts/version.sh.
+        id: version
+        run: |
+          set -euo pipefail
+          echo "VERSION_CODE=$(( ($(date -u +%s) - 1735689600) / 60 ))" >> "$GITHUB_ENV"
+          values="$(scripts/version.sh release)"
+          echo "$values" >> "$GITHUB_ENV"
+          echo "tag=$(sed -n 's/^VERSION_TAG=//p' <<<"$values")" >> "$GITHUB_OUTPUT"
 
       - name: Build release APK and bundle
         env:
@@ -264,6 +272,20 @@ jobs:
       - name: Remove release keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release-upload-key.jks"
+
+  record-version:
+    # Only a successful release build uses up a release number.
+    needs: build-release-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Record the counter tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build-release-apk.outputs.version-tag }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
 
   publish-release:
     # Runs only when asked for. It holds no signing secret and only downloads the APK built above.

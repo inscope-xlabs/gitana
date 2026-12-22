@@ -20,6 +20,9 @@ jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      version-tag: ${{ steps.version.outputs.tag }}
+      built: ${{ steps.apk.outcome == 'success' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -134,15 +137,19 @@ jobs:
           java -version
           gradle --version
 
-      - name: Set version code
-        # Minutes since 2025-01-01 UTC: higher on every build, including a re-run, so a new APK
-        # installs over the previous one.
-        # DEBUG_BUILD_NUMBER is this workflow's run number, the counter in versionName 0.1.0-debug.N.
+      - name: Set version
+        # The version code is minutes since 2025-01-01 UTC: higher on every build, including a re-run,
+        # so a new APK installs over the previous one. The version name comes from scripts/version.sh.
+        id: version
         run: |
+          set -euo pipefail
           echo "VERSION_CODE=$(( ($(date -u +%s) - 1735689600) / 60 ))" >> "$GITHUB_ENV"
-          echo "DEBUG_BUILD_NUMBER=${{ github.run_number }}" >> "$GITHUB_ENV"
+          values="$(scripts/version.sh debug)"
+          echo "$values" >> "$GITHUB_ENV"
+          echo "tag=$(sed -n 's/^VERSION_TAG=//p' <<<"$values")" >> "$GITHUB_OUTPUT"
 
       - name: Build debug APK
+        id: apk
         run: gradle --no-daemon --stacktrace :app:assembleDebug
 
       - name: Show APK version
@@ -224,3 +231,21 @@ jobs:
           name: lint-report
           path: app/build/reports/lint-results*.html
           if-no-files-found: ignore
+
+  record-version:
+    # Uses up the debug number once an APK exists, even when a later test step fails. It is a separate
+    # job so that the build, which runs the branch's code, keeps a read-only token.
+    needs: build-debug-apk
+    if: ${{ always() && needs.build-debug-apk.outputs.built == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Record the counter tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build-debug-apk.outputs.version-tag }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" \
+            || echo "::warning title=Version counter::$TAG was not recorded; the next build may reuse this number."
