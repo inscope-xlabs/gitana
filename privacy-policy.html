@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gitana Tool Bridge privacy policy</title>
+<meta name="description" content="How the Gitana Tool Bridge Android app handles your data.">
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1b1f24; --muted: #57606a; --line: #d8dee4;
+    --card: #f6f8fa; --accent: #0b5cad; --mark: #fff3bf;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1419; --fg: #e6e9ed; --muted: #9aa5b1; --line: #2c333b;
+      --card: #161c23; --accent: #6cb2ff; --mark: #5a4a00;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1419; --fg: #e6e9ed; --muted: #9aa5b1; --line: #2c333b;
+    --card: #161c23; --accent: #6cb2ff; --mark: #5a4a00;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: 0 0 4px; }
+  h2 { font-size: 1.25rem; margin: 2.2rem 0 .5rem; padding-top: .4rem; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.02rem; margin: 1.4rem 0 .3rem; }
+  p, li { overflow-wrap: anywhere; }
+  a { color: var(--accent); }
+  .meta { color: var(--muted); margin: 0 0 1.4rem; }
+  .summary { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; }
+  .summary ul { margin: .4rem 0 0; padding-left: 1.2rem; }
+  .table-wrap { overflow-x: auto; margin: .8rem 0; }
+  table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: .94rem; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border: 1px solid var(--line); }
+  th { background: var(--card); }
+  mark { background: var(--mark); color: inherit; padding: 0 3px; border-radius: 3px; }
+  code { font: .9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--card); padding: 1px 5px; border-radius: 4px; }
+  nav ul { padding-left: 1.2rem; }
+  footer { margin-top: 2.5rem; color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Gitana Tool Bridge privacy policy</h1>
+<p class="meta">App: Gitana Tool Bridge (<code>com.inscopexlabs.gitana</code>) &middot; Developer: Inscope XLabs &middot; Last updated: 21 December 2026</p>
+
+<div class="summary">
+  <strong>In short</strong>
+  <ul>
+    <li>There is no Gitana account. We do not ask for your name, email address or phone number.</li>
+    <li>The app has no advertising, no analytics and no tracking, and we do not sell or share your data for marketing.</li>
+    <li>Your GitHub token and your task data are stored on your device. The token is encrypted with a key held in the Android Keystore.</li>
+    <li>The app sends data only to GitHub, to carry out what you approve, and, only if you switch it on, to a relay service. The relay is off by default.</li>
+    <li>You can delete your data in the app, from Android settings, or by uninstalling. See <a href="delete-user-data.html">how to delete your data</a>.</li>
+  </ul>
+</div>
+
+<nav aria-label="Contents">
+  <h2>Contents</h2>
+  <ul>
+    <li><a href="#what">1. What the app does</a></li>
+    <li><a href="#data">2. Data the app handles</a></li>
+    <li><a href="#relay">3. The optional relay</a></li>
+    <li><a href="#sharing">4. Who receives data</a></li>
+    <li><a href="#permissions">5. Android permissions</a></li>
+    <li><a href="#security">6. Security</a></li>
+    <li><a href="#retention">7. How long data is kept</a></li>
+    <li><a href="#choices">8. Your choices and rights</a></li>
+    <li><a href="#children">9. Children</a></li>
+    <li><a href="#changes">10. Changes to this policy</a></li>
+    <li><a href="#contact">11. Contact</a></li>
+  </ul>
+</nav>
+
+<h2 id="what">1. What the app does</h2>
+<p>Gitana Tool Bridge lets you, the operator, let an AI assistant work on a GitHub repository under limits that you set and approve. The app runs on your Android phone. It uses your GitHub personal access token to carry out the operations that you approve, and it keeps a local record of what was requested and what was decided.</p>
+<p>The app also contains a Build Branch feature, which helps you set up a task branch in a GitHub repository and collect the result.</p>
+
+<h2 id="data">2. Data the app handles</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Data</th><th>Why</th><th>Where it is kept and where it goes</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>GitHub personal access token</strong>, which you enter</td>
+      <td>To authenticate to GitHub on your behalf.</td>
+      <td>Stored on your device, encrypted with a key in the Android Keystore. Sent only to GitHub as the credential for requests you approve. Never sent to us.</td>
+    </tr>
+    <tr>
+      <td><strong>Repository and task details</strong>: repository names, branches, file paths, task contracts, drafts, and file content that you ask the app to read or write</td>
+      <td>To plan, approve and carry out the tasks you set up.</td>
+      <td>Stored in the app's private storage on your device. Sent to GitHub only when an approved operation needs it.</td>
+    </tr>
+    <tr>
+      <td><strong>Audit history</strong>: time, request ID, repository, operation, branch, path, decision, outcome, commit ID and pull request number</td>
+      <td>To show you what was requested and what happened.</td>
+      <td>Stored on your device only. It deliberately excludes file contents, credentials and tool inputs. You can clear it at any time.</td>
+    </tr>
+    <tr>
+      <td><strong>Session and relay credentials</strong>: a device ID, a device secret and session links, if you use the relay</td>
+      <td>To pair your phone with the agent session you start.</td>
+      <td>Stored on your device. See section 3 for what the relay keeps.</td>
+    </tr>
+    <tr>
+      <td><strong>Text you share into the app</strong> from another app, such as an assistant's reply</td>
+      <td>To check and import the reply into a task.</td>
+      <td>Handled on your device. The text is treated as data and is only checked, never executed.</td>
+    </tr>
+    <tr>
+      <td><strong>Notification and service state</strong></td>
+      <td>To show approval prompts and to keep an active session running.</td>
+      <td>Stays on your device.</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+<p>The app does not collect your location, contacts, photos, microphone or camera input, advertising ID, or any account identity. It does not include advertising or analytics libraries. App data is excluded from Android cloud backup and device-to-device transfer.</p>
+
+<h2 id="relay">3. The optional relay</h2>
+<p>The app can connect to a relay service so that an AI assistant can reach your phone without a direct connection. <strong>The relay is disabled by default.</strong> You turn it on in Setup, and you enter the relay address yourself. If you use the relay that Inscope XLabs operates on Cloudflare Workers, this section describes what it handles. If you enter a relay run by someone else, that operator is responsible for it and you should read their policy.</p>
+<h3>What our relay stores</h3>
+<ul>
+  <li>A one-way verifier of your device secret, not the secret itself.</li>
+  <li>A hash of each session capability, linked to your device ID, with an expiry. Capabilities are short-lived and expire automatically.</li>
+  <li>Short-lived grant records for a session: identifiers, the repository, the one branch and the paths the grant allows, and the credential for that grant. They are removed automatically when the grant expires.</li>
+  <li>The device and session identifiers and counters that route messages to your phone.</li>
+</ul>
+<h3>What passes through but is not stored</h3>
+<p>Requests and replies between the assistant and your phone pass through the relay in memory while they are delivered. The relay is designed not to keep request arguments, file contents, commit messages or response bodies after delivery. When you use the relay's push broker, a change that you approved is sent on to the GitHub API.</p>
+<h3>Logs</h3>
+<p>The relay is configured to log metadata only: time, device ID, session ID, request route and method, status or error code, and sizes. It does not log credentials, capabilities, query strings, repository paths or message bodies. Cloudflare, which provides the infrastructure, also processes network information such as IP addresses when requests reach the service, under its own terms.</p>
+
+<h2 id="sharing">4. Who receives data</h2>
+<ul>
+  <li><strong>GitHub.</strong> Your token and the repository content and changes that you approve are sent to GitHub. GitHub's own privacy statement applies to what it receives and stores.</li>
+  <li><strong>Cloudflare</strong>, only if you use our relay, as the infrastructure provider described in section 3.</li>
+  <li><strong>The AI assistant you choose.</strong> Gitana does not choose or control the assistant. Anything that you or the app hand to an assistant, such as a task link or the content it reads, is handled by that assistant's provider under its own terms.</li>
+</ul>
+<p>We do not sell your data and we do not share it with advertisers or data brokers. We may disclose information if the law requires it, but we hold very little: most of your data never reaches us.</p>
+
+<h2 id="permissions">5. Android permissions</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Permission</th><th>Used for</th></tr></thead>
+  <tbody>
+    <tr><td><code>INTERNET</code></td><td>Connect to GitHub and, if enabled, the relay. All connections use HTTPS.</td></tr>
+    <tr><td><code>ACCESS_NETWORK_STATE</code></td><td>Detect whether the phone is online so a session can pause and resume.</td></tr>
+    <tr><td><code>POST_NOTIFICATIONS</code></td><td>Show approval requests and the status of an active session.</td></tr>
+    <tr><td><code>FOREGROUND_SERVICE</code> and <code>FOREGROUND_SERVICE_SPECIAL_USE</code></td><td>Keep the local listener and the optional relay connection alive after you tap Start bridge. It runs until you tap Stop bridge, and a notification is shown while it runs.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="security">6. Security</h2>
+<ul>
+  <li>The GitHub token and relay secrets are encrypted at rest with keys in the Android Keystore.</li>
+  <li>Cleartext (non-HTTPS) network traffic is disabled.</li>
+  <li>Credentials and capabilities are not written to the app's audit history, and the relay does not log them.</li>
+  <li>Each session is limited to the repository, branch and paths that you approve, and you can revoke it at any time.</li>
+</ul>
+<p>No system is perfectly secure. Use a fine-grained GitHub token limited to the repositories and permissions the app needs, and revoke it on GitHub if you lose your phone.</p>
+
+<h2 id="retention">7. How long data is kept</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Data</th><th>Kept</th></tr></thead>
+  <tbody>
+    <tr><td>GitHub token, task data and drafts on your device</td><td>Until you remove them or uninstall the app.</td></tr>
+    <tr><td>Audit history on your device</td><td>30 days by default, then removed automatically. You can clear it sooner.</td></tr>
+    <tr><td>Finished request records on your device</td><td>Removed automatically after a retention period.</td></tr>
+    <tr><td>Relay capability hashes</td><td>Until they expire, which is minutes after issue.</td></tr>
+    <tr><td>Relay grant records</td><td>Until the grant expires.</td></tr>
+    <tr><td>Relay device verifier</td><td>Until you ask us to remove it. See <a href="delete-user-data.html">deleting your data</a>.</td></tr>
+    <tr><td>Relay metadata logs</td><td>For a limited period set by the hosting platform.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="choices">8. Your choices and rights</h2>
+<p>You control the data on your device: you can revoke your token, revoke a session, clear the audit history, and remove all app data. You can also turn the relay off. Step-by-step instructions are on the <a href="delete-user-data.html">delete your data</a> page.</p>
+<p>Depending on where you live, you may have the right to ask for access to, correction of, or deletion of personal data that we hold, or to object to how it is used. Because the app has no accounts and keeps almost nothing on our side, most requests can be completed by you in the app. For anything we hold, such as relay records, contact us at the address below.</p>
+
+<h2 id="children">9. Children</h2>
+<p>The app is a developer tool that needs a GitHub account and is not directed at children. We do not knowingly collect personal data from children under 13. If you believe a child has given us data, contact us and we will remove it.</p>
+
+<h2 id="changes">10. Changes to this policy</h2>
+<p>If we change what the app collects or how it uses data, we will update this page and its "Last updated" date before the change takes effect.</p>
+
+<h2 id="contact">11. Contact</h2>
+<p>Inscope XLabs<br>
+Email: <mark>[CONTACT EMAIL]</mark></p>
+
+<footer>This policy covers the Gitana Tool Bridge Android app and the relay service operated by Inscope XLabs.</footer>
+</main>
+</body>
+</html>
