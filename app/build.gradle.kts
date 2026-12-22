@@ -21,6 +21,12 @@ val debugBuildNumber: String = providers.environmentVariable("DEBUG_BUILD_NUMBER
   .orElse("local")
   .get()
 
+// R8 is on for release builds unless GITANA_MINIFY is set to false (see docs/r8-rules.md).
+val minifyRelease: Boolean = providers.environmentVariable("GITANA_MINIFY")
+  .map { it.trim().toBoolean() }
+  .orElse(true)
+  .get()
+
 android {
   namespace = "com.inscopexlabs.gitana.gitbridge"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -54,7 +60,12 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      // R8 shrinks, optimises and obfuscates the release build, and AGP puts the mapping file in the
+      // .aab for Play. Rules live in proguard-rules.pro and grow per docs/r8-rules.md. Set the
+      // environment variable GITANA_MINIFY=false (a Build Release APK input) to build without R8,
+      // for example to tell an R8 problem from an app problem.
+      isMinifyEnabled = minifyRelease
+      isShrinkResources = minifyRelease
       // Play Console asks for native debug symbols when the bundle holds .so files (they come from
       // dependencies). This packs a symbol table into the .aab so native crashes can be read. It
       // changes no code and no behaviour of the app.
