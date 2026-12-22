@@ -254,7 +254,7 @@ authorises no work package.
 
 - **Reason:** Room has no store for setup drafts or for published contracts that were never provisioned.
 - **Change:** amends MIG-6 and §14.1. After cut-over, setup drafts and unprovisioned published contracts stay in
-  their file stores and are still written. A guided-setup task is imported only when the operation journal records
-  an external step for it.
+  their file stores and are still written. A draft that was never published and has no journalled external step is
+  not imported. A published contract is still imported as a copy, so that MIG-2 applies to its branch.
 - **Decision:** Approved by the owner, 2026-12-22.
 - **Date:** 2026-12-22

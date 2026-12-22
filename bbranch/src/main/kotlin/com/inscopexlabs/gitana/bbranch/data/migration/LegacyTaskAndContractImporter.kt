@@ -273,9 +273,9 @@ internal class LegacyTaskAndContractImporter(
             }
 
             val journalEntries = journalEntriesByTask[taskId].orEmpty()
-            // Drafts and unprovisioned contracts stay in their files (ADD-016). Only a task with a
-            // recorded external step is imported.
-            if (existing == null && journalEntries.isEmpty()) continue
+            // A draft that was never published and has no recorded external step stays in its file
+            // (ADD-016). A published contract is still imported, so MIG-2 applies to its branch.
+            if (existing == null && contract == null && journalEntries.isEmpty()) continue
 
             val archiveVerified = archivesVerifiedByTask[taskId]
             val phaseOutcome = deriveGuidedPhase(draft, contract, archiveVerified, journalEntries)
