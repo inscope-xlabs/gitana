@@ -270,7 +270,9 @@ authorises no work package.
      needed for a new attempt is still required.
   7. Requests, offers, skips, expiries and assignments are recorded in the audit ledger.
 - **Conflict:** ADD-012 (`Approved`) puts leases and heartbeats out of scope. Approving this entry would lift that
-  exclusion for rule 4 only; otherwise rule 4 is dropped and the operator releases an abandoned assignment.
+  exclusion for rule 4 only; otherwise rule 4 is dropped and the operator releases an abandoned assignment. §3.2 also excludes
+  "autonomous agent discovery or orchestration"; the owner needs to confirm that assigning work to requesting
+  agents is not covered by that exclusion, or lift it too.
 - **Depends on:** a model of roles and stages (ADD-015, `Proposed`).
 - **Open:** capacity units, lease length and reservation time.
 - **Not authorised:** approval authorises no work package. It needs packages in the plan, a Coding Standards target
