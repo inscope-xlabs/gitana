@@ -159,7 +159,7 @@ Separate from the decisions above. Blank means **not authorised**.
 |---|---|---|---|
 | AUTH-1 | Implement Phase 0 documents | YES | 2026-12-12 |
 | AUTH-2 | Implement Phase 1 | P1.1, P1.2, P1.3: YES | 2026-12-12 |
-| AUTH-3 | Implement later phases (name them) | P2.1, P2.2, P2.3, P2.4: YES (2026-12-13); P2.5, P2.6: YES (2026-12-14); P2.7: YES (2026-12-15); Pre-phase workflow merge Stage 1 (parts of P3.3, P5.1, P5.2, P5.3): YES; **P3.1 to P3.5: YES (2026-12-20), each with its gate:** P3.1 after P0.2 and this closeout are merged; P3.2, P3.3 and P3.4 after P3.1 is merged; P3.5 after P3.2 to P3.4 are done, an automated upgrade test from a populated old install passes, and the owner has checked a device | 2026-12-20 |
+| AUTH-3 | Implement later phases (name them) | P2.1, P2.2, P2.3, P2.4: YES (2026-12-13); P2.5, P2.6: YES (2026-12-14); P2.7: YES (2026-12-15); Pre-phase workflow merge Stage 1 (parts of P3.3, P5.1, P5.2, P5.3): YES; **P3.1 to P3.5: YES (2026-12-20), each with its gate:** P3.1 after P0.2 and this closeout are merged; P3.2, P3.3 and P3.4 after P3.1 is merged; P3.5 after P3.2 to P3.4 are done, an automated upgrade test from a populated old install passes, and the owner has checked a device; **P4.0 to P4.4: YES (2026-12-22), in plan dependency order:** P4.1 and P4.3 build on Phase 3; P4.2 after P4.0 and P4.1; merges stay with the owner (AUTH-5) | 2026-12-22 |
 | AUTH-4 | Add approved dependencies | YES | 2026-12-12 |
 | AUTH-5 | Merge without separate approval | NO | 2026-12-12 |
 | AUTH-6 | Live GitHub or device operations by an agent | YES | 2026-12-12 |

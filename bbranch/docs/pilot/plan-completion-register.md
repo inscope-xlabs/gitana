@@ -17,7 +17,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 1 Containment | 3 | 3 | Done |
 | 2 Contract, persistence, migration | 7 | 7 | Done (P2.7 Done via #139) |
 | 3 Transition authority | 5 | 5 | P3.1–P3.5 Done; reaches `main` when #149 merges |
-| 4 Recovery and concurrency | 5 | 0 | P4.0 in review (pending physical-device WP-3 verification); P4.1–P4.4 not started |
+| 4 Recovery and concurrency | 5 | 0 | Approved 2026-12-22 (AUTH-3); branch `phase-4`; P4.0 in review (pending physical-device WP-3 verification); P4.1–P4.4 not started |
 | 5 Operator interface | 3 | 0 | Not started |
 | 6 Boundaries and legacy removal | 6 | 0 | Not started |
 | 7 Verification | 4 | 0 | Not started |
@@ -69,11 +69,11 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
-| P4.0 | Token persistence and security review (ADD-004) | P0.3 | No | In review | — | `FileSecureTokenStore` + `AndroidKeyStoreTokenKeyProvider` (AES-256-GCM, `noBackupFilesDir/bbranch/credentials/github_token.enc`), `PersistentGitHubTokenSource`, UI Save/Replace/Remove + CR-04 dialog, WP-1 versioned atomic history; `design/threat-model.md`, `06-guided-setup.md`, `design/migration-inventory.md`; `./gradlew :bbranch:testDebugUnitTest --tests "com.inscopexlabs.gitana.bbranch.setup.*" --tests "com.inscopexlabs.gitana.bbranch.github.*"` (98 tests passed), `./gradlew :bbranch:testDebugUnitTest --tests "com.inscopexlabs.gitana.bbranch.ui.*" --tests "com.inscopexlabs.gitana.bbranch.di.*" --tests "com.inscopexlabs.gitana.bbranch.workflow.*"` (58 tests passed), `./gradlew :task:contract:test :app:assembleDebug` (pass), `./gradlew :app:testDebugUnitTest --tests "com.inscopexlabs.gitana.gitbridge.ui.navigation.BridgeNavHostLaunchTest"` (pass). Pending WP-3 physical-device upgrade/restart/backup check before `Done`. |
-| P4.1 | Reconciliation | Phase 3 | No | Not started | — | — |
-| P4.2 | Credential-aware resume | P4.0, P4.1, D-03 | No | Not started | — | — |
-| P4.3 | Per-task concurrency | Phase 3 | No | Not started | — | — |
-| P4.4 | Local background work | D-05 | No | Not started | — | — |
+| P4.0 | Token persistence and security review (ADD-004) | P0.3 | Yes (AUTH-3, 2026-12-22) | In review | — | `FileSecureTokenStore` + `AndroidKeyStoreTokenKeyProvider` (AES-256-GCM, `noBackupFilesDir/bbranch/credentials/github_token.enc`), `PersistentGitHubTokenSource`, UI Save/Replace/Remove + CR-04 dialog, WP-1 versioned atomic history; `design/threat-model.md`, `06-guided-setup.md`, `design/migration-inventory.md`; `./gradlew :bbranch:testDebugUnitTest --tests "com.inscopexlabs.gitana.bbranch.setup.*" --tests "com.inscopexlabs.gitana.bbranch.github.*"` (98 tests passed), `./gradlew :bbranch:testDebugUnitTest --tests "com.inscopexlabs.gitana.bbranch.ui.*" --tests "com.inscopexlabs.gitana.bbranch.di.*" --tests "com.inscopexlabs.gitana.bbranch.workflow.*"` (58 tests passed), `./gradlew :task:contract:test :app:assembleDebug` (pass), `./gradlew :app:testDebugUnitTest --tests "com.inscopexlabs.gitana.gitbridge.ui.navigation.BridgeNavHostLaunchTest"` (pass). Pending WP-3 physical-device upgrade/restart/backup check before `Done`. |
+| P4.1 | Reconciliation | Phase 3 | Yes (AUTH-3, 2026-12-22) | Not started | — | — |
+| P4.2 | Credential-aware resume | P4.0, P4.1, D-03 | Yes (AUTH-3, 2026-12-22) | Not started | — | — |
+| P4.3 | Per-task concurrency | Phase 3 | Yes (AUTH-3, 2026-12-22) | Not started | — | — |
+| P4.4 | Local background work | D-05 | Yes (AUTH-3, 2026-12-22) | Not started | — | — |
 
 ### Phase 5
 
@@ -168,3 +168,4 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-22 | Owner accepted P3.1 to P3.4 and asked for P3.5. The first Build Debug APK run on `ec7b738` failed one `:app` navigation test (run 51022212941); fixed on `phase-3`. The rerun on `phase-3` also needed a second attempt for one `:bbranch` test (PIR-031). P3.5 started. No device check is recorded. |
 | 2026-12-22 | P3.5 built and moved to In review. Owner decided drafts and unprovisioned contracts stay in files (ADD-016). No device check is recorded. |
 | 2026-12-22 | Owner reported the P3.5 device check passed. P3.5 recorded Done; Phase 3 is complete on `phase-3`, pending the merge of #149. |
+| 2026-12-22 | Owner approved Phase 4 for execution (AUTH-3). Branch `phase-4` created from `phase-3`, following the D-12 pattern. No Phase 4 work started. |
