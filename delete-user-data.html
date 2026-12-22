@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delete your Gitana Tool Bridge data</title>
+<meta name="description" content="How to delete the data that the Gitana Tool Bridge Android app holds, on your device, on the relay and on GitHub.">
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1b1f24; --muted: #57606a; --line: #d8dee4;
+    --card: #f6f8fa; --accent: #0b5cad; --mark: #fff3bf;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1419; --fg: #e6e9ed; --muted: #9aa5b1; --line: #2c333b;
+      --card: #161c23; --accent: #6cb2ff; --mark: #5a4a00;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1419; --fg: #e6e9ed; --muted: #9aa5b1; --line: #2c333b;
+    --card: #161c23; --accent: #6cb2ff; --mark: #5a4a00;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: 0 0 4px; }
+  h2 { font-size: 1.25rem; margin: 2.2rem 0 .5rem; padding-top: .4rem; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .3rem; }
+  p, li { overflow-wrap: anywhere; }
+  li { margin: .25rem 0; }
+  a { color: var(--accent); }
+  .meta { color: var(--muted); margin: 0 0 1.4rem; }
+  .summary { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; }
+  .summary p { margin: .3rem 0; }
+  .table-wrap { overflow-x: auto; margin: .8rem 0; }
+  table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: .94rem; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border: 1px solid var(--line); }
+  th { background: var(--card); }
+  mark { background: var(--mark); color: inherit; padding: 0 3px; border-radius: 3px; }
+  code { font: .9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--card); padding: 1px 5px; border-radius: 4px; }
+  .ui { font-weight: 600; }
+  footer { margin-top: 2.5rem; color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Delete your Gitana Tool Bridge data</h1>
+<p class="meta">App: Gitana Tool Bridge (<code>com.inscopexlabs.gitana</code>) &middot; Developer: Inscope XLabs &middot; Last updated: 21 December 2026</p>
+
+<div class="summary">
+  <p><strong>There is no Gitana account to delete.</strong> The app does not ask you to sign up, so nothing is tied to a name or email address.</p>
+  <p>Almost all of your data lives on your phone, and you can remove it yourself in a minute (part 1). If you used the optional relay, part 2 explains what it keeps and how to ask us to remove it. Part 3 covers data that lives on GitHub, which is yours to manage there.</p>
+</div>
+
+<h2 id="device">1. Delete data on your phone</h2>
+<h3>Option A: remove everything at once</h3>
+<p>Either of these deletes the GitHub token, task data, drafts, relay secrets and audit history that the app holds. App data is not copied to Android cloud backup, so there is no backup copy to remove.</p>
+<ol>
+  <li><strong>Clear storage:</strong> open Android <span class="ui">Settings</span> &rarr; <span class="ui">Apps</span> &rarr; <span class="ui">Gitana Tool Bridge</span> &rarr; <span class="ui">Storage</span> &rarr; <span class="ui">Clear storage</span> (on some phones, <span class="ui">Clear data</span>). The app is reset to a fresh install.</li>
+  <li><strong>Or uninstall:</strong> press and hold the app icon, choose <span class="ui">Uninstall</span>, and confirm.</li>
+</ol>
+
+<h3>Option B: delete only some data, inside the app</h3>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>To remove</th><th>In the app</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Your saved GitHub token</td>
+      <td><span class="ui">Setup</span> &rarr; <span class="ui">Credentials</span> &rarr; <span class="ui">Revoke PAT</span>.<br>
+          In <span class="ui">Build Branch</span>: <span class="ui">Remove saved token</span>, then confirm.</td>
+    </tr>
+    <tr>
+      <td>Your relay device secret</td>
+      <td><span class="ui">Setup</span> &rarr; <span class="ui">Credentials</span> &rarr; <span class="ui">Revoke Device Secret</span>. You can also turn the relay off in the same section.</td>
+    </tr>
+    <tr>
+      <td>An active agent session, and its relay links</td>
+      <td><span class="ui">Session</span> &rarr; <span class="ui">Revoke</span>. Ending or revoking a session drops its drafts and revokes its relay links immediately.</td>
+    </tr>
+    <tr>
+      <td>A Build Branch draft</td>
+      <td><span class="ui">Build Branch</span> &rarr; discard the draft. This removes only the draft stored on your phone. It does not touch a task or branch that already exists on GitHub.</td>
+    </tr>
+    <tr>
+      <td>A task branch that the app created on GitHub</td>
+      <td><span class="ui">Build Branch</span> &rarr; <span class="ui">Delete task branch</span>, then confirm. This deletes the branch in your GitHub repository, which is separate from the data on your phone.</td>
+    </tr>
+    <tr>
+      <td>Your audit history</td>
+      <td><span class="ui">Audit</span> &rarr; <span class="ui">Clear Audit</span> &rarr; <span class="ui">Clear All</span>. This permanently removes all stored audit events from the device. Without this step, the app deletes audit events older than 30 days by itself.</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+<p>Saved repository history and provisioned task records on your phone have no separate delete button. To remove them, use Option A.</p>
+<p>Menu names can differ slightly between app versions and Android makers. If you cannot find an option, use Option A.</p>
+
+<h2 id="relay">2. Data on the relay</h2>
+<p>This applies only if you turned the relay on and used the relay that Inscope XLabs operates. If you never enabled it, we hold nothing about you. If you entered a relay run by someone else, ask that operator.</p>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>What the relay may hold</th><th>How it is deleted</th></tr></thead>
+  <tbody>
+    <tr><td>Session capability hashes</td><td>Expire automatically within minutes. Revoking the session removes them at once.</td></tr>
+    <tr><td>Session grant records (repository, branch, allowed paths, identifiers)</td><td>Expire automatically with the grant. Revoking the session ends them.</td></tr>
+    <tr><td>A verifier of your device secret, and your device ID</td><td>Kept until you ask us to remove them. Revoking the secret in the app stops it from working, but ask us if you want the record erased.</td></tr>
+    <tr><td>Metadata logs (time, device ID, status, sizes; never contents or credentials)</td><td>Kept by the hosting platform for a limited period and not editable by us. A deletion request covers anything we can remove.</td></tr>
+  </tbody>
+</table>
+</div>
+<h3>How to ask us to delete relay data</h3>
+<ol>
+  <li>Email <mark>douglasjwendell@gmail.com</mark> with the subject <code>Delete my Gitana data</code>.</li>
+  <li>Include your <strong>Device ID</strong>. You can find it in <span class="ui">Setup</span> &rarr; <span class="ui">Credentials</span>, in the relay section; it looks like <code>dev_&hellip;</code>. Never send us your GitHub token or your device secret.</li>
+  <li>We will confirm the request and delete the records we hold for that device ID within 30 days, then reply to tell you it is done.</li>
+</ol>
+
+<h2 id="github">3. Data on GitHub and with your AI assistant</h2>
+<p>Some data is outside the app and outside our control. You manage it there:</p>
+<ul>
+  <li><strong>Your GitHub token.</strong> Removing it from the app does not cancel it on GitHub. Go to GitHub &rarr; <span class="ui">Settings</span> &rarr; <span class="ui">Developer settings</span> &rarr; <span class="ui">Personal access tokens</span> and delete or revoke it. Do this too if you lose your phone.</li>
+  <li><strong>Branches, commits and pull requests</strong> that were created in your repositories through the app belong to your GitHub account. Delete them on GitHub if you no longer want them.</li>
+  <li><strong>Your AI assistant.</strong> Conversations and files that you gave to an assistant are held by its provider. Use that provider's tools to delete them.</li>
+</ul>
+
+<h2 id="notes">What we cannot delete</h2>
+<ul>
+  <li>Content already stored on GitHub or with your assistant provider, for the reasons above.</li>
+  <li>Hosting-platform metadata logs before their own retention period ends.</li>
+  <li>Records we are legally required to keep, if any. We hold very little, and we will tell you if a request cannot be fully met.</li>
+</ul>
+
+<h2 id="contact">Contact</h2>
+<p>Inscope XLabs<br>
+Email: <mark>douglasjwendell@gmail.com</mark></p>
+<p>See also our <a href="privacy-policy.html">privacy policy</a>.</p>
+
+<footer>This page describes how to delete data held by the Gitana Tool Bridge Android app and the relay service operated by Inscope XLabs.</footer>
+</main>
+</body>
+</html>
