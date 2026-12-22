@@ -409,8 +409,10 @@ class BridgeNavHostLaunchTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("bbranch_screen").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Draft From Wizard").let { nodes ->
-            assertEquals(0, nodes.fetchSemanticsNodes().size)
+        // The home list is re-read from storage asynchronously after the discard.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Draft From Wizard")
+                .fetchSemanticsNodes().isEmpty()
         }
         composeRule.onNodeWithTag("bbranch_home_item_task-prov").assertIsDisplayed()
     }
