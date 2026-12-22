@@ -55,6 +55,10 @@ android {
     release {
       isCrunchPngs = false
       isMinifyEnabled = false
+      // Play Console asks for native debug symbols when the bundle holds .so files (they come from
+      // dependencies). This packs a symbol table into the .aab so native crashes can be read. It
+      // changes no code and no behaviour of the app.
+      ndk { debugSymbolLevel = "SYMBOL_TABLE" }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
