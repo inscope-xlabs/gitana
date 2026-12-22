@@ -1,8 +1,8 @@
 # Transition tables (P0.2)
 
-**Status:** For owner approval. The owner's merge of this file is the approval (closeout Q10 A). P3.1 code may not start before it is merged (STA-5, AUTH-3).  
+**Status:** Approved (owner confirmed PR `#140` merged; register synced 2026-12-21).  
 **Authority:** Spec v2 §7 (phase, attempt, delivery, repository, operation), LIF-1 to LIF-6, ATT-1 to ATT-5, STA-1 to STA-4, PR-4, D-06 (both profiles).  
-**Rule:** these tables say what is permitted. Anything not listed is rejected. Section 7 records, for each place where `main` differs, what the code does today, so P3.1 knows what it must change. Nothing here changes code.
+**Rule:** these tables say what is permitted. Anything not listed is rejected. Section 7 records, for each place where `main` differed at P0.2 approval, what the code did then, so P3.1 knows what it must implement. Nothing here changes code.
 
 ## 1. Task phase
 

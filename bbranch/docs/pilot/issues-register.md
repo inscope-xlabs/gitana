@@ -108,6 +108,7 @@ The v3.1 addendum records (V31-OI-03, 8 December 2026) that the broker is not de
 ### PIR-012: State vocabularies
 `BuildBranchLifecycle`, `TaskStates` and the v3.1 task and response states.
 **Closes when:** one transition authority exists and the others are removed or are legacy import inputs only.
+**Progress (2026-12-21):** P3.1 added the canonical `bb:domain/` enums, transition tables (`TaskPhase`, `AttemptState`, `BranchState`, `DeliveryLifecycleState`, `OperationState`), `LegacyStateMapping`, and `RoomTaskTransitionBoundary` (`bb:application/`). Remains `Open` until P3.2–P3.5 switch all flows through the boundary and P6.6 removes replaced vocabularies.
 
 ### PIR-013: No backup
 `allowBackup="false"`; accepted for the pilot by specification §3.3 if the owner approves v2.

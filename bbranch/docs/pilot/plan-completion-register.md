@@ -13,10 +13,10 @@ The only place where status is recorded. Work packages are defined in the [imple
 
 | Phase | Packages | Done | State |
 |---|---|---|---|
-| 0 Decisions and designs | 6 | 4 | In progress (P0.2 in review in #140; P0.3 not started) |
+| 0 Decisions and designs | 6 | 5 | In progress (P0.2 Done via #140; P0.3 not started) |
 | 1 Containment | 3 | 3 | Done |
-| 2 Contract, persistence, migration | 7 | 6 | P2.6 Done (#138). P2.7 in review; Done when #139 is merged |
-| 3 Transition authority | 5 | 0 | Authorised 2026-12-20 with gates; not started. P3.1 waits for P0.2 (#140) |
+| 2 Contract, persistence, migration | 7 | 7 | Done (P2.7 Done via #139) |
+| 3 Transition authority | 5 | 0 | P3.1 In review (S2, local tests pass); P3.2–P3.5 not started (wait for P3.1 merge per D-12) |
 | 4 Recovery and concurrency | 5 | 0 | P4.0 in review (pending physical-device WP-3 verification); P4.1–P4.4 not started |
 | 5 Operator interface | 3 | 0 | Not started |
 | 6 Boundaries and legacy removal | 6 | 0 | Not started |
@@ -29,7 +29,7 @@ The only place where status is recorded. Work packages are defined in the [imple
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
 | P0.1 | Decisions D-01 to D-07 | Owner | Yes (2026-12-12) | Done | #104 | Owner answers recorded 2026-12-12 |
-| P0.2 | Transition tables | D-06 | Yes (AUTH-1, 2026-12-12) | In review | #140 | `design/transition-tables.md`. Done when the owner merges it (closeout Q10 A) |
+| P0.2 | Transition tables | D-06 | Yes (AUTH-1, 2026-12-12) | Done | #140 | `design/transition-tables.md`. Owner confirmed #140 merged (closeout Q10 A); register synced 2026-12-21 |
 | P0.3 | Threat model | — | Yes (AUTH-1, 2026-12-12) | Not started | — | — |
 | P0.4 | Contract mapping design | D-02, ADD-005 | Yes (AUTH-1, 2026-12-12) | Done | #106 | `design/contract-mapping.md`, `design/btc-1.3.schema.json`; owner approval recorded by merging |
 | P0.5 | Migration inventory | ADD-002 | Yes (AUTH-1, 2026-12-12) | Done | none (direct to `main`, `11e1270`, `a1a1330`); refreshed in #114 | `design/migration-inventory.md`, checked against `bb:` at `0737a0b`; merging #114 records the owner's acceptance |
@@ -53,13 +53,13 @@ The only place where status is recorded. Work packages are defined in the [imple
 | P2.4 | Durable journal and events | P2.2, P1.2 | Yes (AUTH-3, 2026-12-13) | Done | #112, #113 | `RoomOperationJournalTest`, `OperationJournalTest` (each state, restart to `OUTCOME_UNKNOWN`, retry); CI: Build Debug APK #188, #189 |
 | P2.5 | Trusted record projection | P2.2 | Yes (AUTH-3, 2026-12-14) | Done | CI green (owner confirmed 2026-12-14) | `gradle :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `gradle :app:testDebugUnitTest` (pass); `TrustedRecordStoreTest` (truncated trailing line preserved + append refused, corrupt intermediate line detected); `TrustedRecordProjectionTest` (idempotent lifecycle re-projection + delta append, broken chain fail-closed per affected task & index 0, truncated tail preserved/blocked + unattributed store-wide fail-closed, corrupt intermediate line stop, `PER-3` gate isolation) |
 | P2.6 | Migration | P0.5, P2.1 to P2.5 | Yes (AUTH-3, 2026-12-14) | Done | On `main` as `c32b440`, `cd7f322`; PIR-023 and PIR-024 fixed in #138 (merged); CI green on #138 (`test`, `export-schema`, `build-debug-apk` on `e269360`). PIR-022 accepted as a loss (D-11) | `gradle :bbranch:testDebugUnitTest :task:contract:test :app:assembleDebug`, `gradle :app:testDebugUnitTest` (pass; `:app:lintDebug` not run); `OperationJournalClassifierTest` (5 tests: `CANDIDATE:`-only -> `OUTCOME_UNKNOWN`, `COMMITTED:`, provisioner/committer/response strings, `FAILED:`, `OUTCOME_UNKNOWN`, pending `.intent`, unrecognised/empty `.done` & corrupt `.intent` flagged/preserved); `LegacyStorageMigratorTest` (5 tests: full non-destructive migration + legacy SHA-256 unchanged `MIG-5` + BTC 1.1 verbatim `CON-5`, pre-P2.3 flat artifact/archive verification, repeat & interrupted idempotency `MIG-3`, corrupt/mismatched/unreferenced preservation `MIG-4`, `CLEANUP_PENDING`/`FAILED` mapping & `MIG-1` collision); #138 adds tests for no attempt on a waiting task, `SUBMITTED` instead of `SIGNED_OFF`, `UNVERIFIED` branches, marker held back, repair and re-run, ledger findings without duplicates. Nothing calls `migrate` yet; P3.5 will |
-| P2.7 | Move producers and consumers to BTC 1.3 | P2.1 | Yes (AUTH-3, 2026-12-15) | In review | #116, #117, #118 | Slice a: `Btc13Mapper`. Slice b: guided setup freezes 1.3 with a verified operator. Slice c: dossier flow validates and freezes 1.3 only; 1.2 and 1.1 open read-only and cannot be frozen. CI green on #117 and on the code of #118. Gaps: design §7 step 4 not done (`BuildTaskContract`, `Btc12Contract` still live); continuing a legacy task through a new revision not built; PLN-4 partial (`design/contract-operations.md`); `AgentPromptBuilder` unchanged. Owner decides whether these close P2.7. **2026-12-20:** the owner decided (Q5 to Q8 A): the old classes stay until P6.6; PLN-4 sections and the prompt-builder check are in #139. P2.7 is Done when #139 is merged |
+| P2.7 | Move producers and consumers to BTC 1.3 | P2.1 | Yes (AUTH-3, 2026-12-15) | Done | #116, #117, #118, #139 | Slice a: `Btc13Mapper`. Slice b: guided setup freezes 1.3 with a verified operator. Slice c: dossier flow validates and freezes 1.3 only; 1.2 and 1.1 open read-only and cannot be frozen. Old classes stay until P6.6 (Q5 A, ADD-005 amended); PLN-4 sections and prompt-builder check merged in #139 (owner confirmed 2026-12-21) |
 
 ### Phase 3
 
 | ID | Work package | Depends on | Authorised | Status | Pull request | Evidence |
 |---|---|---|---|---|---|---|
-| P3.1 | Transition boundary | Phase 2, P0.2 | Yes (AUTH-3, 2026-12-20) | Not started | — | — |
+| P3.1 | Transition boundary | Phase 2, P0.2 | Yes (AUTH-3, 2026-12-20) | In review | — | Additive, S2: `bb:domain/` (`LifecycleModels`, `TransitionRules`, `LegacyStateMapping`), `bb:ledger/LedgerRedactor`, `RoomAuditLedger.appendStrict`, `PilotTaskPhase.DELIVERING`, `bb:application/` (`TransitionCommands`, `TaskTransitionBoundary` / `RoomTaskTransitionBoundary` writing state + `task_events` + redacted hash-chained `audit_ledger` in one Room transaction per LIF-6 / Q14 A). Existing flows unchanged (P3.2–P3.4). `./gradlew :bbranch:testDebugUnitTest --tests "com.inscopexlabs.gitana.bbranch.domain.*" --tests "com.inscopexlabs.gitana.bbranch.ledger.*" --tests "com.inscopexlabs.gitana.bbranch.application.*" --tests "com.inscopexlabs.gitana.bbranch.data.database.*"` passed (50/50: `TransitionRulesTest` 8, `AuditLedgerTest` 8, `LedgerRedactorTest` 5, `RoomAuditLedgerTest` 9, `ProvisionedTaskRepositoryTest` 4, `TaskTransitionBoundaryTest` 6, `BuildBranchDatabaseTest` 10). Pending owner review/merge and CI for `Done`. |
 | P3.2 | Original flow | P3.1 | Yes (AUTH-3, 2026-12-20) | Not started | — | — |
 | P3.3 | Guided setup | P3.1 | Yes (AUTH-3, 2026-12-20) | Not started | — | — |
 | P3.4 | v3.1 flow | P3.1, P1.1 | Yes (AUTH-3, 2026-12-20) | Not started | — | — |
@@ -160,3 +160,5 @@ The only place where status is recorded. Work packages are defined in the [imple
 | 2026-12-20 | Owner answered the Phase 2 closeout questionnaire ([phase-2-closeout-decisions.md](phase-2-closeout-decisions.md)): Q1 to Q3 A, Q4 B, Q5 to Q15 A, Q16 NO, Q17 A, P3.1 to P3.5 YES. Recorded as D-11 and D-12; AUTH-3 names P3.1 to P3.5 with their gates; ADD-005 amended (old classes live until P6.6). AUTH-4, AUTH-5 and AUTH-6 unchanged. |
 | 2026-12-20 | PIR-023 and PIR-024 fixed in #138 (merged, CI green). PIR-022 accepted as a loss. PIR-025 closed with #117, #119 and `Build Debug APK #209` on `0fcc6a2`. P2.6 marked Done on that evidence. AC-02 and AC-11 accepted, AC-10 accepted in part (digests unchanged; one model waits for P6.6). |
 | 2026-12-20 | #139 (PLN-4 sections, `AgentPromptBuilder` check) and #140 (P0.2 transition tables) opened. P2.7 is Done when #139 is merged; P0.2 is Done when #140 is merged. Phase 3 stays Not started: P3.1 waits for P0.2. |
+| 2026-12-21 | Owner confirmed #139 and #140 were already merged; P0.2 and P2.7 marked Done and `design/transition-tables.md` header synced. |
+| 2026-12-21 | P3.1 implemented (additive, switched off per D-12, Standard 2): added pure Kotlin `bb:domain/` models, exhaustive transition tables (P0.2 §1–§5) and `LegacyStateMapping` (§6); `bb:ledger/LedgerRedactor` and `RoomAuditLedger.appendStrict` (Q14 A); `PilotTaskPhase.DELIVERING`; `bb:application/TransitionCommands` and `RoomTaskTransitionBoundary` (single Room transaction for state, `task_events`, and redacted hash-chained `audit_ledger`). Targeted `:bbranch:testDebugUnitTest` passed (50/50). Moved to `In review` pending owner review/merge and CI before starting P3.2–P3.4. |

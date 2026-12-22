@@ -110,5 +110,49 @@ class RoomAuditLedger(
     companion object {
         /** The `task_events.kind` that the proof of concept used for its chained entries. */
         const val LEGACY_LEDGER_KIND: String = "ledger"
+
+        /**
+         * Appends one hash-chained, redacted row directly inside the caller's active Room
+         * transaction. Unlike [record], exceptions propagate so the surrounding transaction rolls
+         * back state, event, and ledger together (LIF-6, closeout Q14 A).
+         */
+        suspend fun appendStrict(
+            ledger: AuditLedgerDao,
+            subjectId: String,
+            recordedAtMillis: Long,
+            category: LedgerCategory,
+            event: String,
+            actor: String,
+            summary: String,
+            detail: String? = null,
+            explicitSecrets: Collection<String> = emptyList(),
+        ): Long {
+            val safeSummary = LedgerRedactor.redact(summary, explicitSecrets)
+            val safeDetail = LedgerRedactor.redactOrNull(detail, explicitSecrets)
+            val prev = ledger.lastHash(subjectId)
+            val hash = entryHash(
+                prevHash = prev,
+                taskId = subjectId,
+                recordedAtMillis = recordedAtMillis,
+                category = category,
+                event = event,
+                actor = actor,
+                summary = safeSummary,
+                detail = safeDetail,
+            )
+            return ledger.insert(
+                AuditLedgerEntity(
+                    subjectId = subjectId,
+                    recordedAtMillis = recordedAtMillis,
+                    category = category.wireName,
+                    event = event,
+                    actor = actor,
+                    summary = safeSummary,
+                    detail = safeDetail,
+                    prevHash = prev,
+                    hash = hash,
+                ),
+            )
+        }
     }
 }

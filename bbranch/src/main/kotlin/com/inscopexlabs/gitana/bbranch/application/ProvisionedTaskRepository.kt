@@ -35,6 +35,7 @@ object PilotTaskPhase {
     const val FROZEN: String = "FROZEN"
     const val ACTIVE: String = "ACTIVE"
     const val COLLECTING: String = "COLLECTING"
+    const val DELIVERING: String = "DELIVERING"
     const val COMPLETE: String = "COMPLETE"
     const val ABORTED: String = "ABORTED"
 }
