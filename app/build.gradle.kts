@@ -13,9 +13,14 @@ val appVersionCode: Int = providers.environmentVariable("VERSION_CODE")
   .orElse(providers.provider { ((System.currentTimeMillis() / 1000L - 1_735_689_600L) / 60L).toInt() })
   .get()
 
-// Debug builds are named 0.1.0-debug.<counter>. CI passes DEBUG_BUILD_NUMBER (the workflow's run
-// number, which rises by one on every run); a local or AI Studio build without it is named
-// 0.1.0-debug.local.
+// Versions are <major>.<minor>.<patch>, with -debug.<counter> on debug builds. major.minor is
+// appVersion in gradle.properties. CI passes VERSION_NAME and DEBUG_BUILD_NUMBER from
+// scripts/version.sh; a local or AI Studio build without them is <major>.<minor>.0-debug.local.
+val appVersionName: String = providers.environmentVariable("VERSION_NAME")
+  .map { it.trim() }
+  .orElse(providers.gradleProperty("appVersion").map { "$it.0" })
+  .get()
+
 val debugBuildNumber: String = providers.environmentVariable("DEBUG_BUILD_NUMBER")
   .map { it.trim() }
   .orElse("local")
@@ -30,7 +35,7 @@ android {
     minSdk = 26
     targetSdk = 36
     versionCode = appVersionCode
-    versionName = "0.1.0"
+    versionName = appVersionName
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -65,6 +70,8 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      // A separate app ID, so the debug and release builds install side by side.
+      applicationIdSuffix = ".debug"
       versionNameSuffix = "-debug.$debugBuildNumber"
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
