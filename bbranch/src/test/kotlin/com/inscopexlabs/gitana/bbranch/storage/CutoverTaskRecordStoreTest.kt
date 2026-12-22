@@ -6,7 +6,7 @@ import com.inscopexlabs.gitana.bbranch.application.RoomTaskTransitionBoundary
 import com.inscopexlabs.gitana.bbranch.data.database.BuildBranchDatabase
 import com.inscopexlabs.gitana.bbranch.data.migration.LegacyStorageMigrator
 import com.inscopexlabs.gitana.bbranch.delivery.VerifiedArchive
-import com.inscopexlabs.gitana.bbranch.github.RepositoryRef
+import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchLifecycle
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchTask
 import com.inscopexlabs.gitana.bbranch.model.DeliveryState
