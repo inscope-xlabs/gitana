@@ -11,6 +11,7 @@ import com.inscopexlabs.gitana.bbranch.model.BuildBranchLifecycle
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchTask
 import com.inscopexlabs.gitana.bbranch.model.DeliveryState
 import com.inscopexlabs.gitana.bbranch.model.RepositoryState
+import com.inscopexlabs.gitana.bbranch.model.StoredArtifact
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
