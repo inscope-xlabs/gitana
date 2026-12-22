@@ -50,6 +50,36 @@ import java.io.File
 @Config(sdk = [34])
 class LegacyStorageMigratorTest {
 
+    @Test
+    fun reimportDoesNotOverwriteATaskThatChangedAfterItWasStored() = runBlocking {
+        FileTaskRecordStore(rootDir).saveTask(
+            BuildBranchTask(
+                taskId = "poc-advanced",
+                executionId = "exec-advanced",
+                repository = RepositoryRef("octo", "poc-repo"),
+                branch = "bbranch/poc-advanced",
+                title = "Advanced Task",
+                objective = "Generate deliverable",
+                outputFileName = "out.md",
+                baseCommitSha = "1".repeat(40),
+                lifecycle = BuildBranchLifecycle.WAITING_FOR_AGENT,
+                repositoryState = RepositoryState.BRANCH_CREATED,
+                deliveryState = DeliveryState.PENDING,
+                contractDigest = "a".repeat(64),
+                createdAtMillis = 10_000L,
+            ),
+        )
+        val migrator = LegacyStorageMigrator(rootDir, db, clock = { nowMillis })
+        migrator.migrate()
+        val imported = db.taskDao().getById("poc-advanced")!!
+        db.taskDao().update(imported.copy(phase = "COMPLETE", recordVersion = 5L))
+
+        migrator.migrate(forceReimport = true)
+
+        assertEquals("COMPLETE", db.taskDao().getById("poc-advanced")?.phase)
+        assertTrue(db.deliveryRecordDao().listByTask("poc-advanced").size == 1)
+    }
+
     private lateinit var db: BuildBranchDatabase
     private lateinit var rootDir: File
     private var nowMillis = 100_000L

@@ -67,6 +67,10 @@ internal class LegacyTaskAndContractImporter(
             return
         }
 
+        // A record version above the initial one means the task changed after it was stored in Room.
+        // The legacy file is then the older evidence, so nothing is imported over the task (P3.5).
+        if (existing != null && existing.recordVersion > 1L) return
+
         val phaseOutcome = derivePocPhase(task, archiveVerified, hasCollectedArtifacts, journalEntries)
         val mappedPhase = phaseOutcome.first
         phaseOutcome.second?.let { attentionMsg ->
