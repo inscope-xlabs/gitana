@@ -1,0 +1,174 @@
+For a first-class Gitana Notes module, I’d treat it as an offline-first, local-first information capture and organization system, not just a text editor. The module should be deeply integrated into Gitana and Android, but still be modular and testable.
+
+1. Core capture and creation
+
+· Quick capture from:
+  · Home-screen widget
+  · App icon shortcuts
+  · Android share sheet: “Share to Gitana Notes”
+  · Android Notes role / default notes app integration, if eligible
+  · Deep links and intents
+· Multiple note types:
+  · Plain text
+  · Markdown / rich text
+  · Checklists and to-do lists
+  · Code blocks with syntax highlighting
+  · Images, audio attachments, and drawings
+· Voice notes with optional transcription
+· Camera capture + OCR to turn receipts, whiteboards, or documents into searchable notes
+· Handwriting/stylus support for tablets and foldables
+· Templates: meeting notes, daily journal, shopping list, project note, etc.
+· Autosave with undo/redo and draft recovery
+
+2. Editing experience
+
+· Markdown + WYSIWYG toggle
+· Checklists with progress and due dates
+· Inline images, file attachments, audio clips, and sketches
+· Slash commands or formatting toolbar
+· Keyboard shortcuts for tablets/Chromebooks
+· Stylus-friendly canvas for handwriting
+· Offline editing with conflict-safe merge
+· Rich paste handling: links, images, text formatting
+
+3. Organization
+
+· Folders/notebooks
+· Tags
+· Favorites and pinning
+· Archive and trash with restore
+· Color labels or note covers
+· Smart filters: “has attachments,” “contains checklist,” “created this week,” “locked notes”
+· Reminders and due dates
+· Optional backlinks / wiki-style links between notes
+· Optional calendar/day view for journal-style notes
+
+4. Search and retrieval
+
+· Instant full-text search across title, body, tags, checklist items, and attachment metadata
+· Room FTS support for large note collections
+· Filters by tag, folder, date, attachment type, locked status
+· Saved searches
+· OCR text included in search
+· Optional on-device semantic search or “ask my notes” feature, but only if privacy is preserved
+
+5. Sync, backup, and data ownership
+
+· Offline-first local database using Room
+· Sync via WorkManager with clear sync status
+· Conflict resolution strategy: last-write-wins is not enough for notes; use version history or merge prompts
+· Version history for note edits
+· Export/import:
+  · Markdown
+  · JSON
+  · PDF
+  · ZIP with attachments
+· Backup/restore to Gitana account or Google Drive, if Gitana supports accounts
+· Data portability and deletion controls
+
+6. Security and privacy
+
+· Per-note lock with biometric or device credential
+· Encrypted local storage for sensitive notes, e.g. SQLCipher or encrypted attachment storage
+· Hide sensitive note content in recent-apps preview
+· Secure attachment handling
+· Privacy-first defaults: no analytics or cloud sync unless explicitly enabled
+· Clear Data Safety declaration matching actual SDK behavior
+· Optional “incognito” or local-only notes
+
+7. Android platform integration
+
+· Jetpack Compose + Material 3
+· Dynamic color and dark theme
+· Edge-to-edge and predictive back
+· Home-screen widgets for quick note and recent notes
+· App shortcuts: “New note,” “New checklist,” “Voice note”
+· Share target for text, images, and files
+· Notification actions for reminders
+· App links/deep links to specific notes
+· Accessibility: TalkBack, font scaling, high contrast, keyboard navigation
+· WorkManager for reminders and sync
+· DataStore for user preferences
+· Room + FTS for storage/search
+
+8. Optional collaboration features
+
+Only if Gitana is account-based and collaboration is core:
+
+· Share note with view/edit permissions
+· Comments
+· Real-time collaboration
+· Shared notebooks
+· Activity history
+· Conflict resolution and permission model
+
+9. Optional AI features
+
+Keep these opt-in and privacy-safe:
+
+· Suggested title
+· Suggested tags
+· Summarize note
+· Rewrite/tone adjustment
+· Speech-to-text
+· OCR cleanup
+· “Ask my notes” semantic search
+· On-device processing where possible
+
+10. Suggested module architecture
+
+A first-class module should be a proper feature module, not a screen bolted onto the app:
+
+· :feature:notes — UI, ViewModels, navigation
+· :core:database — Room entities, DAOs, migrations
+· :core:datastore — preferences
+· :core:sync — sync engine and conflict handling
+· :core:security — encryption and biometric lock
+· :core:common — result types, dispatchers, utilities
+
+Suggested domain model:
+
+· Note
+· NoteContent
+· Attachment
+· Tag
+· Folder
+· ChecklistItem
+· Reminder
+· NoteVersion
+
+Recommended MVP vs later phases
+
+MVP
+
+· Text/Markdown notes
+· Checklists
+· Images/attachments
+· Autosave
+· Folders, tags, favorites
+· Full-text search
+· Trash/restore
+· Reminders
+· Quick-capture widget and share target
+· Offline Room storage
+· Export/import
+
+Phase 2
+
+· Voice notes and transcription
+· OCR
+· Handwriting/stylus
+· Per-note lock and encryption
+· Version history
+· Multi-device sync
+· Templates
+· Optional AI suggestions
+
+Phase 3
+
+· Collaboration
+· Backlinks/wiki links
+· Semantic search
+· Advanced automation
+
+The key is to make Gitana Notes fast to capture into, reliable offline, searchable, private by default, and deeply integrated with Android, while keeping the module cleanly separated so it can evolve without destabilizing the rest of the app.

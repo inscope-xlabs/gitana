@@ -1,0 +1,163 @@
+# Build Branch dashboard upgrade — overview
+
+## Goal
+Make **Build Branch’s primary surface** a **task dashboard**: a single, local-first inventory of operator work units with clear phase, next action, and navigation into setup or the active task. The host app still owns app chrome and when the module is shown; the module owns the task inventory and entry points.
+
+**Out of scope for this upgrade:** legacy Build Branch profile/UI paths. Design and implementation assume the **current pilot task model only** (one contract/lifecycle vocabulary, one task screen family).
+
+---
+
+## Problem
+`BuildBranchScreen` already lists drafts and provisioned tasks, but it is still a hybrid “home + odds and ends” surface rather than a deliberate product dashboard. Operators need to:
+
+1. See what needs attention without opening each task  
+2. Start or resume work with one obvious next step  
+3. Return from setup/task/ledger without losing orientation  
+
+without re-implementing handoff, delivery, or contract flows on the list itself.
+
+---
+
+## Product definition
+
+**Dashboard job (one sentence)**  
+> Show every in-flight Build Branch task, its phase, and the next operator action; route into setup or the task surface.
+
+| Is | Is not |
+|----|--------|
+| Local inventory of drafts + provisioned tasks | GitHub issue tracker or repo browser |
+| Phase + next-action oriented | Full handoff / delivery / validation UI |
+| Navigation hub for pilot flows | Bridge session manager or credential vault UI |
+| Module-owned list + row model | Host bottom-nav / global app shell |
+
+---
+
+## Scope
+
+### In scope
+- Dedicated **dashboard** composable + ViewModel (extract/replace ad-hoc home list behaviour)
+- **Unified row model** for drafts and provisioned tasks (stable id, title, repository, phase/status, next action)
+- **Next-action mapping** from pilot phase / record state (e.g. continue setup, open handoff, collect delivery, blocked, done)
+- **Navigation callbacks** to host/module graph: open task, open/continue draft or setup, start new task
+- Local-first observation of existing stores/repositories; explicit refresh only where already justified
+- Empty / loading / error affordances with stable test tags
+- Recovery-oriented badges for uncertain or failed durable operations (where the journal/record already exposes them)
+- Tests for row mapping, ordering, and open/back navigation
+
+### Out of scope
+- Legacy profile, legacy task screens, or dual-profile list sections  
+- Expanding RTB tool surface or git client publish flows  
+- Remote “sync all branch heads” as a default dashboard behaviour  
+- Destructive bulk actions; credential entry on the list (banner/status only if useful)  
+- Rebuilding TaskScreen tabs or setup wizard inside list rows  
+
+---
+
+## Information architecture
+
+```
+Host (shows Build Branch)
+└── Dashboard                          ← primary module entry
+    ├── New task → Setup wizard
+    ├── Row (draft) → Setup (resume/edit)
+    └── Row (provisioned) → Task screen
+            ├── Handoff
+            ├── Delivery
+            └── Details (contract, state)
+```
+
+Optional secondary entry (unchanged role): ledger/history — linked from dashboard chrome if already present, not merged into the row model.
+
+---
+
+## Row model (operator-facing)
+
+Each row should expose at least:
+
+| Field | Purpose |
+|--------|---------|
+| `id` | Navigation and test tags |
+| `title` | Primary label (placeholder if blank) |
+| `repository` | Context when scanning |
+| `phase` / status label | Pilot vocabulary only |
+| `nextAction` | Single primary affordance label |
+| `kind` | Draft vs provisioned (for routing only) |
+
+**Ordering (default):** needs action → in progress → completed/aborted.  
+**Filters (if needed later):** active vs done; drafts only — not required for the first slice.
+
+**Actions on the row:** open (primary); discard draft / delete provisioned only with existing confirm patterns.  
+**Actions not on the row:** copy handoff, view contract, validate delivery, commit, patch apply.
+
+---
+
+## Navigation contract
+
+Keep a small, id-based API (host or internal NavHost):
+
+- `onStartNewTask()`  
+- `onOpenDraft(draftId)` / continue setup  
+- `onOpenTask(taskId)`  
+- Back from setup/task returns to **dashboard**, not a third home  
+
+Process death: restore dashboard vs open task via existing saved-state patterns; prefer **ids**, not snapshots of full records across the boundary.
+
+---
+
+## Data and lifecycle
+
+- **Source of truth:** existing draft store + provisioned task repository (Room/local). Dashboard **collects** flows; it does not own GitHub.  
+- **Local-first:** list remains useful offline for already-known tasks.  
+- **Credentials:** optional banner if status is missing/rejected; do not block viewing the list.  
+- **Reconcile:** any remote refresh stays explicit and secondary to local inventory.
+
+---
+
+## UX principles
+
+1. One primary CTA per row (`nextAction`).  
+2. Title is always visible (never omit task title on summary surfaces).  
+3. Density favors **blocked / needs input** over completed history.  
+4. Stable semantics/test tags for list, empty state, and rows (`bbranch_home_*` or renamed `bbranch_dashboard_*` with a single migration).  
+
+---
+
+## Technical approach
+
+1. **Extract** dashboard UI/ViewModel from `BuildBranchScreen` so the screen file does not become a monolith.  
+2. **Map** domain records → row model in the ViewModel (or pure mapper), unit-tested.  
+3. **Wire** the same open/setup callbacks the host already uses; avoid parallel navigation paths.  
+4. **Pilot-only** types in the mapper — no branches for legacy profiles.  
+5. **Compose + VM tests** for empty list, mixed drafts/tasks, next-action labels, and click routing.
+
+---
+
+## Delivery slices
+
+| Slice | Outcome |
+|--------|---------|
+| **D1 – Model + mapper** | Row model, phase → next action, unit tests |
+| **D2 – Dashboard surface** | Extracted list UI, empty/error/loading, open/start callbacks |
+| **D3 – Host integration** | Single entry from host; back stack dashboard ↔ setup ↔ task |
+| **D4 – Attention polish** | Ordering, optional filters, recovery/uncertain badges |
+
+---
+
+## Success criteria
+
+- Operator can open Build Branch and see all pilot drafts and tasks without using legacy UI.  
+- Each row shows title, repository (or unset), status, and one next action.  
+- Opening a row lands on the correct setup or task surface; back returns to the dashboard.  
+- No legacy profile code paths are required for list or navigation.  
+- Tests cover mapper and primary navigation without live GitHub.
+
+---
+
+## Explicit non-goals (reminder)
+
+- Legacy profile support  
+- Shell/git client or RTB expansion  
+- Dashboard as delivery or approval console  
+- Automatic full-repo remote sync on every visit  
+
+This upgrade positions the dashboard as the **pilot control surface**; TaskScreen and Setup remain the places where work is actually done.
