@@ -13,6 +13,10 @@ import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyDecision
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageService
+import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageNotifier
+import com.inscopexlabs.gitana.gitbridge.core.messaging.AgentMessage
+import com.inscopexlabs.gitana.gitbridge.core.messaging.NotificationPostOutcome
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -21,6 +25,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalServerRoutesTest {
+private fun testMessageService(clock: ClockPort = object : ClockPort { override fun nowMillis() = 0L }): MessageService =
+    MessageService(
+        clock = clock,
+        notifier = object : MessageNotifier {
+            override fun showMessageNotification(message: AgentMessage) =
+                NotificationPostOutcome.Posted(1)
+            override fun cancelMessageNotification(messageId: String) {}
+        },
+    )
+
     private val validToken = "A".repeat(43)
 
     @Test
@@ -28,7 +42,7 @@ class LocalServerRoutesTest {
         val port = freePort()
         val bridge = fakeBridgeService()
         val server = LocalServer(
-            KtorListenerFactory(clock(), {}, FakeAgentAuthenticator(validToken), bridge),
+            KtorListenerFactory(clock(), {}, FakeAgentAuthenticator(validToken), bridge, testMessageService(clock())),
             {},
             port,
         )
@@ -131,7 +145,7 @@ class LocalServerRoutesTest {
     fun malformedToolRequestsAreRefusedWith400() = runBlocking {
         val port = freePort()
         val server = LocalServer(
-            KtorListenerFactory(clock(), {}, FakeAgentAuthenticator(validToken), fakeBridgeService()),
+            KtorListenerFactory(clock(), {}, FakeAgentAuthenticator(validToken), fakeBridgeService(), testMessageService(clock())),
             {},
             port,
         )
