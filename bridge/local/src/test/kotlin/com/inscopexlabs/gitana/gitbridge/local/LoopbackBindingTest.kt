@@ -12,6 +12,10 @@ import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyConfig
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngineImpl
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageService
+import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageNotifier
+import com.inscopexlabs.gitana.gitbridge.core.messaging.AgentMessage
+import com.inscopexlabs.gitana.gitbridge.core.messaging.NotificationPostOutcome
 import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -24,6 +28,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LoopbackBindingTest {
+private fun testMessageService(clock: ClockPort = object : ClockPort { override fun nowMillis() = 0L }): MessageService =
+    MessageService(
+        clock = clock,
+        notifier = object : MessageNotifier {
+            override fun showMessageNotification(message: AgentMessage) =
+                NotificationPostOutcome.Posted(1)
+            override fun cancelMessageNotification(messageId: String) {}
+        },
+    )
+
     @Test
     fun allowsOnlyLoopback() {
         assertTrue(LoopbackBinding.isAllowed("127.0.0.1"))
@@ -160,7 +174,7 @@ class LoopbackBindingTest {
             ),
             clock = clock,
         )
-        return LocalServer(KtorListenerFactory(clock, {}, FakeAgentAuthenticator(validToken), bridge), {}, port)
+        return LocalServer(KtorListenerFactory(clock, {}, FakeAgentAuthenticator(validToken), bridge, testMessageService(clock)), {}, port)
     }
 
     private fun freePort(): Int =
