@@ -14,6 +14,10 @@ import com.inscopexlabs.gitana.gitbridge.core.limits.ResourceLimits
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyDecision
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageService
+import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageNotifier
+import com.inscopexlabs.gitana.gitbridge.core.messaging.AgentMessage
+import com.inscopexlabs.gitana.gitbridge.core.messaging.NotificationPostOutcome
 import com.inscopexlabs.gitana.gitbridge.local.FakeAgentAuthenticator
 import com.inscopexlabs.gitana.gitbridge.local.KtorListenerFactory
 import com.inscopexlabs.gitana.gitbridge.local.LocalServer
@@ -34,6 +38,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalLimitsB10Test {
+private fun testMessageService(clock: ClockPort = object : ClockPort { override fun nowMillis() = 0L }): MessageService =
+    MessageService(
+        clock = clock,
+        notifier = object : MessageNotifier {
+            override fun showMessageNotification(message: AgentMessage) =
+                NotificationPostOutcome.Posted(1)
+            override fun cancelMessageNotification(messageId: String) {}
+        },
+    )
+
     private val validToken = "B".repeat(43)
 
     @Test
@@ -74,6 +88,7 @@ class LocalLimitsB10Test {
                 diagnostics = {},
                 agents = FakeAgentAuthenticator(validToken),
                 bridge = bridge,
+                messageService = testMessageService(clock),
                 limits = limits,
             ),
             diagnostics = {},
@@ -128,6 +143,7 @@ class LocalLimitsB10Test {
                 diagnostics = {},
                 agents = FakeAgentAuthenticator(validToken),
                 bridge = bridge,
+                messageService = testMessageService(clock),
                 limits = limits,
             ),
             diagnostics = {},
@@ -191,6 +207,7 @@ class LocalLimitsB10Test {
                 diagnostics = {},
                 agents = FakeAgentAuthenticator(validToken),
                 bridge = bridge,
+                messageService = testMessageService(clock),
                 limits = limits,
             ),
             diagnostics = {},
@@ -251,6 +268,7 @@ class LocalLimitsB10Test {
                 diagnostics = {},
                 agents = FakeAgentAuthenticator(validToken),
                 bridge = bridge,
+                messageService = testMessageService(clock),
                 limits = limits,
             ),
             diagnostics = {},
