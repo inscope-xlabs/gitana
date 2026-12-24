@@ -578,6 +578,7 @@ class BridgeGraph(
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
         // S6: when a session ends or is paused, its undispatched requests are cancelled.
         sessionService.addEndListener(UndispatchedRequestCanceller(service, serviceScope))
+        sessionService.addEndListener(messageService)
     }
 
     /**
@@ -629,6 +630,7 @@ class BridgeGraph(
         diagnostics = localDiagnostics,
         agents = localBinding.accessGate,
         bridge = localBinding.bridge,
+        messageService = messageService,
         limitsProvider = {
             LocalLimits(
                 maxRequestBytes = resourceLimits.maxRequestBytes.coerceIn(1024L, 4_194_304L),
