@@ -61,7 +61,7 @@ class AndroidMessageNotifier(
             )
 
             val builder = NotificationCompat.Builder(appContext, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification)
+                .setSmallIcon(R.drawable.ic_approval_notification)
                 .setContentTitle(title)
                 .setContentText(message.text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(message.text))
@@ -77,9 +77,9 @@ class AndroidMessageNotifier(
                     message.choices.forEachIndexed { index, choice ->
                         val pi = choicePendingIntent(message, choice, index)
                         builder.addAction(
-                            0,
-                            choice,
-                            pi,
+                            NotificationCompat.Action.Builder(0, choice, pi)
+                                .setAuthenticationRequired(true)
+                                .build(),
                         )
                     }
                 }
@@ -108,17 +108,13 @@ class AndroidMessageNotifier(
                     )
                         .addRemoteInput(remoteInput)
                         .setAllowGeneratedReplies(false)
+                        .setAuthenticationRequired(true)
                         .build()
                     builder.addAction(action)
                 }
                 MessageKind.NOTICE -> {
                     // No action buttons.
                 }
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // Require authentication for actions on Android 12+.
-                builder.setAuthenticationRequired(true)
             }
 
             val id = notificationIdFor(message.id)

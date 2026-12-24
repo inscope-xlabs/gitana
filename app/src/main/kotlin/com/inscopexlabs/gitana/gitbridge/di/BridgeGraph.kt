@@ -6,6 +6,8 @@ import com.inscopexlabs.gitana.gitbridge.approval.AndroidApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalCoordinator
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotificationReceiver
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotifier
+import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageService
+import com.inscopexlabs.gitana.gitbridge.messaging.AndroidMessageNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.BranchFileBaseline
 import com.inscopexlabs.gitana.gitbridge.approval.BranchFileBaselineReader
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.Principal
@@ -272,6 +274,9 @@ class BridgeGraph(
     )
 
     val approvalNotifier: ApprovalNotifier = AndroidApprovalNotifier(appContext, clock = clock)
+
+    val messageService: MessageService =
+        MessageService(clock = clock, notifier = AndroidMessageNotifier(appContext, clock = clock))
 
     val approvalCoordinator: ApprovalCoordinator = ApprovalCoordinator(
         notifier = approvalNotifier,
