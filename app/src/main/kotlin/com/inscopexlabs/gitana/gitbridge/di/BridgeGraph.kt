@@ -656,7 +656,10 @@ class BridgeGraph(
         relayConfigProvider = { activeRelayConfig.get() },
         isRelayCredentialProvisioned = { relayDeviceCredentialManager.isProvisioned() },
         networkMonitor = networkMonitor,
-        expireSessionsDue = { sessionService.expireDue() },
+        expireSessionsDue = {
+            sessionService.expireDue()
+            messageService.expireDue()
+        },
         pruneExpiredAudit = {
             try {
                 roomAuditSink.pruneExpired()
