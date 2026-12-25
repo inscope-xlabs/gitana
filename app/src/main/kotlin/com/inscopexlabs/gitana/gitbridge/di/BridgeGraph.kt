@@ -657,8 +657,9 @@ class BridgeGraph(
         isRelayCredentialProvisioned = { relayDeviceCredentialManager.isProvisioned() },
         networkMonitor = networkMonitor,
         expireSessionsDue = {
-            sessionService.expireDue()
+            val expiredSessions = sessionService.expireDue()
             messageService.expireDue()
+            expiredSessions
         },
         pruneExpiredAudit = {
             try {

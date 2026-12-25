@@ -337,9 +337,9 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
         appendLine(bearer)
         appendLine()
         appendLine("Messaging (POST /api/v1/messages, GET /api/v1/messages/{id}):")
-        appendLine("- Notice: {"kind":"notice","text":"…","severity":"info"} → status delivered")
-        appendLine("- Decision: {"kind":"decision","text":"…","choices":["Yes","No"]} → poll until answered")
-        appendLine("- Question: {"kind":"question","text":"…"} → poll until answered")
+        appendLine("- Notice: {\"kind\":\"notice\",\"text\":\"…\",\"severity\":\"info\"} → status delivered")
+        appendLine("- Decision: {\"kind\":\"decision\",\"text\":\"…\",\"choices\":[\"Yes\",\"No\"]} → poll until answered")
+        appendLine("- Question: {\"kind\":\"question\",\"text\":\"…\"} → poll until answered")
         appendLine("Poll GET /api/v1/messages/{id} with the same bearer until status is not pending.")
         appendLine("See docs/agent-messaging-api.md for curl examples.")
     }
