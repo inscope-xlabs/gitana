@@ -12,14 +12,17 @@ Proposed changes to approved scope, architecture or requirements of the RORG imp
 
 | ID | Title | Status | Affects |
 |---|---|---|---|
-| — | (none yet) | — | — |
+| CR-RORG-001 | Owner changes to scope and requirements | Approved | §2, Phases 2 to 6, 8 |
 
 ## Entries
 
-(None recorded. 2026-12-25 plan review found no authorised scope or architecture changes requiring a change request.)
+### CR-RORG-001: Owner changes to scope and requirements
+
+Approved by the owner, 2026-12-25 (D-RORG-05 to 10). Reflected in [ADD-RORG-001](addendum-register.md). The plan file is unchanged.
 
 ## History
 
 | Date | Change |
 |---|---|
 | 2026-12-25 | Register established empty. |
+| 2026-12-25 | CR-RORG-001 recorded as approved. |

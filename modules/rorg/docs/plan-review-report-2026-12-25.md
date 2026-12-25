@@ -68,3 +68,7 @@ All registers start empty of invented approvals, completion evidence or implemen
 - This report forms part of the pull-request description.
 
 **Governing rule observed:** Preserve the plan’s authority. Correct only explicitly authorised material defects; record every other alteration in the appropriate external register.
+
+## 7. Follow-up, 2026-12-25
+
+After this report, owner decisions D-RORG-05 to 11 were recorded, with ADD-RORG-001 and CR-RORG-001. Decisions D-RORG-01 to 04 and 12 are open. Issues RIR-006 to 012 were added, three of them High severity (006, 007, 009). Sections 3, 4 and 6 above describe the state before these changes. The plan file remains unchanged.
