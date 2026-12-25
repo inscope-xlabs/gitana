@@ -14,7 +14,7 @@ The only place where status is recorded for the RORG implementation plan. Work i
 
 | Phase | Title | Status | Evidence |
 |---|---|---|---|
-| 1 | Architecture and Contract Definition | Not started | — |
+| 1 | Architecture and Contract Definition | In review | Drafts P1.1–P1.5 awaiting owner acceptance |
 | 2 | GitHub Credential Vault | Not started | — |
 | 3 | RORG Gateway Core | Not started | — |
 | 4 | RORG Installation Module | Not started | — |
@@ -30,11 +30,11 @@ The only place where status is recorded for the RORG implementation plan. Work i
 
 | ID | Deliverable | Status | Pull request | Evidence |
 |---|---|---|---|---|
-| P1.1 | RORG Architecture Specification v1 | Not started | — | — |
-| P1.2 | RORG API Contract v1 | Not started | — | — |
-| P1.3 | RORG Credential and Authorization Model v1 | Not started | — | — |
-| P1.4 | RORG Installation and Provisioning Contract v1 | Not started | — | — |
-| P1.5 | Threat Model and Trust Boundary Specification | Not started | — | — |
+| P1.1 | RORG Architecture Specification v1 | In review | — | Draft: [`rorg-architecture-v1.md`](rorg-architecture-v1.md) (awaiting owner acceptance) |
+| P1.2 | RORG API Contract v1 | In review | — | Draft: [`rorg-api-contract-v1.md`](rorg-api-contract-v1.md) (awaiting owner acceptance) |
+| P1.3 | RORG Credential and Authorization Model v1 | In review | — | Draft: [`rorg-credential-and-authorization-model-v1.md`](rorg-credential-and-authorization-model-v1.md) (awaiting owner acceptance) |
+| P1.4 | RORG Installation and Provisioning Contract v1 | In review | — | Draft: [`rorg-installation-and-provisioning-contract-v1.md`](rorg-installation-and-provisioning-contract-v1.md) (awaiting owner acceptance) |
+| P1.5 | Threat Model and Trust Boundary Specification | In review | — | Draft: [`rorg-threat-model-v1.md`](rorg-threat-model-v1.md) (awaiting owner acceptance) |
 
 ### Phase 2 — GitHub Credential Vault
 
@@ -128,3 +128,4 @@ The only place where status is recorded for the RORG implementation plan. Work i
 | Date | Change |
 |---|---|
 | 2026-12-25 | Register established by plan review. No phases started. Authoritative plan remains unchanged. |
+| 2026-12-25 | Drafted P1.1–P1.5 Phase 1 specification documents aligned with D-RORG-01–12 and ADD-RORG-001/002. Marked `In review` awaiting owner acceptance; nothing marked `Done`. |
