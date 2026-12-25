@@ -174,7 +174,7 @@ private fun testMessageService(clock: ClockPort = object : ClockPort { override 
 
 
     @Test
-    fun messagingRoutesCoverNoticeDecisionQuestionAuthAndUnknownId() = runBlocking {
+    fun messagingRoutesCoverSharedFormatAuthAndUnknownRef() = runBlocking {
         val port = freePort()
         val clock = clock()
         val messages = testMessageService(clock)
@@ -190,47 +190,30 @@ private fun testMessageService(clock: ClockPort = object : ClockPort { override 
             val auth = listOf("Host: 127.0.0.1:$port", "Authorization: Bearer $validToken")
             val hostOnly = listOf("Host: 127.0.0.1:$port")
 
-            // Missing bearer
-            val noAuth = request(port, "POST", "/api/v1/messages", hostOnly, """{"kind":"notice","text":"hi"}""")
+            val noAuth = request(
+                port, "POST", "/api/v1/messages", hostOnly,
+                """{"v":1,"messages":[{"ref":"n1","code":"NOTE","severity":"info","text":"hi"}]}""",
+            )
             assertTrue(noAuth, noAuth.startsWith("HTTP/1.1 401"))
 
-            // Notice
-            val notice = request(
+            val batch = request(
                 port, "POST", "/api/v1/messages", auth,
-                """{"kind":"notice","text":"Task complete.","severity":"info"}""",
+                """{"v":1,"messages":[
+                  {"ref":"n1","code":"NOTE","severity":"info","text":"Done."},
+                  {"ref":"d1","code":"DECIDE","choices":["Yes","No"],"text":"Go?"},
+                  {"ref":"q1","code":"ASK","text":"Title?"}
+                ]}""",
             )
-            assertTrue(notice, notice.startsWith("HTTP/1.1 202"))
-            assertTrue(notice, """"status":"delivered"""" in notice)
-            assertTrue(notice, """"id":"msg_""" in notice || """"id":"""" in notice)
+            assertTrue(batch, batch.startsWith("HTTP/1.1 202"))
+            assertTrue(batch, """"status":"delivered"""" in batch)
+            assertTrue(batch, """"status":"pending"""" in batch)
+            assertTrue(batch, """"ref":"n1"""" in batch)
 
-            // Decision
-            val decision = request(
-                port, "POST", "/api/v1/messages", auth,
-                """{"kind":"decision","text":"Merge?","choices":["Yes","No"]}""",
-            )
-            assertTrue(decision, decision.startsWith("HTTP/1.1 202"))
-            assertTrue(decision, """"status":"pending"""" in decision)
-
-            // Question
-            val question = request(
-                port, "POST", "/api/v1/messages", auth,
-                """{"kind":"question","text":"PR title?"}""",
-            )
-            assertTrue(question, question.startsWith("HTTP/1.1 202"))
-            assertTrue(question, """"status":"pending"""" in question)
-
-            // Extract id from question response body
-            val idLine = question.lines().firstOrNull { "\"id\"" in it } ?: question
-            val idMatch = Regex(""""id"\s*:\s*"([^"]+)"""").find(question)
-            assertTrue("expected id in $question", idMatch != null)
-            val id = idMatch!!.groupValues[1]
-
-            val getPending = request(port, "GET", "/api/v1/messages/$id", auth)
+            val getPending = request(port, "GET", "/api/v1/messages/q1", auth)
             assertTrue(getPending, getPending.startsWith("HTTP/1.1 200"))
             assertTrue(getPending, """"status":"pending"""" in getPending)
 
-            // Unknown id
-            val unknown = request(port, "GET", "/api/v1/messages/msg_does_not_exist", auth)
+            val unknown = request(port, "GET", "/api/v1/messages/nope", auth)
             assertTrue(unknown, unknown.startsWith("HTTP/1.1 404"))
             assertTrue(unknown, "NOT_FOUND" in unknown)
         } finally {
