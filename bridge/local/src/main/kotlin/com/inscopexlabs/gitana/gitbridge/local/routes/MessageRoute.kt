@@ -1,18 +1,13 @@
 package com.inscopexlabs.gitana.gitbridge.local.routes
 
-import com.inscopexlabs.gitana.gitbridge.contracts.error.BridgeError
-import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCategory
-import com.inscopexlabs.gitana.gitbridge.contracts.error.ErrorCode
-import com.inscopexlabs.gitana.gitbridge.contracts.error.ExecutionState
 import com.inscopexlabs.gitana.gitbridge.core.application.RequestGuard
-import com.inscopexlabs.gitana.gitbridge.core.messaging.CreateMessageResult
-import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageKind
-import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageLookupResult
 import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageService
-import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageSeverity
-import com.inscopexlabs.gitana.gitbridge.local.mapping.StrictJson
+import com.inscopexlabs.gitana.task.contract.messaging.MessageBatchReply
+import com.inscopexlabs.gitana.task.contract.messaging.MessageError
+import com.inscopexlabs.gitana.task.contract.messaging.MessageReply
+import com.inscopexlabs.gitana.task.contract.messaging.MessageValidator
+import com.inscopexlabs.gitana.task.contract.messaging.ValidationResult
 import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receive
@@ -21,179 +16,81 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Loopback messaging routes (Milestone 1).
+ * Loopback messaging routes (plan revision 2, Milestone 1).
  *
- * POST /api/v1/messages
- * GET  /api/v1/messages/{id}
- *
- * Owner is taken from the authenticated session guard. Unknown fields and wrong types are rejected.
+ * POST /api/v1/messages — batch request → reply object, HTTP 202
+ * GET  /api/v1/messages/{ref} — reply object for one ref
  */
 class MessageRoute(
     private val messages: MessageService,
 ) {
     suspend fun create(call: ApplicationCall, guard: RequestGuard) {
-        val bodyBytes = call.receive<ByteArray>()
         val bodyText = try {
-            String(bodyBytes, Charsets.UTF_8)
+            String(call.receive<ByteArray>(), Charsets.UTF_8)
         } catch (_: Exception) {
-            reject(call, validation("Request body is not valid UTF-8."))
-            return
-        }
-        if (!StrictJson.isStrictObject(bodyText)) {
-            reject(call, validation("Request body is not valid JSON."))
-            return
-        }
-        val root = try {
-            JSONObject(bodyText)
-        } catch (_: Exception) {
-            reject(call, validation("Request body is not valid JSON."))
+            respondError(call, MessageError("VALIDATION_FAILED", "Request body is not valid UTF-8."), 400)
             return
         }
 
-        // Reject unknown fields.
-        val allowed = setOf("kind", "text", "severity", "choices")
-        val keys = root.keys().asSequence().toSet()
-        val unknown = keys - allowed
-        if (unknown.isNotEmpty()) {
-            reject(call, validation("Unknown field(s): ${unknown.sorted().joinToString(", ")}."))
-            return
-        }
-
-        val kindWire = root.optString("kind", "")
-        val kind = MessageKind.fromWire(kindWire)
-            ?: return reject(call, validation("kind must be notice, decision or question."))
-
-        if (!root.has("text") || root.opt("text") !is String) {
-            return reject(call, validation("text must be a string."))
-        }
-        val text = root.getString("text")
-
-        val severity: MessageSeverity? = if (root.has("severity")) {
-            val s = root.opt("severity")
-            if (s !is String) return reject(call, validation("severity must be a string."))
-            MessageSeverity.fromWire(s)
-                ?: return reject(call, validation("severity must be info, warning or error."))
-        } else {
-            null
-        }
-
-        val choices: List<String> = if (root.has("choices")) {
-            val c = root.opt("choices")
-            if (c !is JSONArray) return reject(call, validation("choices must be an array of strings."))
-            (0 until c.length()).map { i ->
-                val item = c.opt(i)
-                if (item !is String) {
-                    return reject(call, validation("each choice must be a string."))
-                }
-                item
+        when (val parsed = MessageValidator.parseAndValidate(bodyText)) {
+            is ValidationResult.Fail -> {
+                respondError(call, parsed.error, 400)
             }
-        } else {
-            emptyList()
-        }
-
-        when (val result = messages.create(guard.owner, kind, text, severity, choices)) {
-            is CreateMessageResult.Ok -> {
-                val msg = result.message
-                val statusCode = if (msg.status.name == "DELIVERED") {
-                    HttpStatusCode.Accepted
-                } else {
-                    HttpStatusCode.Accepted
+            is ValidationResult.Ok -> {
+                when (val result = messages.createBatch(guard.owner, parsed.request)) {
+                    is MessageService.BatchResult.Ok ->
+                        call.respondText(
+                            replyJson(result.reply),
+                            ContentType.Application.Json,
+                            HttpStatusCode.Accepted,
+                        )
+                    is MessageService.BatchResult.Rejected ->
+                        respondError(call, result.error, result.httpStatus)
                 }
-                call.respondText(
-                    JSONObject()
-                        .put("id", msg.id)
-                        .put("status", msg.status.toWire())
-                        .toString(),
-                    ContentType.Application.Json,
-                    statusCode,
-                )
-            }
-            is CreateMessageResult.Rejected -> {
-                val (code, http) = when (result.code) {
-                    "RATE_LIMITED" -> ErrorCode.RATE_LIMITED to 429
-                    "FORBIDDEN" -> ErrorCode.FORBIDDEN to 403
-                    "VALIDATION_FAILED" -> ErrorCode.VALIDATION_FAILED to 400
-                    else -> ErrorCode.INTERNAL to 500
-                }
-                reject(
-                    call,
-                    BridgeError(
-                        code,
-                        when (code) {
-                            ErrorCode.RATE_LIMITED -> ErrorCategory.RESOURCE_LIMIT
-                            ErrorCode.FORBIDDEN -> ErrorCategory.AUTHORIZATION
-                            ErrorCode.VALIDATION_FAILED -> ErrorCategory.VALIDATION
-                            else -> ErrorCategory.INTERNAL
-                        },
-                        http,
-                        false,
-                        ExecutionState.FAILED,
-                        result.message,
-                    ),
-                )
             }
         }
     }
 
-    suspend fun get(call: ApplicationCall, id: String, guard: RequestGuard) {
-        when (val result = messages.get(guard.owner, id)) {
-            is MessageLookupResult.NotFound -> {
-                reject(
-                    call,
-                    BridgeError(
-                        ErrorCode.NOT_FOUND,
-                        ErrorCategory.PROVIDER,
-                        404,
-                        false,
-                        ExecutionState.FAILED,
-                        "Unknown message id.",
-                    ),
-                )
-            }
-            is MessageLookupResult.Ok -> {
-                val msg = result.message
-                val json = JSONObject()
-                    .put("id", msg.id)
-                    .put("status", msg.status.toWire())
-                if (msg.answer != null) {
-                    json.put("answer", msg.answer)
-                }
+    suspend fun get(call: ApplicationCall, ref: String, guard: RequestGuard) {
+        when (val result = messages.getByRef(guard.owner, ref)) {
+            is MessageService.BatchResult.Ok ->
                 call.respondText(
-                    json.toString(),
+                    replyJson(result.reply),
                     ContentType.Application.Json,
                     HttpStatusCode.OK,
                 )
-            }
+            is MessageService.BatchResult.Rejected ->
+                respondError(call, result.error, result.httpStatus)
         }
     }
 
-    private suspend fun reject(call: ApplicationCall, error: BridgeError) {
+    private suspend fun respondError(call: ApplicationCall, error: MessageError, httpStatus: Int) {
         call.respondText(
             errorJson(error),
             ContentType.Application.Json,
-            HttpStatusCode.fromValue(error.httpStatus ?: 400),
+            HttpStatusCode.fromValue(httpStatus),
         )
     }
 
-    private fun validation(message: String): BridgeError = BridgeError(
-        ErrorCode.VALIDATION_FAILED,
-        ErrorCategory.VALIDATION,
-        400,
-        false,
-        ExecutionState.FAILED,
-        message,
-    )
+    private fun replyJson(reply: MessageBatchReply): String {
+        val arr = JSONArray()
+        for (r in reply.replies) {
+            arr.put(replyItem(r))
+        }
+        return JSONObject().put("v", reply.version).put("replies", arr).toString()
+    }
 
-    private fun errorJson(error: BridgeError): String = JSONObject()
-        .put(
-            "error",
-            JSONObject()
-                .put("code", error.code.name)
-                .put("category", error.category.name)
-                .put("http_status", error.httpStatus)
-                .put("retryable", error.retryable)
-                .put("execution_state", error.executionState.name)
-                .put("message", error.message),
-        )
-        .toString()
+    private fun replyItem(r: MessageReply): JSONObject {
+        val o = JSONObject().put("ref", r.ref).put("status", r.status.toWire())
+        if (r.answer != null) o.put("answer", r.answer)
+        return o
+    }
+
+    private fun errorJson(error: MessageError): String {
+        val err = JSONObject()
+            .put("code", error.code)
+            .put("message", error.message)
+        if (error.ref != null) err.put("ref", error.ref)
+        return JSONObject().put("v", 1).put("error", err).toString()
+    }
 }
