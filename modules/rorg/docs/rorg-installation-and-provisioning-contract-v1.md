@@ -106,7 +106,8 @@ Every installation step is **idempotent and safely resumable** after transient n
        "gatewayId": "gw_01j8w...",
        "controlKeyId": "ck_01j8w...",
        "controlKeyMaterial": "<base64url-256bit-hmac-key>",
-       "clientLabel": "Gitana Android"
+       "clientLabel": "Gitana Android",
+       "registrationNonce": "<base64url-128bit>"
      }
      ```
 2. Gateway validates:
@@ -114,7 +115,7 @@ Every installation step is **idempotent and safely resumable** after transient n
    - `gatewayId` matches `RORG_GATEWAY_ID` Worker Secret.
    - `SHA-256(bootstrapToken)` matches `RORG_BOOTSTRAP_TOKEN_HASH` (constant-time).
 3. Gateway persists `(controlKeyId, wrappedControlKey)` encrypted under `RORG_KEK_V1` in `StateStorePort`, sets `registered = true`, and permanently **disables** `/v1/admin/register` (bootstrap token becomes unusable even if replayed).
-4. Gateway returns `201 Created` signed with the **newly registered** `controlKey` so Gitana cryptographically verifies both sides hold the same key.
+4. Gateway returns `201 Created` signed with the **newly registered** `controlKey` (format in `P1.2` §2.2) so Gitana verifies both sides hold the same key.
 
 ### 4.2 Ownership Verification
 
@@ -163,14 +164,14 @@ Authenticated with Control-Plane HMAC-SHA256 signature (`P1.2` §2.1) — **defe
 
 1. Verify HMAC signature, timestamp skew (`≤ ±300 s`), and unique nonce (reject replays).
 2. Verify `tokenType == "fine_grained_pat"` and reject classic PAT prefixes (`400 CLASSIC_PAT_REJECTED`).
-3. Verify idempotency: if `credentialId` already exists for a **different** `canonicalRepoId`, reject with `409 REPO_MISMATCH`.
+3. Verify identity and idempotency (`P1.3` §3.2): a repeated `transferId` returns the original result; an existing `credentialId` with a new `transferId` returns `409 CREDENTIAL_EXISTS`, or `409 REPO_MISMATCH` if the repository differs.
 4. **Independently execute** the fail-closed validation gate (`P1.3` §4) directly from the gateway to GitHub (`GET` repo/branches + non-mutating write probes). If failed or ambiguous → discard `patValue` from memory and return `403 PAT_VALIDATION_FAILED`.
 5. Envelope-encrypt `patValue` with fresh DEK wrapped by `RORG_KEK_V1` (`P1.3` §3.1) and persist.
 6. Emit credential-free audit event (`credential.provisioned`) and return `201 Created` with non-sensitive metadata only (never echo `patValue`).
 
 ### 5.4 Post-Provision Update & Revoke (`D-RORG-09`)
 
-- **Update / Replace (`PUT /v1/admin/credentials/{credentialId}`):** Same transfer checks and HMAC signing. Rejects changing `canonicalRepoId` (`409 REPO_MISMATCH`). Revokes active grants bound to the replaced credential version by default.
+- **Update / Replace (`PUT /v1/admin/credentials/{credentialId}`):** Same transfer checks and HMAC signing. Rejects changing `canonicalRepoId` (`409 REPO_MISMATCH`). On success, increments `credentialVersion` and revokes all grants bound to earlier versions. A failed check leaves the old token and version in place.
 - **Revoke (`POST /v1/admin/credentials/{credentialId}/revoke`):** Erases encrypted envelope on gateway, revokes all dependent grants immediately, returns updated tombstone metadata. Also remind the user to revoke the PAT in GitHub Settings if they wish to invalidate it at GitHub.
 - **Partial/offline handling:** If a gateway is unreachable during revoke, mark local association `REVOCATION_PENDING_SYNC`, display a warning banner, prevent new grants using that credential, and retry on next connectivity.
 

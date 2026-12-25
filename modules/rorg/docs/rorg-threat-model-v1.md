@@ -66,7 +66,7 @@
 | **T-01** | Spoofing | Attacker invokes `/v1/admin/*` or `/v1/admin/register` to hijack gateway or mint grants | One-time bootstrap token disabled permanently upon registration; HMAC-SHA256 request signing with `±300 s` timestamp & nonce replay cache (`P1.2` §2.1, `P1.4` §4) | Low once tested |
 | **T-02** | Spoofing / Tampering | Rogue or mismatched gateway impersonates user's deployed Worker | `RORG_EXPECTED_CF_ACCOUNT_HASH` verified against Cloudflare API output + signed `/v1/admin/identity` (`P1.4` §4.2) | Low |
 | **T-03** | Tampering | Agent or compromised caller attempts repository write/delete/mutation through RORG | Read-only structural design: `GET`/`HEAD` only on data plane (`405`), `GET`-only GitHub provider allowlist, no write scopes in grant schema | Low (must be fuzz-tested in Phase 9) |
-| **T-04** | Tampering / Elevation | Write-capable or classic GitHub PAT saved/provisioned to RORG | Reject classic PATs (`D-RORG-02`); mandatory dual fail-closed transfer gate (`D-RORG-10`, `P1.3` §4) | **High — Open (`RIR-006`)**: GitHub offers no permission-query API; non-mutating probes require real-token tests + owner acceptance |
+| **T-04** | Tampering / Elevation | Write-capable or classic GitHub PAT saved/provisioned to RORG | Reject classic PATs (`D-RORG-02`); mandatory dual fail-closed transfer gate (`D-RORG-10`, `P1.3` §4) | **High — Open (`RIR-006`)**: GitHub offers no permission-query API; non-mutating probes require real-token tests + owner acceptance; repository scope not yet shown (`P1.3` §4.3) |
 | **T-05** | Tampering | Path traversal (`../`, `%2e%2e`, `\`, prefix confusion `src` vs `src-old`) escapes `allowedPaths` | Strict decode/reject canonicalizer + segment-boundary prefix match (`P1.1` §6.3); reject encoded separators | Low once unit-tested |
 | **T-06** | Tampering | Moving branch head serves unexpected code mid-task | Mandatory exact 40-hex `baseSha` pinning on every grant and read; reject mismatched SHA (`403 SHA_MISMATCH`) | Low |
 | **T-07** | Information Disclosure | PAT exposed via logs, handoffs, ordinary UI, or backups | Keystore encryption at rest; no full PAT display after entry; strict audit log allowlist; zero PATs in handoffs/errors | Low–Medium (enforce via log-redaction tests) |
@@ -103,6 +103,7 @@
 | `RIR-006` | High | Open (direction A chosen) | Implement non-mutating write-permission probes; verify with real read-only & write-capable fine-grained PATs; obtain owner acceptance of probe limits |
 | `RIR-007` | High | Open (contract drafted here) | Reflect `D-RORG-12` / `ADD-RORG-002` in Phase 1 acceptance; implement & test 15-min TTL, revocation at task end, and log redaction |
 | `RIR-009` | High | Open | Implement default-deny grant gate in Phase 3; add integration test verifying a Phase 5 provisioned gateway refuses ungranted private reads |
+| `RIR-013` | Medium | Open | Measure anonymous GitHub rate limiting from a deployed Worker and settle public-repository handling |
 | `RIR-004` | Medium | Open (contract drafted here) | Implement HMAC-signed transfer + envelope encryption (`P1.4` §5); verify ciphertext storage and replay rejection |
 | `RIR-008` | Medium | Open (snapshots deferred) | Prototype v1 single-file/tree/metadata paths on Cloudflare Workers free tier (`10 ms CPU` / `50 subrequests`) |
 | `RIR-011` | Medium | Open (direction A chosen) | Implement minimum-scope Cloudflare token guidance + local revoke flow + test coverage |
@@ -119,6 +120,9 @@
 - Cross-route token confusion (`direct` on `/v1/l/*`, `link` on `/v1/repo/*`) → `403 ROUTE_MISMATCH`.
 - Class B link enforcement: `ttlSeconds: 901` rejected, expiry at `t+901s` rejected, task-end revoke immediately rejected, token absent from logs/responses.
 - Secret-leak scan across gateway logs, Android Logcat/audit outputs, error JSONs, and Build Branch/GitBridge handoffs.
+- Rotation: after `PUT`, grants bound to the earlier `credentialVersion` are refused; `POST` with an existing `credentialId` cannot replace a token.
+- Registration response with a wrong signature, nonce or timestamp is rejected.
+- Token scoped to more than the intended repository → transfer refused (`ADD-RORG-001` §4).
 - Envelope AAD tamper test (swap `patCiphertext` between two `canonicalRepoId` records) → decryption failure.
 - HMAC replay & clock-skew tests (replayed nonce, `±301 s` timestamp, tampered body) → `401`.
 - Snapshot route check: `GET /v1/repo/snapshot` and `/v1/l/{token}/snapshot` → `501 SNAPSHOT_DEFERRED`.

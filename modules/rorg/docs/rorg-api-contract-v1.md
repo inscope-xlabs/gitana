@@ -56,6 +56,21 @@ Canonical string to sign (newline-delimited UTF-8):
 - `X-RORG-Signature`: `v1=<lowercase-hex-hmac-sha256>`.
 - Comparison MUST be constant-time.
 
+### 2.2 Registration Response Signature
+
+The `201 Created` reply to `/v1/admin/register` is signed with the newly registered control key. The request body carries a `registrationNonce` (128-bit random, base64url). The response carries `X-RORG-Key-Id`, `X-RORG-Timestamp` (epoch seconds) and `X-RORG-Signature: v1=<lowercase-hex-hmac-sha256>` over this newline-delimited UTF-8 string:
+
+```text
+RORG-RESPONSE-V1
+201
+/v1/admin/register
+<X-RORG-Timestamp>
+<registrationNonce>
+<LOWERCASE_HEX_SHA256_OF_RAW_RESPONSE_BODY>
+```
+
+The response body includes `gatewayId` and `controlKeyId`. Gitana rejects the registration if the signature (compared in constant time), key ID, gateway ID or timestamp (`±300 s`) does not match.
+
 ---
 
 ## 3. Endpoint Inventory
@@ -76,7 +91,7 @@ Detailed protocol in [`P1.4`](rorg-installation-and-provisioning-contract-v1.md)
 | `POST` | `/v1/admin/register` | Bootstrap | One-time registration handshake; binds `gatewayId` & Gitana control public/signing key; invalidates bootstrap token. |
 | `POST` | `/v1/admin/credentials` | Control | Add a repository-specific fine-grained PAT (`D-RORG-08`); gateway runs independent fail-closed check (`D-RORG-10`, `RIR-006`) before storing encrypted envelope. |
 | `GET` | `/v1/admin/credentials` | Control | List non-sensitive metadata for provisioned credentials (paginated; **never** returns PAT values or prefixes). |
-| `PUT` | `/v1/admin/credentials/{credentialId}` | Control | Replace/rotate PAT material for the **same** `canonicalRepoId` only (`D-RORG-09`). Rejects repo change with `409 REPO_MISMATCH`. |
+| `PUT` | `/v1/admin/credentials/{credentialId}` | Control | Replace/rotate PAT material for the **same** `canonicalRepoId` only (`D-RORG-09`). Increments `credentialVersion` and revokes all grants bound to earlier versions. Rejects repo change with `409 REPO_MISMATCH`. |
 | `POST` | `/v1/admin/credentials/{credentialId}/validate` | Control | Re-run reachability and read-only probe checks; updates validation metadata/status. |
 | `POST` | `/v1/admin/credentials/{credentialId}/revoke` | Control | Mark credential `REVOKED`, erase ciphertext envelope, and revoke dependent active grants. |
 
@@ -114,7 +129,7 @@ All endpoints accept **only** `GET` and `HEAD` (plus `OPTIONS` if CORS is explic
 |---|---|---|
 | `GET` | `/v1/repo/info` | Effective grant scope (`canonicalRepoId`, `ref`, `baseSha`, `allowedPaths`, `expiresAt`, `routeMode`). |
 | `GET` | `/v1/repo/branches` | Returns branch metadata restricted to the grant's repository (read-only; indicates `baseSha` is pinned). |
-| `GET` | `/v1/repo/commits/{sha}` | Commit metadata; returns `403 SHA_MISMATCH` unless `{sha}` equals grant `baseSha` (or explicitly permitted ancestor if enabled; default: exact `baseSha` only). |
+| `GET` | `/v1/repo/commits/{sha}` | Commit metadata for the pinned commit only; returns `403 SHA_MISMATCH` unless `{sha}` equals the grant `baseSha`. Ancestors are not readable in v1. |
 | `GET` | `/v1/repo/tree` | Paginated directory listing (`?path=&cursor=&limit=`) at pinned `baseSha`, filtered to `allowedPaths`. |
 | `GET` | `/v1/repo/file` | Retrieve single file (`?path=<canonical-path>&format=raw\|json`) at pinned `baseSha`. |
 | `GET` | `/v1/repo/snapshot` | **Deferred in v1 (`D-RORG-03` B).** Always returns `501 Not Implemented` (`SNAPSHOT_DEFERRED`). |
@@ -207,7 +222,7 @@ For `routeMode: "link"`, `grantToken` is omitted and `linkBaseUrl` contains `htt
 }
 ```
 
-Binary files or files requested with `format=raw` return the byte stream directly with `X-RORG-Content-SHA256`, `X-RORG-Base-SHA`, and `Content-Disposition: attachment`.
+Binary files or files requested with `format=raw` return the byte stream directly with `X-RORG-Blob-SHA`, `X-RORG-Base-SHA`, and `Content-Disposition: attachment`. `X-RORG-Blob-SHA` is the Git blob object ID, known from file metadata before streaming starts; clients verify integrity by computing the Git blob hash of the received bytes. The gateway does not buffer a raw file to hash it.
 
 ### 4.4 Directory Listing Response (`GET /v1/repo/tree`)
 
@@ -266,6 +281,7 @@ Never include PAT values, grant tokens, link tokens, raw stack traces, or unreda
 | `404` | `NOT_FOUND` | Repository/commit/file not found (avoid leaking private existence to unauthorized callers) | No |
 | `405` | `METHOD_NOT_ALLOWED` | Disallowed HTTP method (e.g., mutation on data plane) | No |
 | `409` | `CREDENTIAL_AMBIGUOUS` | Multiple eligible credentials exist for `inherit` mode | No |
+| `409` | `CREDENTIAL_EXISTS` | `POST` used with an existing `credentialId`; use `PUT` to replace the token | No |
 | `409` | `ALREADY_REGISTERED` | `/v1/admin/register` invoked on an already-registered gateway | No |
 | `413` | `PAYLOAD_TOO_LARGE` | Request or upstream file exceeds configured cap | No |
 | `429` | `RATE_LIMITED` | Gateway or upstream GitHub rate limit exceeded (include `Retry-After`) | Yes |
@@ -302,4 +318,4 @@ The GitHub provider adapter is restricted to these `GET` endpoints only (no othe
 - `GET /repos/{owner}/{repo}/git/trees/{sha}` (non-recursive by default; used for bounded directory listings)
 - `GET /repos/{owner}/{repo}/git/blobs/{blob_sha}` (raw/large single-file retrieval)
 
-*Exception for Phase 2/5 PAT validation gate only (`RIR-006`):* Non-mutating write-permission probe requests (as approved and tested in `P1.3` §4) are strictly isolated inside the credential validator service and MUST NEVER be callable from data-plane or GitHub content-adapter code.
+*Exception for Phase 2/5 PAT validation gate only (`RIR-006`):* Non-mutating write-permission probe requests (the candidate set in `P1.3` §4.2, usable only once tested and approved) are strictly isolated inside the credential validator service and MUST NEVER be callable from data-plane or GitHub content-adapter code.

@@ -20,7 +20,6 @@ RORG provides:
 - Authorized read-only access to private GitHub repositories.
 - Repository, branch and commit metadata retrieval.
 - File and directory retrieval.
-- Repository snapshot retrieval.
 - Immutable commit-SHA-pinned access.
 - Repository-specific credential associations.
 - Task-scoped repository access authorization.
@@ -139,15 +138,15 @@ Supported retrieval methods
 
 Direct HTTPS retrieval
 
-Agents with HTTP access can retrieve files and snapshots directly through the RORG API.
+Agents with HTTP access can retrieve files directly through the RORG API.
 
 Connector-mediated retrieval
 
 Agents whose execution platforms provide HTTP access through approved tools can use the corresponding connector integration.
 
-Snapshot delivery
+File delivery
 
-Where direct network access is unavailable, Gitana may deliver a task-scoped repository snapshot through a supported artifact or attachment mechanism.
+Where direct network access is unavailable, Gitana may paste or attach individual authorized files. Repository snapshots are deferred from v1 (ADD-RORG-002).
 
 An agent without network access or an artifact-delivery mechanism must receive the required source context through another supported handoff method. RORG cannot independently overcome an execution environment that provides no means of receiving repository content.
 
@@ -224,7 +223,6 @@ The API is expected to provide operations for:
 - Repository metadata.
 - Branch and commit metadata.
 - File and directory retrieval.
-- Snapshot retrieval.
 - Task grant creation.
 - Task grant validation.
 - Task grant revocation.
