@@ -212,8 +212,13 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
                         mode = boundChannel.mode,
                     )
                 }
+                val handover = if (receipt.plan.channel == PlanChannel.LOCAL) {
+                    localHandoverInstructions(result.credential.handover)
+                } else {
+                    result.credential.handover
+                }
                 FlowResult.Ok(
-                    HandoverView(result.session.id, result.credential.handover, result.credential.expiresAtMillis),
+                    HandoverView(result.session.id, handover, result.credential.expiresAtMillis),
                 )
             }
             is SessionResult.Refused -> FlowResult.Failed(result.reason)
@@ -321,6 +326,23 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
             .replace(NON_SLUG, "-")
             .trim('-')
             .takeIf { it.isNotEmpty() && it.length <= 64 }
+
+
+    /**
+     * Local-session agent instructions: bearer plus messaging API calls (Milestone 1).
+     * The bearer remains the only secret; messaging endpoints use the same Authorization header.
+     */
+    private fun localHandoverInstructions(bearer: String): String = buildString {
+        appendLine("Gitana local session bearer (Authorization: Bearer <token>):")
+        appendLine(bearer)
+        appendLine()
+        appendLine("Messaging (POST /api/v1/messages, GET /api/v1/messages/{id}):")
+        appendLine("- Notice: {"kind":"notice","text":"…","severity":"info"} → status delivered")
+        appendLine("- Decision: {"kind":"decision","text":"…","choices":["Yes","No"]} → poll until answered")
+        appendLine("- Question: {"kind":"question","text":"…"} → poll until answered")
+        appendLine("Poll GET /api/v1/messages/{id} with the same bearer until status is not pending.")
+        appendLine("See docs/agent-messaging-api.md for curl examples.")
+    }
 
     private companion object {
         const val TASK_LIFETIME_MILLIS = 8L * 60 * 60 * 1000
