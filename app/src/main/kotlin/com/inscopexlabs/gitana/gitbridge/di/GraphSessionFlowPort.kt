@@ -340,9 +340,9 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
         appendLine()
         appendLine("Messaging (shared format v1):")
         appendLine("POST /api/v1/messages")
-        appendLine('  {"v":1,"messages":[{"ref":"n1","code":"NOTE","severity":"info","text":"…"}]}')
-        appendLine('  {"v":1,"messages":[{"ref":"q1","code":"ASK","text":"…"}]}')
-        appendLine('  {"v":1,"messages":[{"ref":"d1","code":"DECIDE","choices":["Yes","No"],"text":"…"}]}')
+        appendLine("""  {"v":1,"messages":[{"ref":"n1","code":"NOTE","severity":"info","text":"…"}]}""")
+        appendLine("""  {"v":1,"messages":[{"ref":"q1","code":"ASK","text":"…"}]}""")
+        appendLine("""  {"v":1,"messages":[{"ref":"d1","code":"DECIDE","choices":["Yes","No"],"text":"…"}]}""")
         appendLine("GET  /api/v1/messages/{ref}  — poll until status is not pending")
         appendLine("See docs/agent-messaging-api.md")
     }

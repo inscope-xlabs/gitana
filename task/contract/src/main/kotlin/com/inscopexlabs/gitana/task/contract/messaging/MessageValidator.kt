@@ -337,7 +337,7 @@ object MessageValidator {
                         when (val e = text[at++]) {
                             '"', '\\', '/' -> out.append(e)
                             'b' -> out.append('\b')
-                            'f' -> out.append('\f')
+                            'f' -> out.append('\u000C')
                             'n' -> out.append('\n')
                             'r' -> out.append('\r')
                             't' -> out.append('\t')

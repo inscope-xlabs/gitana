@@ -228,7 +228,8 @@ class MessageService(
         createWindow.remove(owner)
     }
 
-    internal fun stored(owner: String, ref: String): StoredMessage? = messages[key(owner, ref)]
+    /** The stored record, for the app module (the public reply object omits internal fields). */
+    fun stored(owner: String, ref: String): StoredMessage? = messages[key(owner, ref)]
 
     internal fun pendingCount(owner: String): Int = pendingCountByOwner[owner]?.get() ?: 0
 
