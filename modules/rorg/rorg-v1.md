@@ -2,6 +2,96 @@
 
 Repository Operations Gateway — Gitana
 
+AUTHORISED DOCUMENT CORRECTION AND CHANGE CONTROL
+
+Mandatory instruction for all authorised AI agents, developers and contributors modifying this document.
+
+This document is a controlled project artefact. Its contents, requirements, decisions, implementation instructions and defined scope must be preserved unless a correction is necessary under the authority granted below.
+
+1. Authorised Direct Corrections
+
+An authorised agent is permitted and required to correct the following defects directly within this document when discovered:
+
+- Critical technical deficiencies that would materially compromise implementation, security, reliability or architectural integrity.
+- Security vulnerabilities, unsafe instructions or insecure implementation requirements.
+- Incorrect, contradictory or technically invalid statements.
+- Internal inconsistencies, including conflicting requirements, dependencies, terminology or acceptance criteria.
+- Syntax, formatting or structural errors that make instructions ambiguous, invalid or materially difficult to interpret.
+- Missing essential clarification where its absence would result in an unsafe, incorrect or materially defective implementation.
+
+Corrections must be limited to what is necessary to resolve the identified defect. The agent must preserve the original intent, scope and authority of the document wherever possible.
+
+2. Mandatory Version and Change-Date Updates
+
+Whenever an authorised direct correction is made:
+
+1. Update the document's version code in accordance with its existing versioning convention. If no convention exists, increment the patch version.
+2. Record the date of the correction using ISO 8601 format ("YYYY-MM-DD").
+3. Update the document's change history or revision record, if present.
+4. Identify the correction sufficiently to establish what was changed and why.
+
+The version and date must reflect the actual document modification, not the date on which the defect was first discovered.
+
+3. Changes Prohibited Within This Document
+
+All changes other than the authorised corrections described in Section 1 MUST NOT be made directly to this document.
+
+This prohibition includes:
+
+- New features, capabilities or requirements.
+- Enhancements, optimisations or refactoring proposals.
+- Changes to approved architectural decisions.
+- Changes to implementation scope or sequencing.
+- New acceptance criteria or implementation stages.
+- Alternative designs or recommendations.
+- Completion records, progress updates or implementation findings.
+- Decisions requiring operator approval.
+- Clarifications that do not resolve an existing material defect.
+
+Such matters must be recorded in the appropriate separate, external project register or artefact, as applicable, including:
+
+- Completion Register.
+- Decision Register.
+- Addendum Register.
+- Issue or Defect Register.
+- Change Request Register.
+- Risk Register.
+- Other explicitly designated project records.
+
+Where a suitable register does not exist, the agent must report the requirement for one rather than silently modifying this document.
+
+4. Preservation of Document Authority
+
+The agent MUST NOT use the correction authority to introduce personal preferences, redesign approved solutions, expand scope or reinterpret requirements.
+
+Where a defect cannot be corrected without making a substantive architectural, functional or scope decision, the agent must:
+
+1. Preserve the existing document provisionally.
+2. Record the identified defect and its implications in the appropriate external register.
+3. Clearly identify the decision or approval required.
+4. Avoid implementing an unapproved alternative.
+
+Corrections must not silently weaken security requirements, remove safeguards, relax acceptance criteria or introduce new implementation obligations beyond what is strictly necessary to resolve the defect.
+
+5. Mandatory Reporting
+
+At the conclusion of its work, the agent must provide a concise report identifying:
+
+- Whether direct corrections were made.
+- The defects corrected and their locations.
+- The previous and updated document version codes, where applicable.
+- The correction date.
+- Any issues, decisions, enhancements or proposed changes recorded externally.
+- Any unresolved critical deficiencies requiring operator attention.
+
+If no direct correction was necessary, the document's version and revision date must remain unchanged.
+
+6. Governing Rule
+
+This document may be modified directly only to correct an existing material defect within the explicitly authorised categories above. Every other alteration must be recorded separately and must not be incorporated into this document without explicit approval through the applicable change-control process.
+
+When uncertain whether a proposed modification qualifies as an authorised correction, the agent MUST NOT modify the document directly. It must record the matter externally and seek operator direction.
+
 ### 1\. Purpose
 
 Implement RORG as a user-provisioned, independently deployed Gitana infrastructure component that provides controlled, read-only access to GitHub repositories.
