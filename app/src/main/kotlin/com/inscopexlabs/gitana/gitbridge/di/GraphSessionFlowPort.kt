@@ -333,15 +333,18 @@ class GraphSessionFlowPort(private val graph: BridgeGraph) : SessionFlowPort {
      * The bearer remains the only secret; messaging endpoints use the same Authorization header.
      */
     private fun localHandoverInstructions(bearer: String): String = buildString {
-        appendLine("Gitana local session bearer (Authorization: Bearer <token>):")
+        appendLine("Gitana local Tool Bridge")
+        appendLine("Base URL: http://127.0.0.1:18765")
+        appendLine("Authorization: Bearer <token>")
         appendLine(bearer)
         appendLine()
-        appendLine("Messaging (POST /api/v1/messages, GET /api/v1/messages/{id}):")
-        appendLine("- Notice: {\"kind\":\"notice\",\"text\":\"…\",\"severity\":\"info\"} → status delivered")
-        appendLine("- Decision: {\"kind\":\"decision\",\"text\":\"…\",\"choices\":[\"Yes\",\"No\"]} → poll until answered")
-        appendLine("- Question: {\"kind\":\"question\",\"text\":\"…\"} → poll until answered")
-        appendLine("Poll GET /api/v1/messages/{id} with the same bearer until status is not pending.")
-        appendLine("See docs/agent-messaging-api.md for curl examples.")
+        appendLine("Messaging (shared format v1):")
+        appendLine("POST /api/v1/messages")
+        appendLine('  {"v":1,"messages":[{"ref":"n1","code":"NOTE","severity":"info","text":"…"}]}')
+        appendLine('  {"v":1,"messages":[{"ref":"q1","code":"ASK","text":"…"}]}')
+        appendLine('  {"v":1,"messages":[{"ref":"d1","code":"DECIDE","choices":["Yes","No"],"text":"…"}]}')
+        appendLine("GET  /api/v1/messages/{ref}  — poll until status is not pending")
+        appendLine("See docs/agent-messaging-api.md")
     }
 
     private companion object {
