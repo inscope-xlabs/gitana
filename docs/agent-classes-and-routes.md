@@ -40,11 +40,11 @@ Tool Bridge and Build Branch names come from section 5 of the Build Branch remed
 
 ## 5. Open points
 
-| # | Question | Proposed answer |
+| # | Question | Answer |
 |---|---|---|
-| 1 | May a more capable agent use a simpler route (A using a B or C route)? | Yes, with the same limits |
-| 2 | Which route serves a cloud Class A agent for Tool Bridge? | `TB-RELAY-GET` until a header-based relay route exists |
-| 3 | Is a platform "connector" a fourth route? | Treat it as a route, not a class; define it when one is chosen |
-| 4 | May a Class B link be handed over in ordinary chat? | Open: D-RORG-12 in the [RORG decision register](../modules/rorg/docs/decision-register.md) |
+| 1 | May a more capable agent use a simpler route (A using a B or C route)? | Yes, with the same limits (owner, 2026-12-25) |
+| 2 | Which route serves a cloud Class A agent for Tool Bridge? | `TB-RELAY-GET` until a header-based relay route exists (owner, 2026-12-25) |
+| 3 | Is a platform "connector" a fourth route? | Treat it as a route, not a class; define it when one is chosen (owner, 2026-12-25) |
+| 4 | May a Class B link be handed over in ordinary chat? | Yes, narrowly: read-only, revocable, one commit and approved paths, 15 minutes maximum, revoked when the task ends ([D-RORG-12](../modules/rorg/docs/decision-register.md), 2026-12-25) |
 
 This file defines terms and intended routes. It does not say which routes are built or tested.
