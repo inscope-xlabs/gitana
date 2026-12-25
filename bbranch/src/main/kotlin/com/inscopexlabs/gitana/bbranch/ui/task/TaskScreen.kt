@@ -36,6 +36,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,11 @@ import com.inscopexlabs.gitana.bbranch.delivery.AttestationPanel
 import com.inscopexlabs.gitana.bbranch.delivery.DeliveryIntakeSection
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchInputMethod
 import com.inscopexlabs.gitana.bbranch.delivery.patch.PatchIntakeSection
+import com.inscopexlabs.gitana.bbranch.messaging.AgentMessageIntake
+import com.inscopexlabs.gitana.bbranch.messaging.AgentMessagePort
+import com.inscopexlabs.gitana.bbranch.messaging.AgentMessagesSection
+import com.inscopexlabs.gitana.bbranch.ui.AndroidBuildBranchClipboard
+import com.inscopexlabs.gitana.bbranch.ui.AndroidBuildBranchClipboardReader
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTaskSection
 import com.inscopexlabs.gitana.bbranch.setup.SetupNotice
@@ -81,6 +87,9 @@ fun TaskScreen(
     onEditTask: (String) -> Unit = {},
     onCopyTask: (String) -> Unit = {},
     onOpenLedger: (String) -> Unit = {},
+    agentMessages: AgentMessagePort? = null,
+    incomingMessageText: String? = null,
+    onIncomingMessageConsumed: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -196,6 +205,27 @@ fun TaskScreen(
             }
         }
 
+        val intake = remember(agentMessages, task.taskId) {
+            agentMessages?.let { AgentMessageIntake(it, task.taskId) }
+        }
+        if (intake != null) {
+            LaunchedEffect(intake, incomingMessageText) {
+                if (incomingMessageText != null) {
+                    intake.offer(incomingMessageText)
+                    onIncomingMessageConsumed()
+                }
+            }
+            AgentMessagesSection(
+                intake = intake,
+                readClipboard = { AndroidBuildBranchClipboardReader(context).read() },
+                copy = { AndroidBuildBranchClipboard(context).copy(it) },
+            )
+        }
+        // A message block pasted into delivery intake goes to the messages, not to the checks.
+        val pastedMessages = {
+            intake?.offer(AndroidBuildBranchClipboardReader(context).read()) == true
+        }
+
         TabRow(
             selectedTabIndex = state.selectedTab.ordinal,
             modifier = Modifier
@@ -241,14 +271,14 @@ fun TaskScreen(
                     activeTransport = viewModel.activeDeliveryTransport(contract),
                     onTransportSelected = viewModel::onTransportSelected,
                     onDeliveryTextChanged = viewModel::onDeliveryTextChanged,
-                    onPasteFromClipboard = viewModel::pasteFromClipboard,
+                    onPasteFromClipboard = { if (!pastedMessages()) viewModel.pasteFromClipboard() },
                     onChooseFile = { filePicker.launch("text/*") },
                     onValidateDelivery = viewModel::validateDelivery,
                     onBuildCorrectionPrompt = viewModel::buildCorrectionPrompt,
                     onClearDelivery = viewModel::clearDelivery,
                     onCommitDelivery = viewModel::commitDelivery,
                     onPatchTextChanged = viewModel::onPatchTextChanged,
-                    onPastePatch = viewModel::pastePatchFromClipboard,
+                    onPastePatch = { if (!pastedMessages()) viewModel.pastePatchFromClipboard() },
                     onChoosePatchFile = { patchFilePicker.launch("*/*") },
                     onValidatePatch = viewModel::validatePatch,
                     onClearPatch = viewModel::clearPatch,

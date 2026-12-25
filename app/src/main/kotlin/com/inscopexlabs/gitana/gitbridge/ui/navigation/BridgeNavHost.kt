@@ -1,5 +1,7 @@
 package com.inscopexlabs.gitana.gitbridge.ui.navigation
 
+import com.inscopexlabs.gitana.bbranch.messaging.AgentMessagePort
+import com.inscopexlabs.gitana.task.contract.messaging.MessageBlock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -104,6 +106,7 @@ fun BridgeNavHost(
     buildBranchGraph: BuildBranchGraph,
     sharedDeliveryText: String? = null,
     onSharedDeliveryTextConsumed: () -> Unit = {},
+    agentMessages: AgentMessagePort? = null,
 ) {
     val approvalsViewModel: ApprovalsViewModel = viewModel(
         factory = viewModelFactory {
@@ -148,10 +151,21 @@ fun BridgeNavHost(
     var sharedTargetTaskId by remember { mutableStateOf<String?>(null) }
     var sharedPickerVisible by remember { mutableStateOf(false) }
     var availableProvisionedTasks by remember { mutableStateOf<List<ProvisionedTaskRecord>>(emptyList()) }
+    var pendingMessageText by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(sharedDeliveryText) {
         val text = sharedDeliveryText ?: return@LaunchedEffect
-        val openTaskId = activeTaskId?.takeIf {
+        // A message block names its task, so it opens that task without asking.
+        val namedTaskId = MessageBlock.taskIdOf(text)?.takeIf { id ->
+            runCatching { buildBranchGraph.provisionedTaskRepository.listAll() }
+                .getOrDefault(emptyList())
+                .any { it.taskId == id }
+        }
+        if (namedTaskId != null) {
+            activeTaskId = namedTaskId
+            destination = BridgeDestination.BBRANCH_TASK
+        }
+        val openTaskId = namedTaskId ?: activeTaskId?.takeIf {
             destination == BridgeDestination.BBRANCH_TASK && it.isNotBlank()
         }
         pendingSharedText = text
@@ -425,7 +439,11 @@ fun BridgeNavHost(
                             val text = pendingSharedText ?: return@LaunchedEffect
                             if (sharedTargetTaskId == taskId && taskState.loaded && taskState.taskId == taskId) {
                                 if (!taskState.notFound) {
-                                    taskViewModel.onSharedDeliveryText(text)
+                                    if (agentMessages != null && MessageBlock.isMessageBlock(text)) {
+                                        pendingMessageText = text
+                                    } else {
+                                        taskViewModel.onSharedDeliveryText(text)
+                                    }
                                 }
                                 pendingSharedText = null
                                 sharedTargetTaskId = null
@@ -450,6 +468,9 @@ fun BridgeNavHost(
                                 destination = BridgeDestination.BBRANCH_SETUP
                             },
                             onOpenLedger = { destination = BridgeDestination.BBRANCH_TASK_LEDGER },
+                            agentMessages = agentMessages,
+                            incomingMessageText = pendingMessageText,
+                            onIncomingMessageConsumed = { pendingMessageText = null },
                         )
                     }
                 }

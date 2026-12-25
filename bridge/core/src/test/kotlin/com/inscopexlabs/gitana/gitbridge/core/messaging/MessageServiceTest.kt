@@ -137,4 +137,31 @@ class MessageServiceTest {
         val r = denied.createBatch("o1", MessageBatchRequest(1, listOf(note())))
         assertTrue(r is MessageService.BatchResult.Ok)
     }
+
+    @Test
+    fun persistentMessagesSurviveARestartAndCanBeAnswered() {
+        var saved = emptyList<MessageService.StoredMessage>()
+        val store = object : MessageStore {
+            override fun load() = saved
+            override fun save(messages: List<MessageService.StoredMessage>) {
+                saved = messages
+            }
+        }
+        val clock = object : ClockPort {
+            override fun nowMillis() = 1_000L
+        }
+        val notifier = object : MessageNotifier {
+            override fun showMessageNotification(message: AgentMessage) =
+                NotificationPostOutcome.PermissionDenied
+            override fun cancelMessageNotification(messageId: String) = Unit
+        }
+        val request = MessageBatchRequest(1, listOf(IncomingMessage("q1", MessageCode.ASK, "Title?")))
+        MessageService(clock, notifier, store = store)
+            .createBatch("task:t1", request, persistent = true, lifetimeMillis = 60_000L)
+
+        val restarted = MessageService(clock, notifier, store = store)
+        assertTrue(restarted.answerByRef("task:t1", "q1", "Messaging"))
+        assertEquals("Messaging", restarted.messagesFor("task:t1").single().answer)
+        assertEquals("Messaging", saved.single().answer)
+    }
 }

@@ -16,7 +16,9 @@ import com.inscopexlabs.gitana.task.contract.messaging.MessageValidator
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * In-memory agent messaging service (plan revision 2, Milestone 1).
@@ -29,11 +31,16 @@ class MessageService(
     private val notifier: MessageNotifier,
     private val idSource: () -> String = { defaultIdSource() },
     private val tokenSource: () -> String = { defaultTokenSource() },
+    private val store: MessageStore = MessageStore.None,
 ) : SessionEndListener {
 
     private val messages = ConcurrentHashMap<String, StoredMessage>()
     private val pendingCountByOwner = ConcurrentHashMap<String, AtomicInteger>()
     private val createWindow = ConcurrentHashMap<String, RateWindow>()
+    private val revision = MutableStateFlow(0L)
+
+    /** Changes whenever a message is created or its status changes. */
+    val changes: StateFlow<Long> = revision.asStateFlow()
 
     data class StoredMessage(
         val internalId: String,
@@ -50,6 +57,8 @@ class MessageService(
         val actionToken: String,
         val contentFingerprint: String,
         val notificationId: Int?,
+        /** True when the message must survive an app restart. */
+        val persistent: Boolean = false,
     )
 
     sealed class BatchResult {
@@ -57,11 +66,29 @@ class MessageService(
         data class Rejected(val error: MessageError, val httpStatus: Int) : BatchResult()
     }
 
+    init {
+        val now = clock.nowMillis()
+        for (m in store.load()) {
+            // Finished messages are kept for a day after expiry so the answer can still be copied.
+            if (now - m.expiresAtMillis > KEEP_AFTER_EXPIRY_MILLIS) continue
+            messages[key(m.owner, m.ref)] = m
+            if (m.status == MessageStatus.PENDING) {
+                pendingCountByOwner.getOrPut(m.owner) { AtomicInteger(0) }.incrementAndGet()
+            }
+        }
+    }
+
     /**
      * Creates or reuses messages for [owner] from a validated [request].
      * All-or-nothing for limits and notification permission.
      */
-    fun createBatch(owner: String, request: MessageBatchRequest): BatchResult {
+    @Synchronized
+    fun createBatch(
+        owner: String,
+        request: MessageBatchRequest,
+        persistent: Boolean = false,
+        lifetimeMillis: Long = MessageFormat.EXPIRY_MILLIS,
+    ): BatchResult {
         val validated = MessageValidator.validate(request)
         if (validated is ValidationResult.Fail) {
             return BatchResult.Rejected(validated.error, 400)
@@ -128,7 +155,8 @@ class MessageService(
                 status = status,
                 answer = null,
                 createdAtMillis = now,
-                expiresAtMillis = now + MessageFormat.EXPIRY_MILLIS,
+                expiresAtMillis = now + lifetimeMillis,
+                persistent = persistent,
                 actionToken = token,
                 contentFingerprint = fingerprint(m),
                 notificationId = null,
@@ -158,6 +186,8 @@ class MessageService(
             }
         }
 
+        if (created.isNotEmpty()) changed()
+
         val replies = request.messages.map { m ->
             val stored = messages[key(owner, m.ref)]!!
             toReply(stored)
@@ -176,6 +206,7 @@ class MessageService(
         return BatchResult.Ok(MessageBatchReply(replies = listOf(toReply(current))))
     }
 
+    @Synchronized
     fun answer(
         owner: String,
         internalId: String,
@@ -202,9 +233,36 @@ class MessageService(
         messages[key(owner, stored.ref)] = answered
         decrementPending(owner)
         notifier.cancelMessageNotification(stored.internalId)
+        changed()
         return true
     }
 
+    /** The messages of [owner], oldest first. */
+    @Synchronized
+    fun messagesFor(owner: String): List<StoredMessage> {
+        expireDue()
+        return messages.values.filter { it.owner == owner }
+            .sortedWith(compareBy({ it.createdAtMillis }, { it.ref }))
+    }
+
+    /** An answer the operator typed inside the app. */
+    @Synchronized
+    fun answerByRef(owner: String, ref: String, answer: String): Boolean {
+        val stored = messages[key(owner, ref)] ?: return false
+        return answer(owner, stored.internalId, answer, stored.actionToken)
+    }
+
+    @Synchronized
+    fun dismissByRef(owner: String, ref: String) {
+        val stored = messages[key(owner, ref)] ?: return
+        if (stored.status != MessageStatus.PENDING) return
+        messages[key(owner, ref)] = stored.copy(status = MessageStatus.DISMISSED)
+        decrementPending(owner)
+        notifier.cancelMessageNotification(stored.internalId)
+        changed()
+    }
+
+    @Synchronized
     fun expireDue() {
         val now = clock.nowMillis()
         for ((_, msg) in messages) {
@@ -218,6 +276,7 @@ class MessageService(
         endOwner(session.id)
     }
 
+    @Synchronized
     fun endOwner(owner: String) {
         val toRemove = messages.values.filter { it.owner == owner }
         for (m in toRemove) {
@@ -226,6 +285,12 @@ class MessageService(
         }
         pendingCountByOwner.remove(owner)
         createWindow.remove(owner)
+        if (toRemove.isNotEmpty()) changed()
+    }
+
+    private fun changed() {
+        store.save(messages.values.filter { it.persistent })
+        revision.value += 1
     }
 
     /** The stored record, for the app module (the public reply object omits internal fields). */
@@ -239,6 +304,7 @@ class MessageService(
             messages[key(stored.owner, stored.ref)] = expired
             decrementPending(stored.owner)
             notifier.cancelMessageNotification(stored.internalId)
+            changed()
             return expired
         }
         return stored
@@ -323,12 +389,14 @@ class MessageService(
     }
 
     companion object {
-        private val idCounter = AtomicLong(0)
+        private const val KEEP_AFTER_EXPIRY_MILLIS = 24L * 60 * 60 * 1000
         private val secureRandom = SecureRandom()
 
+        // Random, so an id never repeats one that was restored from the store.
         private fun defaultIdSource(): String {
-            val n = idCounter.incrementAndGet()
-            return "msg_${java.lang.Long.toHexString(n)}"
+            val bytes = ByteArray(8)
+            secureRandom.nextBytes(bytes)
+            return "msg_" + bytes.joinToString("") { "%02x".format(it) }
         }
 
         private fun defaultTokenSource(): String {
