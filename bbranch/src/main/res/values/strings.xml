@@ -419,5 +419,14 @@
     <string name="bbranch_export_share">Share</string>
     <string name="bbranch_export_notice_copied">Task package copied to the clipboard.</string>
     <string name="bbranch_export_notice_shared">Task package shared.</string>
+    <string name="bbranch_messages_title">Agent messages</string>
+    <string name="bbranch_messages_paste">Paste agent message</string>
+    <string name="bbranch_messages_none_in_clipboard">The clipboard holds no message block.</string>
+    <string name="bbranch_messages_copy_error">Copy error for the agent</string>
+    <string name="bbranch_messages_copy_replies">Copy replies</string>
+    <string name="bbranch_messages_answer">Answer: %1$s</string>
+    <string name="bbranch_messages_reply">Reply</string>
+    <string name="bbranch_messages_send">Send</string>
+    <string name="bbranch_messages_dismiss">Dismiss</string>
 </resources>
 

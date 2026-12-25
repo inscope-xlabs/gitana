@@ -56,3 +56,17 @@ Unknown `ref` or another sender’s message returns:
 - At most 3 pending per sender; 6 creates per minute
 - Expiry 10 minutes
 - Same `ref` + same content is idempotent; different content is rejected
+
+## Build Branch (paste or share)
+
+An agent that replies by paste sends the same request inside a block that names its task:
+
+```text
+--- BEGIN GITANA MESSAGES v1 <task_id> ---
+{"v":1,"messages":[{"ref":"d1","code":"DECIDE","choices":["Yes","No"],"text":"Continue?"}]}
+--- END GITANA MESSAGES v1 ---
+```
+
+The operator shares it into Gitana, or opens the task and taps **Paste agent message**, answers, then
+taps **Copy replies** and pastes the result back to the agent. No credential or bridge session is
+needed. These messages last 24 hours and survive an app restart.

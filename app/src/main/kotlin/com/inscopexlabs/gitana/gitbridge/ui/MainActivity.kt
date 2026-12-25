@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.inscopexlabs.gitana.bbranch.delivery.SharedDeliveryText
+import com.inscopexlabs.gitana.gitbridge.messaging.ServiceAgentMessagePort
 import com.inscopexlabs.gitana.gitbridge.BridgeApplication
 import com.inscopexlabs.gitana.gitbridge.boot.BootGuard
 import com.inscopexlabs.gitana.gitbridge.boot.BootRoute
@@ -95,6 +96,7 @@ class MainActivity : ComponentActivity() {
                             buildBranchGraph = host.buildBranchGraph,
                             sharedDeliveryText = sharedDeliveryText,
                             onSharedDeliveryTextConsumed = { sharedDeliveryText = null },
+                            agentMessages = ServiceAgentMessagePort(graph.messageService),
                         )
                     } else {
                         LaunchLoader()
