@@ -819,31 +819,31 @@ Acceptance criteria
 
 The phases should follow this dependency order:
 
-Phase 1 — Architecture and Contracts
-
-Phase 2
-
-Credential Vault
-
-Phase 3
-
-Gateway Core
-
-Phase 4 — Installation Module
-
-Phase 5 — Credential Provisioning and Registration
-
-Phase 6 — Task Authorization
-
-Phase 7
-
-Gitana Integration
-
-Phase 8
-
-Agent Access
-
-Phase 9 — Release Validation
+```text
+        Phase 1 — Architecture and Contracts
+                          |
+              +-----------+-----------+
+              |                       |
+           Phase 2                 Phase 3
+      Credential Vault          Gateway Core
+              |                       |
+              +-----------+-----------+
+                          |
+           Phase 4 — Installation Module
+                          |
+     Phase 5 — Credential Provisioning and Registration
+                          |
+            Phase 6 — Task Authorization
+                          |
+              +-----------+-----------+
+              |                       |
+           Phase 7                 Phase 8
+     Gitana Integration          Agent Access
+              |                       |
+              +-----------+-----------+
+                          |
+            Phase 9 — Release Validation
+```
 
 Phases 2 and 3 can proceed in parallel after Phase 1. Phases 7 and 8 can also proceed in parallel once the authorization contract and its implementation are sufficiently stable.
 
@@ -927,3 +927,11 @@ The resulting system has three cleanly separated layers:
 * Agent execution environment: Receives only the repository content and narrowly scoped access needed to execute its task.
 
 This is the implementation direction I recommend for RORG v1.
+
+### Document version and revision history
+
+**Version:** 1.0.0 · **Revision date:** 2026-12-25
+
+| Version | Date | Change | Reason |
+|---|---|---|---|
+| 1.0.0 | 2026-12-25 | Restored the layout of the §4 dependency map. | The map read as a flat list (RIR-012). No requirement changed. |
