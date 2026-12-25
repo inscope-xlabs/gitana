@@ -14,8 +14,8 @@ Deficiencies, ambiguities, severity, implications and resolution status for the 
 
 | ID | Issue | Severity | Type | Status |
 |---|---|---|---|---|
-| RIR-001 | Document lacks explicit version code and revision-history section | Low | Gap | Open |
-| RIR-002 | Numbered section headings use escaped dots (`1\.`) | Low | Ambiguity | Open |
+| RIR-001 | Document lacks explicit version code and revision-history section | Low | Gap | Accepted |
+| RIR-002 | Numbered section headings use escaped dots (`1\.`) | Low | Ambiguity | Accepted |
 | RIR-003 | Agent authentication mechanism for task grants left to Phase 1 contracts | Medium | Gap | Open |
 | RIR-004 | Exact secure transfer protocol for PATs from Android to Cloudflare Worker unspecified | Medium | Gap | Open |
 | RIR-005 | Class C agent definition and retrieval fallback matrix incomplete | Medium | Gap | Open |
@@ -39,6 +39,8 @@ The change-control preamble requires a version code and revision date on correct
 
 **Notes:** Not a material technical or security defect; recorded externally per change-control rules. 2026-12-25 plan review.
 
+**Update 2026-12-25:** Accepted by the owner (option A): versioning starts at 1.0.0 on the first authorised correction.
+
 ### RIR-002: Escaped heading syntax
 
 Several headings appear as `### 1\. Purpose`. This is valid escaped Markdown but can render inconsistently across renderers.
@@ -46,6 +48,8 @@ Several headings appear as `### 1\. Purpose`. This is valid escaped Markdown but
 **Implication:** Minor readability / tooling friction; does not compromise interpretation of requirements.
 
 **Closes when:** Owner accepts as intentional or authorises a pure-Markdown normalisation (outside direct-correction authority if treated as preference).
+
+**Update 2026-12-25:** Accepted by the owner (option A): the escaped headings stay as they are.
 
 ### RIR-003: Task-grant authentication to agents
 
@@ -73,6 +77,8 @@ Phase 8 acknowledges restricted agents and snapshot delivery, yet does not enume
 
 **Update 2026-12-25:** agent classes are now defined in [classes and routes](../../../docs/agent-classes-and-routes.md) (D-RORG-11). The Phase 8 matrix still has to be written into the contracts. RIR-003 is narrowed by D-RORG-07: no agent identity is needed.
 
+**Update 2026-12-25:** D-RORG-03 (B) defers snapshot delivery; Class C uses alternative handoff. Still open: the Class C fallback matrix and "no viable path" signalling in the contracts.
+
 ### RIR-006: Proving read-only access
 
 GitHub offers no way to query a fine-grained PAT's permissions ([community discussion](https://github.com/orgs/community/discussions/156115)). A successful read does not show that writing is impossible.
@@ -81,17 +87,23 @@ GitHub offers no way to query a fine-grained PAT's permissions ([community discu
 
 **Closes when:** tests show read-only tokens pass and write-capable tokens fail, and the owner accepts the stated limits.
 
+**Update 2026-12-25:** Owner chose direction A: fine-grained PATs, classic PATs refused, non-mutating write-permission probes, only an explicit permission refusal accepted. The owner reviews probe limits after real-token testing. Still open: those tests and the owner's acceptance of the limits.
+
 ### RIR-007: Class B grant delivery
 
 A GET-only agent cannot send headers, so the grant must be in the URL, and Phase 8 bars it from ordinary handoff text.
 
 **Closes when:** D-RORG-12 is decided and reflected in the access contract.
 
+**Update 2026-12-25:** D-RORG-12 decided (A, 15-minute maximum, revoked at task end; ADD-RORG-002). Still open: reflect it in the access contract.
+
 ### RIR-008: Snapshots on the free tier
 
 The free plan allows [10 ms CPU and 50 subrequests per request](https://developers.cloudflare.com/workers/platform/limits/). **Proposed path:** serve single files from a manifest, build snapshots on the phone, and make gateway-built snapshots a paid opt-in (D-RORG-05).
 
 **Closes when:** a prototype shows the chosen method within free-tier limits.
+
+**Update 2026-12-25:** D-RORG-03 (B) defers snapshot delivery. Still open: a prototype showing the retrieval method kept in v1 is within free-tier limits, or owner acceptance that this issue waits with snapshots.
 
 ### RIR-009: PATs before grants
 
@@ -111,11 +123,15 @@ PATs are provisioned in Phase 5; grants arrive in Phase 6. **Proposed path:** fr
 
 **Closes when:** the Installation and Provisioning Contract defines both.
 
+**Update 2026-12-25:** Owner chose direction A: "revoke" deletes Gitana's stored copy and directs the user to Cloudflare to invalidate the token. Still open: the Installation and Provisioning Contract must define this and the minimum permissions.
+
 ### RIR-012: Dependency map layout
 
 The §4 diagram reads as a flat list. A formatting correction is permitted by the plan's change control.
 
 **Closes when:** the layout is restored with a version and date update.
+
+**Update 2026-12-25:** Owner approved the layout correction (option A) in a dedicated pull request. Still open until that pull request is merged.
 
 ## History
 
@@ -123,3 +139,4 @@ The §4 diagram reads as a flat list. A formatting correction is permitted by th
 |---|---|
 | 2026-12-25 | Register established. Five issues recorded from plan review. No critical defects requiring direct plan correction identified. |
 | 2026-12-25 | Added RIR-006 to 012; updated RIR-003 and 005. |
+| 2026-12-25 | Owner accepted RIR-001 and 002; chose directions for RIR-006, 011 and 012; updated RIR-005, 007 and 008. |

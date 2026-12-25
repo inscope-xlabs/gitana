@@ -13,6 +13,7 @@ Proposed or approved additions outside the authoritative plan [rorg-v1.md](../ro
 | ID | Title | Affects | Status | Blocks |
 |---|---|---|---|---|
 | ADD-RORG-001 | Tiering, credential lifecycle, transfer gate and grant binding | §2, Phases 2 to 6, 8 | Approved | — |
+| ADD-RORG-002 | Class B link delivery and snapshot deferral | §5, Phases 1, 3, 8, 9 | Approved | — |
 
 ## Entries
 
@@ -26,9 +27,17 @@ Proposed or approved additions outside the authoritative plan [rorg-v1.md](../ro
 4. **Mandatory:** PAT transfer fails closed. Refuse any token not shown to be read-only as permitted and scoped to the intended repository (D-RORG-10). No token can be shown to pass until RIR-006 is closed.
 5. Task grants are not bound to an agent identity (D-RORG-07).
 
+### ADD-RORG-002: Class B link delivery and snapshot deferral
+
+**Status:** Approved by the owner, 2026-12-25. Read with the plan; where they differ, this addendum governs.
+
+1. A Class B agent may receive its access link in ordinary chat (D-RORG-12). This is a narrow exception to the Phase 8 bar on bearer tokens in ordinary handoff text. The link must be read-only, revocable, pinned to one commit and approved paths, expire within 15 minutes, and be revoked when the task ends. It must not be placed in a publicly readable task README. All other Phase 8 protections stand.
+2. Snapshots are deferred from v1 for now (D-RORG-03). Snapshot generation, retrieval, packaging, delivery and their tests are not v1 acceptance criteria. Class C agents use alternative handoff only (pasted or attached content), and environments with no viable method are reported as unsupported. Individual file retrieval is unaffected.
+
 ## History
 
 | Date | Change |
 |---|---|
 | 2026-12-25 | Register established empty. Authoritative plan left unchanged. |
 | 2026-12-25 | ADD-RORG-001 added and approved. |
+| 2026-12-25 | ADD-RORG-002 added and approved. |
