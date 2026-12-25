@@ -95,7 +95,6 @@ RORG uses task-scoped authorization to control agent access.
 A task access grant identifies:
 
 - Task ID.
-- Agent or execution identity.
 - Gateway ID.
 - Repository identity.
 - Authorized reference.

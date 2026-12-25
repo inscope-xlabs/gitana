@@ -18,13 +18,13 @@ Deficiencies, ambiguities, severity, implications and resolution status for the 
 | RIR-002 | Numbered section headings use escaped dots (`1\.`) | Low | Ambiguity | Accepted |
 | RIR-003 | Agent authentication mechanism for task grants left to Phase 1 contracts | Medium | Gap | Open |
 | RIR-004 | Exact secure transfer protocol for PATs from Android to Cloudflare Worker unspecified | Medium | Gap | Open |
-| RIR-005 | Class C agent definition and retrieval fallback matrix incomplete | Medium | Gap | Open |
+| RIR-005 | Class C agent definition and retrieval fallback matrix incomplete | Medium | Gap | Accepted |
 | RIR-006 | Read-only PAT cannot be proven by a permission query | High | Gap | Open |
-| RIR-007 | Class B agents cannot receive a grant as the plan stands | High | Gap | Open |
+| RIR-007 | Class B agents cannot receive a grant as the plan stands | High | Gap | Accepted |
 | RIR-008 | Repository snapshots may exceed free-tier limits | Medium | Risk | Open |
 | RIR-009 | Gateway holds PATs before grants exist | High | Risk | Open |
-| RIR-010 | Phase 7 needs retrieval methods defined in Phase 8 | Medium | Ambiguity | Open |
-| RIR-011 | Minimum Cloudflare token and meaning of "revoke" undefined | Medium | Gap | Open |
+| RIR-010 | Phase 7 needs retrieval methods defined in Phase 8 | Medium | Ambiguity | Accepted |
+| RIR-011 | Minimum Cloudflare token and meaning of "revoke" undefined | Medium | Gap | Accepted |
 | RIR-012 | Dependency map in §4 has lost its layout | Low | Defect | Open |
 | RIR-013 | Anonymous GitHub rate limit may block public-repository access | Medium | Risk | Open |
 
@@ -60,6 +60,8 @@ Phase 1 tasks include “Define authentication between Gitana and RORG” and th
 
 **Closes when:** Phase 1 API / authorization model specifies the mechanism and acceptance tests exist.
 
+**Update 2026-12-25:** Mechanism specified in accepted Phase 1 contracts (`P1.2` §2, `P1.3` §5). Still `Open` until Phase 6–8 acceptance tests exist.
+
 ### RIR-004: PAT transfer protocol
 
 Phase 2 notes that Android Keystore does not secure transfer, and Phase 5 requires “secure credential transfer”. The concrete protocol (envelope encryption, one-time provisioning token, etc.) is left to Phase 1 / 5 design.
@@ -67,6 +69,8 @@ Phase 2 notes that Android Keystore does not secure transfer, and Phase 5 requir
 **Implication:** Security-critical path; absence of the protocol is intentional for Phase 1 but is an essential missing requirement until defined.
 
 **Closes when:** Installation and Provisioning Contract v1 defines the transfer and storage model and tests exist.
+
+**Update 2026-12-25:** Transfer and envelope-storage model specified in accepted Phase 1 contract (`P1.4` §5, `P1.3` §3). Still `Open` until Phase 5 tests exist.
 
 ### RIR-005: Class C agent fallback
 
@@ -79,6 +83,8 @@ Phase 8 acknowledges restricted agents and snapshot delivery, yet does not enume
 **Update 2026-12-25:** agent classes are now defined in [classes and routes](../../../docs/agent-classes-and-routes.md) (D-RORG-11). The Phase 8 matrix still has to be written into the contracts. RIR-003 is narrowed by D-RORG-07: no agent identity is needed.
 
 **Update 2026-12-25:** D-RORG-03 (B) defers snapshot delivery; Class C uses alternative handoff. Still open: the Class C fallback matrix and "no viable path" signalling in the contracts.
+
+**Update 2026-12-25 (Phase 1 closeout):** `Accepted`. Explicit agent-class/route fallback matrix and `ACCESS_UNSUPPORTED` (`NO_VIABLE_PATH`) signalling are now in accepted `P1.1` §7 & §7.1. Pull-request reference pending.
 
 ### RIR-006: Proving read-only access
 
@@ -100,6 +106,8 @@ A GET-only agent cannot send headers, so the grant must be in the URL, and Phase
 
 **Update 2026-12-25:** D-RORG-12 decided (A, 15-minute maximum, revoked at task end; ADD-RORG-002). Still open: reflect it in the access contract.
 
+**Update 2026-12-25 (Phase 1 closeout):** `Accepted`. Reflected in accepted `P1.2` §3.5 and `P1.3` §5.5 (15-min max TTL, revoked at task end, never in public README, redacted from logs). Implementation tests tracked in `P1.5` §6. Pull-request reference pending.
+
 ### RIR-008: Snapshots on the free tier
 
 The free plan allows [10 ms CPU and 50 subrequests per request](https://developers.cloudflare.com/workers/platform/limits/). **Proposed path:** serve single files from a manifest, build snapshots on the phone, and make gateway-built snapshots a paid opt-in (D-RORG-05).
@@ -120,6 +128,8 @@ PATs are provisioned in Phase 5; grants arrive in Phase 6. **Proposed path:** fr
 
 **Closes when:** the contract exists before Phase 7 handoffs are built.
 
+**Update 2026-12-25 (Phase 1 closeout):** `Accepted`. Retrieval-method contract and fallback matrix accepted in `P1.1` §7 and `P1.2` §3.5 prior to Phase 7. Pull-request reference pending.
+
 ### RIR-011: Cloudflare credential
 
 **Proposed path:** record minimum token permissions in Phase 1. "Revoke" deletes the stored copy and sends the user to Cloudflare to invalidate the token, unless a broader permission is approved.
@@ -128,6 +138,8 @@ PATs are provisioned in Phase 5; grants arrive in Phase 6. **Proposed path:** fr
 
 **Update 2026-12-25:** Owner chose direction A: "revoke" deletes Gitana's stored copy and directs the user to Cloudflare to invalidate the token. Still open: the Installation and Provisioning Contract must define this and the minimum permissions.
 
+**Update 2026-12-25 (Phase 1 closeout):** `Accepted`. Both minimum Cloudflare token permissions and local-revoke semantics are defined in accepted `P1.4` §2. Implementation tests remain part of Phases 2 & 4. Pull-request reference pending.
+
 ### RIR-012: Dependency map layout
 
 The §4 diagram reads as a flat list. A formatting correction is permitted by the plan's change control.
@@ -135,6 +147,8 @@ The §4 diagram reads as a flat list. A formatting correction is permitted by th
 **Closes when:** the layout is restored with a version and date update.
 
 **Update 2026-12-25:** Owner approved the layout correction (option A) in a dedicated pull request. Still open until that pull request is merged.
+
+**Update 2026-12-25 (Phase 1 closeout):** Restored §4 diagram is present in `rorg-v1.md` v1.0.0; kept `Open` until PR merge reference is recorded.
 
 ### RIR-013: Anonymous GitHub rate limit
 
@@ -154,3 +168,4 @@ The plan reads public repositories without authentication. GitHub limits unauthe
 | 2026-12-25 | Added RIR-006 to 012; updated RIR-003 and 005. |
 | 2026-12-25 | Owner accepted RIR-001 and 002; chose directions for RIR-006, 011 and 012; updated RIR-005, 007 and 008. |
 | 2026-12-25 | Added RIR-013; updated RIR-006 after review of the Phase 1 drafts. |
+| 2026-12-25 | Phase 1 closeout: marked contract-only items RIR-005, RIR-007, RIR-010 and RIR-011 `Accepted` (PR refs pending). Updated RIR-003, RIR-004 and RIR-012. High-severity RIR-006 and RIR-009, plus RIR-003, RIR-004, RIR-008, RIR-012 and RIR-013, remain `Open`. |

@@ -1,8 +1,8 @@
 # RORG Threat Model and Trust Boundary Specification v1
 
 **Deliverable:** P1.5 (`modules/rorg/docs/plan-completion-register.md`)  
-**Status:** Draft — awaiting owner acceptance (Phase 1)  
-**Version:** 1.0.0-draft · **Date:** 2026-12-25  
+**Status:** Accepted — Phase 1 baseline (owner accepted 2026-12-25)  
+**Version:** 1.0.0 · **Date:** 2026-12-25  
 **Authoritative plan:** [`modules/rorg/rorg-v1.md`](../rorg-v1.md) (v1.0.0)  
 **Governing addenda:** [`ADD-RORG-001`](addendum-register.md), [`ADD-RORG-002`](addendum-register.md)  
 **Companion docs:** [`P1.1 Architecture`](rorg-architecture-v1.md) · [`P1.2 API Contract`](rorg-api-contract-v1.md) · [`P1.3 Credential & Auth Model`](rorg-credential-and-authorization-model-v1.md) · [`P1.4 Installation & Provisioning`](rorg-installation-and-provisioning-contract-v1.md)
@@ -100,13 +100,13 @@
 
 | Register ID | Severity | Status | Required Action to Close |
 |---|---|---|---|
-| `RIR-006` | High | Open (direction A chosen) | Implement non-mutating write-permission probes; verify with real read-only & write-capable fine-grained PATs; obtain owner acceptance of probe limits |
-| `RIR-007` | High | Open (contract drafted here) | Reflect `D-RORG-12` / `ADD-RORG-002` in Phase 1 acceptance; implement & test 15-min TTL, revocation at task end, and log redaction |
+| `RIR-006` | High | Open (direction A chosen) | Implement non-mutating write-permission probes & repo-scope checks; verify with real read-only & write-capable fine-grained PATs; obtain owner acceptance of probe limits |
+| `RIR-007` | High | Accepted (contract accepted in Phase 1) | Implement & test 15-min TTL, revocation at task end, and log redaction in Phases 6–9 |
 | `RIR-009` | High | Open | Implement default-deny grant gate in Phase 3; add integration test verifying a Phase 5 provisioned gateway refuses ungranted private reads |
 | `RIR-013` | Medium | Open | Measure anonymous GitHub rate limiting from a deployed Worker and settle public-repository handling |
-| `RIR-004` | Medium | Open (contract drafted here) | Implement HMAC-signed transfer + envelope encryption (`P1.4` §5); verify ciphertext storage and replay rejection |
+| `RIR-004` | Medium | Open (contract accepted in Phase 1) | Implement HMAC-signed transfer + envelope encryption (`P1.4` §5); verify ciphertext storage and replay rejection |
 | `RIR-008` | Medium | Open (snapshots deferred) | Prototype v1 single-file/tree/metadata paths on Cloudflare Workers free tier (`10 ms CPU` / `50 subrequests`) |
-| `RIR-011` | Medium | Open (direction A chosen) | Implement minimum-scope Cloudflare token guidance + local revoke flow + test coverage |
+| `RIR-011` | Medium | Accepted (contract accepted in Phase 1) | Implement minimum-scope Cloudflare token guidance + local revoke flow + test coverage in Phases 2 & 4 |
 
 ---
 

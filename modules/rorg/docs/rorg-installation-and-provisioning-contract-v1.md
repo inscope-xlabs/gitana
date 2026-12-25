@@ -1,13 +1,13 @@
 # RORG Installation and Provisioning Contract v1
 
 **Deliverable:** P1.4 (`modules/rorg/docs/plan-completion-register.md`)  
-**Status:** Draft — awaiting owner acceptance (Phase 1)  
-**Version:** 1.0.0-draft · **Date:** 2026-12-25  
+**Status:** Accepted — Phase 1 baseline (owner accepted 2026-12-25)  
+**Version:** 1.0.0 · **Date:** 2026-12-25  
 **Authoritative plan:** [`modules/rorg/rorg-v1.md`](../rorg-v1.md) (v1.0.0)  
 **Governing addenda:** [`ADD-RORG-001`](addendum-register.md), [`ADD-RORG-002`](addendum-register.md)  
 **Companion docs:** [`P1.1 Architecture`](rorg-architecture-v1.md) · [`P1.2 API Contract`](rorg-api-contract-v1.md) · [`P1.3 Credential & Auth Model`](rorg-credential-and-authorization-model-v1.md)
 
-> **Scope notice:** Contract baseline for Phases 4 and 5. Resolves the design specifications for `RIR-004` (PAT transfer protocol) and `RIR-011` (minimum Cloudflare token permissions and revoke semantics). Those issues remain `Open` until implemented and tested as specified in `issues-register.md`.
+> **Scope notice:** Accepted Phase 1 contract baseline for Phases 4 and 5 (`D-RORG-01` A, `2026-12-25`). Defines minimum Cloudflare token permissions and revoke semantics (`RIR-011`) and the PAT transfer protocol (`RIR-004`). `RIR-004` remains `Open` until implementation tests exist; live PAT transfer remains blocked until `RIR-006` closes.
 
 ---
 

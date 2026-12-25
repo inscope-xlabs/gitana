@@ -1,13 +1,13 @@
 # RORG Credential and Authorization Model v1
 
 **Deliverable:** P1.3 (`modules/rorg/docs/plan-completion-register.md`)  
-**Status:** Draft — awaiting owner acceptance (Phase 1)  
-**Version:** 1.0.0-draft · **Date:** 2026-12-25  
+**Status:** Accepted — Phase 1 baseline (owner accepted 2026-12-25)  
+**Version:** 1.0.0 · **Date:** 2026-12-25  
 **Authoritative plan:** [`modules/rorg/rorg-v1.md`](../rorg-v1.md) (v1.0.0)  
 **Governing addenda:** [`ADD-RORG-001`](addendum-register.md), [`ADD-RORG-002`](addendum-register.md)  
 **Companion docs:** [`P1.1 Architecture`](rorg-architecture-v1.md) · [`P1.2 API Contract`](rorg-api-contract-v1.md) · [`P1.4 Installation & Provisioning`](rorg-installation-and-provisioning-contract-v1.md)
 
-> **Critical blocker notice (`RIR-006`, `ADD-RORG-001` §4):** Under `D-RORG-10`, PAT transfer **fails closed**. No real GitHub PAT may be accepted for transfer until non-mutating write-permission probes are tested against real read-only and write-capable fine-grained PATs, and the owner formally accepts the documented probe limits.
+> **Critical blocker notice (`RIR-006`, `ADD-RORG-001` §4):** Under `D-RORG-10`, PAT transfer **fails closed**. No real GitHub PAT may be accepted for transfer until non-mutating write-permission probes and repository-scope checks (§4.2–§4.3) are tested against real read-only and write-capable fine-grained PATs, and the owner formally accepts the documented probe limits.
 
 ---
 

@@ -1,13 +1,13 @@
 # RORG Architecture Specification v1
 
 **Deliverable:** P1.1 (`modules/rorg/docs/plan-completion-register.md`)  
-**Status:** Draft — awaiting owner acceptance (Phase 1)  
-**Version:** 1.0.0-draft · **Date:** 2026-12-25  
+**Status:** Accepted — Phase 1 baseline (owner accepted 2026-12-25)  
+**Version:** 1.0.0 · **Date:** 2026-12-25  
 **Authoritative plan:** [`modules/rorg/rorg-v1.md`](../rorg-v1.md) (v1.0.0)  
 **Governing addenda:** [`ADD-RORG-001`](addendum-register.md), [`ADD-RORG-002`](addendum-register.md)  
 **Related terms:** [`docs/agent-classes-and-routes.md`](../../../docs/agent-classes-and-routes.md)
 
-> **Scope notice:** This document defines the binding v1 architecture baseline for owner review. It does not claim any component is implemented, deployed, or tested. Per `D-RORG-01` (A), Phases 2–9 must not begin until all five Phase 1 deliverables are accepted.
+> **Scope notice:** Accepted Phase 1 binding baseline (`D-RORG-01` A, `2026-12-25`). Acceptance closes the Phase 1 specification deliverable; it does not claim any component is implemented, deployed, or tested. Open implementation and verification items (`RIR-003`, `RIR-004`, `RIR-006`, `RIR-008`, `RIR-009`, `RIR-012`, `RIR-013`) remain tracked in [`issues-register.md`](issues-register.md).
 
 ---
 
@@ -187,6 +187,7 @@ Design constraints derived for v1:
 - **Paginated directory listings** (default 50 entries, max 100 entries per page).
 - **Streaming / pass-through file bodies** to stay within CPU and memory budgets.
 - **Verification note:** `RIR-008` remains `Open` until a Phase 3 prototype confirms that v1 single-file, directory, ref-resolution, and auth flows execute comfortably within free-tier limits.
+- **Anonymous GitHub rate-limit risk (`RIR-013`):** Public-repository reads are unauthenticated by default and share GitHub's 60 requests/hour per IP allowance across Cloudflare Workers egress IPs. This remains `Open` until measured from a deployed Worker; if limiting impacts public reads, an optional user-supplied read-only token for public repositories is permitted (`rorg-v1.md` §2).
 
 ---
 
@@ -196,6 +197,6 @@ Design constraints derived for v1:
 |---|---|
 | `P1.1` Architecture (this doc) | System layers, responsibilities, non-goals, multi-gateway isolation, canonical IDs, class/route fallback matrix, free-tier budget |
 | `P1.2` [`rorg-api-contract-v1.md`](rorg-api-contract-v1.md) | Endpoints, auth headers/URLs, schemas, error codes, pagination, payload/rate/timeout limits, `501 SNAPSHOT_DEFERRED` |
-| `P1.3` [`rorg-credential-and-authorization-model-v1.md`](rorg-credential-and-authorization-model-v1.md) | Credential records, vault & envelope encryption, fail-closed PAT gate (`RIR-006`), grant bindings (no agent identity), lifecycle & revocation |
-| `P1.4` [`rorg-installation-and-provisioning-contract-v1.md`](rorg-installation-and-provisioning-contract-v1.md) | Cloudflare token min scopes & revoke (`RIR-011`), deploy & bootstrap flow, registration handshake, PAT transfer protocol (`RIR-004`), post-provision add/update/revoke (`D-RORG-08`/`09`) |
-| `P1.5` [`rorg-threat-model-v1.md`](rorg-threat-model-v1.md) | Trust boundaries, STRIDE threat matrix, mitigations, residual risks (`RIR-006`–`009`), security acceptance test plan |
+| `P1.3` [`rorg-credential-and-authorization-model-v1.md`](rorg-credential-and-authorization-model-v1.md) | Credential records, `credentialVersion`, vault & envelope encryption, fail-closed PAT gate & repo-scope tests (`RIR-006`), grant bindings (no agent identity), lifecycle & revocation |
+| `P1.4` [`rorg-installation-and-provisioning-contract-v1.md`](rorg-installation-and-provisioning-contract-v1.md) | Cloudflare token min scopes & revoke (`RIR-011`), deploy & bootstrap flow, signed registration handshake, PAT transfer protocol (`RIR-004`), post-provision add/update/revoke (`D-RORG-08`/`09`) |
+| `P1.5` [`rorg-threat-model-v1.md`](rorg-threat-model-v1.md) | Trust boundaries, STRIDE threat matrix, mitigations, residual risks (`RIR-006`–`009`, `RIR-013`), security acceptance test plan |

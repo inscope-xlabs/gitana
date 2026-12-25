@@ -1,13 +1,13 @@
 # RORG API Contract v1
 
 **Deliverable:** P1.2 (`modules/rorg/docs/plan-completion-register.md`)  
-**Status:** Draft — awaiting owner acceptance (Phase 1)  
-**Version:** 1.0.0-draft · **Date:** 2026-12-25  
+**Status:** Accepted — Phase 1 baseline (owner accepted 2026-12-25)  
+**Version:** 1.0.0 · **Date:** 2026-12-25  
 **Authoritative plan:** [`modules/rorg/rorg-v1.md`](../rorg-v1.md) (v1.0.0)  
 **Governing addenda:** [`ADD-RORG-001`](addendum-register.md), [`ADD-RORG-002`](addendum-register.md)  
 **Companion docs:** [`P1.1 Architecture`](rorg-architecture-v1.md) · [`P1.3 Credential & Auth Model`](rorg-credential-and-authorization-model-v1.md) · [`P1.4 Installation & Provisioning`](rorg-installation-and-provisioning-contract-v1.md)
 
-> **Scope notice:** Contract baseline only. No endpoints described here are claimed to be implemented or tested. Snapshots are **deferred from v1** (`D-RORG-03` B, `ADD-RORG-002`).
+> **Scope notice:** Accepted Phase 1 binding API contract (`D-RORG-01` A, `2026-12-25`). No endpoints described here are claimed to be implemented or tested. Snapshots are **deferred from v1** (`D-RORG-03` B, `ADD-RORG-002`).
 
 ---
 

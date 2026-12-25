@@ -14,7 +14,7 @@ The only place where status is recorded for the RORG implementation plan. Work i
 
 | Phase | Title | Status | Evidence |
 |---|---|---|---|
-| 1 | Architecture and Contract Definition | In review | Drafts P1.1–P1.5 awaiting owner acceptance |
+| 1 | Architecture and Contract Definition | Done | Owner accepted 2026-12-25; P1.1–P1.5 v1.0.0 baselines (PR ref pending) |
 | 2 | GitHub Credential Vault | Not started | — |
 | 3 | RORG Gateway Core | Not started | — |
 | 4 | RORG Installation Module | Not started | — |
@@ -30,11 +30,11 @@ The only place where status is recorded for the RORG implementation plan. Work i
 
 | ID | Deliverable | Status | Pull request | Evidence |
 |---|---|---|---|---|
-| P1.1 | RORG Architecture Specification v1 | In review | — | Draft: [`rorg-architecture-v1.md`](rorg-architecture-v1.md) (awaiting owner acceptance) |
-| P1.2 | RORG API Contract v1 | In review | — | Draft: [`rorg-api-contract-v1.md`](rorg-api-contract-v1.md) (awaiting owner acceptance) |
-| P1.3 | RORG Credential and Authorization Model v1 | In review | — | Draft: [`rorg-credential-and-authorization-model-v1.md`](rorg-credential-and-authorization-model-v1.md) (awaiting owner acceptance) |
-| P1.4 | RORG Installation and Provisioning Contract v1 | In review | — | Draft: [`rorg-installation-and-provisioning-contract-v1.md`](rorg-installation-and-provisioning-contract-v1.md) (awaiting owner acceptance) |
-| P1.5 | Threat Model and Trust Boundary Specification | In review | — | Draft: [`rorg-threat-model-v1.md`](rorg-threat-model-v1.md) (awaiting owner acceptance) |
+| P1.1 | RORG Architecture Specification v1 | Done | — (PR ref pending) | Owner accepted 2026-12-25; [`rorg-architecture-v1.md`](rorg-architecture-v1.md) v1.0.0 |
+| P1.2 | RORG API Contract v1 | Done | — (PR ref pending) | Owner accepted 2026-12-25; [`rorg-api-contract-v1.md`](rorg-api-contract-v1.md) v1.0.0 |
+| P1.3 | RORG Credential and Authorization Model v1 | Done | — (PR ref pending) | Owner accepted 2026-12-25; [`rorg-credential-and-authorization-model-v1.md`](rorg-credential-and-authorization-model-v1.md) v1.0.0 |
+| P1.4 | RORG Installation and Provisioning Contract v1 | Done | — (PR ref pending) | Owner accepted 2026-12-25; [`rorg-installation-and-provisioning-contract-v1.md`](rorg-installation-and-provisioning-contract-v1.md) v1.0.0 |
+| P1.5 | Threat Model and Trust Boundary Specification | Done | — (PR ref pending) | Owner accepted 2026-12-25; [`rorg-threat-model-v1.md`](rorg-threat-model-v1.md) v1.0.0 |
 
 ### Phase 2 — GitHub Credential Vault
 
@@ -129,3 +129,4 @@ The only place where status is recorded for the RORG implementation plan. Work i
 |---|---|
 | 2026-12-25 | Register established by plan review. No phases started. Authoritative plan remains unchanged. |
 | 2026-12-25 | Drafted P1.1–P1.5 Phase 1 specification documents aligned with D-RORG-01–12 and ADD-RORG-001/002. Marked `In review` awaiting owner acceptance; nothing marked `Done`. |
+| 2026-12-25 | Owner closed out Phase 1. P1.1–P1.5 promoted to v1.0.0 and marked `Done` (PR refs pending; no implementation/test evidence claimed). Phases 2 and 3 are unblocked under D-RORG-01 (A); live PAT transfer stays blocked until RIR-006 closes. |
