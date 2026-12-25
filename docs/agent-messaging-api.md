@@ -1,92 +1,58 @@
 # Agent messaging API (loopback)
 
-Milestone 1: same-device agents can post notices, decisions and questions to the operator and poll for answers.
+Shared format (plan revision 2, Milestone 1). Authentication: session bearer.
 
-Authentication: session bearer (same as tool routes). Only the session that posted a message can read it.
+Base URL for a local session: `http://127.0.0.1:18765` (port is in the session handover).
 
 ## POST /api/v1/messages
 
-Creates a message and posts a notification. Returns HTTP 202.
-
-### Notice
+Batch create. Returns HTTP 202 and a reply object.
 
 ```bash
-curl -sS -X POST http://127.0.0.1:PORT/api/v1/messages \
+curl -sS -X POST http://127.0.0.1:18765/api/v1/messages \
   -H "Authorization: Bearer $SESSION_BEARER" \
   -H "Content-Type: application/json" \
-  -d '{"kind":"notice","text":"Task complete.","severity":"info"}'
+  -d '{"v":1,"messages":[
+    {"ref":"n1","code":"NOTE","severity":"info","text":"Build finished."},
+    {"ref":"q1","code":"ASK","text":"What should the pull request title be?"},
+    {"ref":"d1","code":"DECIDE","choices":["Yes","No"],"text":"Continue?"}
+  ]}'
 ```
 
 Response:
 
 ```json
-{"id":"msg_…","status":"delivered"}
+{"v":1,"replies":[
+  {"ref":"n1","status":"delivered"},
+  {"ref":"q1","status":"pending"},
+  {"ref":"d1","status":"pending"}
+]}
 ```
 
-`severity` is optional (`info`, `warning`, or `error`; default `info`).
+## GET /api/v1/messages/{ref}
 
-### Decision
+Poll one message by the agent-chosen `ref`.
 
 ```bash
-curl -sS -X POST http://127.0.0.1:PORT/api/v1/messages \
-  -H "Authorization: Bearer $SESSION_BEARER" \
-  -H "Content-Type: application/json" \
-  -d '{"kind":"decision","text":"Merge this branch?","choices":["Yes","No"]}'
-```
-
-Response:
-
-```json
-{"id":"msg_…","status":"pending"}
-```
-
-`choices` must be 2 or 3 distinct strings of 1–20 characters.
-
-### Question
-
-```bash
-curl -sS -X POST http://127.0.0.1:PORT/api/v1/messages \
-  -H "Authorization: Bearer $SESSION_BEARER" \
-  -H "Content-Type: application/json" \
-  -d '{"kind":"question","text":"What should the PR title be?"}'
-```
-
-Response:
-
-```json
-{"id":"msg_…","status":"pending"}
-```
-
-## GET /api/v1/messages/{id}
-
-Poll until the status is no longer `pending`.
-
-```bash
-curl -sS http://127.0.0.1:PORT/api/v1/messages/msg_… \
+curl -sS http://127.0.0.1:18765/api/v1/messages/d1 \
   -H "Authorization: Bearer $SESSION_BEARER"
 ```
 
-While pending:
+After an answer:
 
 ```json
-{"id":"msg_…","status":"pending"}
+{"v":1,"replies":[{"ref":"d1","status":"answered","answer":"Yes"}]}
 ```
 
-After the operator answers:
+Unknown `ref` or another sender’s message returns:
 
 ```json
-{"id":"msg_…","status":"answered","answer":"Yes"}
+{"v":1,"error":{"code":"NOT_FOUND","message":"Unknown ref."}}
 ```
-
-Other terminal statuses: `dismissed`, `expired`, `delivered` (notices only).
-
-An unknown id or a message from another session returns `NOT_FOUND`.
 
 ## Limits
 
-- Text: 1–500 characters.
-- Reply: truncated at 1,000 characters.
-- Expiry: 10 minutes.
-- At most 3 pending messages per session.
-- At most 6 creates per minute per session.
-- Notifications must be permitted; otherwise the POST is rejected.
+- Batch size 1–3; `ref` 1–12 alphanumeric; text 1–500 characters
+- At most 3 pending per sender; 6 creates per minute
+- Expiry 10 minutes
+- Same `ref` + same content is idempotent; different content is rejected

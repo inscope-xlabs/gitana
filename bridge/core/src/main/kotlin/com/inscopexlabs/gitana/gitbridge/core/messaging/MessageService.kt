@@ -3,21 +3,26 @@ package com.inscopexlabs.gitana.gitbridge.core.messaging
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
 import com.inscopexlabs.gitana.gitbridge.core.session.Session
 import com.inscopexlabs.gitana.gitbridge.core.session.SessionEndListener
+import com.inscopexlabs.gitana.task.contract.messaging.IncomingMessage
+import com.inscopexlabs.gitana.task.contract.messaging.MessageBatchReply
+import com.inscopexlabs.gitana.task.contract.messaging.MessageBatchRequest
+import com.inscopexlabs.gitana.task.contract.messaging.MessageCode
+import com.inscopexlabs.gitana.task.contract.messaging.MessageError
+import com.inscopexlabs.gitana.task.contract.messaging.MessageFormat
+import com.inscopexlabs.gitana.task.contract.messaging.MessageReply
+import com.inscopexlabs.gitana.task.contract.messaging.MessageStatus
+import com.inscopexlabs.gitana.task.contract.messaging.ValidationResult
+import com.inscopexlabs.gitana.task.contract.messaging.MessageValidator
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * In-memory agent messaging service (Milestone 1, sections 2–3).
+ * In-memory agent messaging service (plan revision 2, Milestone 1).
  *
- * - Messages live only in memory; session end removes them and cancels notifications.
- * - Only the posting session (owner) may read or answer a message.
- * - Limits: 3 pending per session, 6 creates per minute per session, 10-minute expiry.
- * - Notices become DELIVERED immediately after a successful notification post.
- * - An answer never approves a write; write approval is unchanged.
- *
- * Thread-safe: all public methods may be called from any thread.
+ * Keyed by [owner] + agent [ref]. Internal notification ids stay private.
+ * Batch create is all-or-nothing. Same ref + same content is idempotent.
  */
 class MessageService(
     private val clock: ClockPort,
@@ -26,251 +31,278 @@ class MessageService(
     private val tokenSource: () -> String = { defaultTokenSource() },
 ) : SessionEndListener {
 
-    private val messages = ConcurrentHashMap<String, AgentMessage>()
+    private val messages = ConcurrentHashMap<String, StoredMessage>()
     private val pendingCountByOwner = ConcurrentHashMap<String, AtomicInteger>()
     private val createWindow = ConcurrentHashMap<String, RateWindow>()
 
+    data class StoredMessage(
+        val internalId: String,
+        val owner: String,
+        val ref: String,
+        val code: MessageCode,
+        val text: String,
+        val severity: com.inscopexlabs.gitana.task.contract.messaging.MessageSeverity?,
+        val choices: List<String>,
+        val status: MessageStatus,
+        val answer: String?,
+        val createdAtMillis: Long,
+        val expiresAtMillis: Long,
+        val actionToken: String,
+        val contentFingerprint: String,
+        val notificationId: Int?,
+    )
+
+    sealed class BatchResult {
+        data class Ok(val reply: MessageBatchReply) : BatchResult()
+        data class Rejected(val error: MessageError, val httpStatus: Int) : BatchResult()
+    }
+
     /**
-     * Creates a message for [owner]. Validates kind/fields, rate and pending limits,
-     * posts a notification, and stores the record.
+     * Creates or reuses messages for [owner] from a validated [request].
+     * All-or-nothing for limits and notification permission.
      */
-    fun create(
-        owner: String,
-        kind: MessageKind,
-        text: String,
-        severity: MessageSeverity? = null,
-        choices: List<String> = emptyList(),
-    ): CreateMessageResult {
-        val validation = validate(kind, text, severity, choices)
-        if (validation != null) {
-            return CreateMessageResult.Rejected("VALIDATION_FAILED", validation)
+    fun createBatch(owner: String, request: MessageBatchRequest): BatchResult {
+        val validated = MessageValidator.validate(request)
+        if (validated is ValidationResult.Fail) {
+            return BatchResult.Rejected(validated.error, 400)
         }
 
-        val pending = pendingCountByOwner.getOrPut(owner) { AtomicInteger(0) }
-        if (pending.get() >= MAX_PENDING_PER_SESSION) {
-            return CreateMessageResult.Rejected(
-                "RATE_LIMITED",
-                "Session already has $MAX_PENDING_PER_SESSION pending messages.",
-            )
-        }
-
-        val now = clock.nowMillis()
-        if (!admitCreate(owner, now)) {
-            return CreateMessageResult.Rejected(
-                "RATE_LIMITED",
-                "Session may send at most $MAX_CREATES_PER_MINUTE messages per minute.",
-            )
-        }
-
-        val id = idSource()
-        val token = tokenSource()
-        val expiresAt = now + EXPIRY_MILLIS
-        val initialStatus = if (kind == MessageKind.NOTICE) MessageStatus.DELIVERED else MessageStatus.PENDING
-
-        val draft = AgentMessage(
-            id = id,
-            owner = owner,
-            kind = kind,
-            text = text.trim(),
-            severity = if (kind == MessageKind.NOTICE) (severity ?: MessageSeverity.INFO) else null,
-            choices = if (kind == MessageKind.DECISION) choices.map { it.trim() } else emptyList(),
-            status = initialStatus,
-            answer = null,
-            createdAtMillis = now,
-            expiresAtMillis = expiresAt,
-            actionToken = token,
-            notificationId = null,
-        )
-
-        val post = notifier.showMessageNotification(draft)
-        when (post) {
-            is NotificationPostOutcome.PermissionDenied ->
-                return CreateMessageResult.Rejected(
-                    "FORBIDDEN",
-                    "Notifications are not permitted; message was not accepted.",
-                )
-            is NotificationPostOutcome.Failed ->
-                return CreateMessageResult.Rejected(
-                    "INTERNAL",
-                    "Could not post notification; message was not accepted.",
-                )
-            is NotificationPostOutcome.Posted -> {
-                val stored = draft.copy(notificationId = post.notificationId)
-                messages[id] = stored
-                if (stored.status == MessageStatus.PENDING) {
-                    pending.incrementAndGet()
+        // Idempotency / conflict check first
+        for (m in request.messages) {
+            val key = key(owner, m.ref)
+            val existing = messages[key]
+            if (existing != null) {
+                val fp = fingerprint(m)
+                if (existing.contentFingerprint != fp) {
+                    return BatchResult.Rejected(
+                        MessageError(
+                            "VALIDATION_FAILED",
+                            "ref is already used with different content.",
+                            m.ref,
+                        ),
+                        400,
+                    )
                 }
-                return CreateMessageResult.Ok(stored)
             }
         }
-    }
 
-    /**
-     * Returns the message if [owner] is the creator and the id exists; otherwise NotFound.
-     * Expired messages are marked EXPIRED on read.
-     */
-    fun get(owner: String, id: String): MessageLookupResult {
-        val current = messages[id] ?: return MessageLookupResult.NotFound
-        if (current.owner != owner) return MessageLookupResult.NotFound
-        val now = clock.nowMillis()
-        if (current.status == MessageStatus.PENDING && now >= current.expiresAtMillis) {
-            val expired = current.copy(status = MessageStatus.EXPIRED)
-            messages[id] = expired
-            decrementPending(current.owner)
-            notifier.cancelMessageNotification(id)
-            return MessageLookupResult.Ok(expired)
+        // Count how many are new pending (not notes already delivered, not existing)
+        val newOnes = request.messages.filter { messages[key(owner, it.ref)] == null }
+        val newPending = newOnes.count { it.code != MessageCode.NOTE }
+        val pending = pendingCountByOwner.getOrPut(owner) { AtomicInteger(0) }
+        if (pending.get() + newPending > MessageFormat.MAX_PENDING) {
+            return BatchResult.Rejected(
+                MessageError(
+                    "RATE_LIMITED",
+                    "Sender may have at most ${MessageFormat.MAX_PENDING} pending messages.",
+                ),
+                429,
+            )
         }
-        return MessageLookupResult.Ok(current)
+
+        val now = clock.nowMillis()
+        if (newOnes.isNotEmpty() && !admitCreates(owner, now, newOnes.size)) {
+            return BatchResult.Rejected(
+                MessageError(
+                    "RATE_LIMITED",
+                    "Sender may send at most ${MessageFormat.MAX_PER_MINUTE} messages per minute.",
+                ),
+                429,
+            )
+        }
+
+        // Build stored records; post notifications for new ones only
+        val created = ArrayList<StoredMessage>()
+        for (m in newOnes) {
+            val internalId = idSource()
+            val token = tokenSource()
+            val status = if (m.code == MessageCode.NOTE) MessageStatus.DELIVERED else MessageStatus.PENDING
+            val draft = StoredMessage(
+                internalId = internalId,
+                owner = owner,
+                ref = m.ref,
+                code = m.code,
+                text = m.text.trim(),
+                severity = m.severity,
+                choices = m.choices,
+                status = status,
+                answer = null,
+                createdAtMillis = now,
+                expiresAtMillis = now + MessageFormat.EXPIRY_MILLIS,
+                actionToken = token,
+                contentFingerprint = fingerprint(m),
+                notificationId = null,
+            )
+            val agentMsg = toAgentMessage(draft)
+            val post = notifier.showMessageNotification(agentMsg)
+            when (post) {
+                is NotificationPostOutcome.PermissionDenied,
+                is NotificationPostOutcome.Failed,
+                -> {
+                    // Plan rev2: do not refuse when notifications are not permitted —
+                    // still accept the message (notification is best-effort).
+                    // Keep stored without notificationId.
+                }
+                is NotificationPostOutcome.Posted -> {
+                    created.add(draft.copy(notificationId = post.notificationId))
+                    continue
+                }
+            }
+            created.add(draft)
+        }
+
+        for (stored in created) {
+            messages[key(owner, stored.ref)] = stored
+            if (stored.status == MessageStatus.PENDING) {
+                pending.incrementAndGet()
+            }
+        }
+
+        val replies = request.messages.map { m ->
+            val stored = messages[key(owner, m.ref)]!!
+            toReply(stored)
+        }
+        return BatchResult.Ok(MessageBatchReply(replies = replies))
     }
 
-    /**
-     * Records an answer for a pending decision or question. [actionToken] must match.
-     * Reply text is truncated to [MAX_REPLY_CHARS].
-     */
+    fun getByRef(owner: String, ref: String): BatchResult {
+        val stored = messages[key(owner, ref)]
+            ?: return BatchResult.Rejected(
+                MessageError("NOT_FOUND", "Unknown ref."),
+                404,
+            )
+        val now = clock.nowMillis()
+        val current = expireIfNeeded(stored, now)
+        return BatchResult.Ok(MessageBatchReply(replies = listOf(toReply(current))))
+    }
+
     fun answer(
         owner: String,
-        id: String,
+        internalId: String,
         answer: String,
         actionToken: String,
-    ): MessageLookupResult {
-        val current = messages[id] ?: return MessageLookupResult.NotFound
-        if (current.owner != owner) return MessageLookupResult.NotFound
-        if (current.actionToken != actionToken) return MessageLookupResult.NotFound
-        if (current.status != MessageStatus.PENDING) return MessageLookupResult.Ok(current)
+    ): Boolean {
+        val stored = messages.values.find {
+            it.internalId == internalId && it.owner == owner
+        } ?: return false
+        if (stored.actionToken != actionToken) return false
+        if (stored.status != MessageStatus.PENDING) return true
 
         val now = clock.nowMillis()
-        if (now >= current.expiresAtMillis) {
-            val expired = current.copy(status = MessageStatus.EXPIRED)
-            messages[id] = expired
-            decrementPending(current.owner)
-            notifier.cancelMessageNotification(id)
-            return MessageLookupResult.Ok(expired)
+        if (now >= stored.expiresAtMillis) {
+            expireIfNeeded(stored, now)
+            return true
         }
-
-        if (current.kind == MessageKind.DECISION) {
+        if (stored.code == MessageCode.DECIDE) {
             val trimmed = answer.trim()
-            if (trimmed !in current.choices) {
-                return MessageLookupResult.Ok(current)
-            }
+            if (trimmed !in stored.choices) return false
         }
-
-        val clipped = answer.take(MAX_REPLY_CHARS)
-        val answered = current.copy(status = MessageStatus.ANSWERED, answer = clipped)
-        messages[id] = answered
-        decrementPending(current.owner)
-        notifier.cancelMessageNotification(id)
-        return MessageLookupResult.Ok(answered)
+        val clipped = answer.take(MessageFormat.MAX_REPLY)
+        val answered = stored.copy(status = MessageStatus.ANSWERED, answer = clipped)
+        messages[key(owner, stored.ref)] = answered
+        decrementPending(owner)
+        notifier.cancelMessageNotification(stored.internalId)
+        return true
     }
 
-    /**
-     * Marks a pending message dismissed (e.g. user cleared the notification without answering).
-     */
-    fun dismiss(owner: String, id: String, actionToken: String): MessageLookupResult {
-        val current = messages[id] ?: return MessageLookupResult.NotFound
-        if (current.owner != owner) return MessageLookupResult.NotFound
-        if (current.actionToken != actionToken) return MessageLookupResult.NotFound
-        if (current.status != MessageStatus.PENDING) return MessageLookupResult.Ok(current)
-
-        val dismissed = current.copy(status = MessageStatus.DISMISSED)
-        messages[id] = dismissed
-        decrementPending(current.owner)
-        notifier.cancelMessageNotification(id)
-        return MessageLookupResult.Ok(dismissed)
-    }
-
-    /**
-     * Marks all pending messages past their expiry as EXPIRED and cancels their notifications.
-     * Intended to be called from the existing expiry tick.
-     */
     fun expireDue() {
         val now = clock.nowMillis()
-        for ((id, msg) in messages) {
+        for ((_, msg) in messages) {
             if (msg.status == MessageStatus.PENDING && now >= msg.expiresAtMillis) {
-                messages[id] = msg.copy(status = MessageStatus.EXPIRED)
-                decrementPending(msg.owner)
-                notifier.cancelMessageNotification(id)
+                expireIfNeeded(msg, now)
             }
         }
     }
 
-    /** Session end: remove every message belonging to the ended session and cancel notifications. */
     override fun sessionEnded(session: Session) {
-        val owner = session.id
-        val toRemove = messages.values.filter { it.owner == owner }.map { it.id }
-        for (id in toRemove) {
-            messages.remove(id)?.let { notifier.cancelMessageNotification(it.id) }
+        endOwner(session.id)
+    }
+
+    fun endOwner(owner: String) {
+        val toRemove = messages.values.filter { it.owner == owner }
+        for (m in toRemove) {
+            messages.remove(key(owner, m.ref))
+            notifier.cancelMessageNotification(m.internalId)
         }
         pendingCountByOwner.remove(owner)
         createWindow.remove(owner)
     }
 
-    // Also support direct end by owner string when the Session type is not required.
-    fun endSession(owner: String) {
-        val toRemove = messages.values.filter { it.owner == owner }.map { it.id }
-        for (id in toRemove) {
-            messages.remove(id)?.let { notifier.cancelMessageNotification(it.id) }
+    /** The stored record, for the app module (the public reply object omits internal fields). */
+    fun stored(owner: String, ref: String): StoredMessage? = messages[key(owner, ref)]
+
+    internal fun pendingCount(owner: String): Int = pendingCountByOwner[owner]?.get() ?: 0
+
+    private fun expireIfNeeded(stored: StoredMessage, now: Long): StoredMessage {
+        if (stored.status == MessageStatus.PENDING && now >= stored.expiresAtMillis) {
+            val expired = stored.copy(status = MessageStatus.EXPIRED)
+            messages[key(stored.owner, stored.ref)] = expired
+            decrementPending(stored.owner)
+            notifier.cancelMessageNotification(stored.internalId)
+            return expired
         }
-        pendingCountByOwner.remove(owner)
-        createWindow.remove(owner)
+        return stored
     }
 
-    internal fun pendingCount(owner: String): Int =
-        pendingCountByOwner[owner]?.get() ?: 0
+    private fun toReply(m: StoredMessage) = MessageReply(
+        ref = m.ref,
+        status = m.status,
+        answer = m.answer,
+    )
 
-    internal fun stored(id: String): AgentMessage? = messages[id]
+    private fun toAgentMessage(m: StoredMessage) = AgentMessage(
+        id = m.internalId,
+        owner = m.owner,
+        kind = when (m.code) {
+            MessageCode.NOTE -> MessageKind.NOTICE
+            MessageCode.ASK -> MessageKind.QUESTION
+            MessageCode.DECIDE -> MessageKind.DECISION
+        },
+        text = m.text,
+        severity = m.severity?.let {
+            when (it) {
+                com.inscopexlabs.gitana.task.contract.messaging.MessageSeverity.INFO ->
+                    MessageSeverity.INFO
+                com.inscopexlabs.gitana.task.contract.messaging.MessageSeverity.WARNING ->
+                    MessageSeverity.WARNING
+                com.inscopexlabs.gitana.task.contract.messaging.MessageSeverity.ERROR ->
+                    MessageSeverity.ERROR
+            }
+        },
+        choices = m.choices,
+        status = when (m.status) {
+            MessageStatus.PENDING -> com.inscopexlabs.gitana.gitbridge.core.messaging.MessageStatus.PENDING
+            MessageStatus.ANSWERED -> com.inscopexlabs.gitana.gitbridge.core.messaging.MessageStatus.ANSWERED
+            MessageStatus.DISMISSED -> com.inscopexlabs.gitana.gitbridge.core.messaging.MessageStatus.DISMISSED
+            MessageStatus.EXPIRED -> com.inscopexlabs.gitana.gitbridge.core.messaging.MessageStatus.EXPIRED
+            MessageStatus.DELIVERED -> com.inscopexlabs.gitana.gitbridge.core.messaging.MessageStatus.DELIVERED
+        },
+        answer = m.answer,
+        createdAtMillis = m.createdAtMillis,
+        expiresAtMillis = m.expiresAtMillis,
+        actionToken = m.actionToken,
+        notificationId = m.notificationId,
+    )
 
-    private fun validate(
-        kind: MessageKind,
-        text: String,
-        severity: MessageSeverity?,
-        choices: List<String>,
-    ): String? {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty() || trimmed.length > MAX_TEXT_CHARS) {
-            return "text must be 1 to $MAX_TEXT_CHARS characters."
-        }
-        when (kind) {
-            MessageKind.NOTICE -> {
-                if (severity != null && MessageSeverity.fromWire(severity.toWire()) == null) {
-                    return "severity must be info, warning or error."
-                }
-                if (choices.isNotEmpty()) {
-                    return "notice must not include choices."
-                }
-            }
-            MessageKind.DECISION -> {
-                if (choices.size !in 2..3) {
-                    return "decision must have 2 or 3 choices."
-                }
-                val distinct = choices.map { it.trim() }.toSet()
-                if (distinct.size != choices.size) {
-                    return "choices must be distinct."
-                }
-                for (c in choices) {
-                    val t = c.trim()
-                    if (t.isEmpty() || t.length > MAX_CHOICE_CHARS) {
-                        return "each choice must be 1 to $MAX_CHOICE_CHARS characters."
-                    }
-                }
-            }
-            MessageKind.QUESTION -> {
-                if (choices.isNotEmpty()) {
-                    return "question must not include choices."
-                }
-            }
-        }
-        return null
-    }
+    private fun fingerprint(m: IncomingMessage): String =
+        listOf(
+            m.code.toWire(),
+            m.text.trim(),
+            m.severity?.toWire().orEmpty(),
+            m.choices.joinToString("|"),
+        ).joinToString("\u0000")
 
-    private fun admitCreate(owner: String, now: Long): Boolean {
+    private fun key(owner: String, ref: String) = "$owner\u0000$ref"
+
+    private fun admitCreates(owner: String, now: Long, count: Int): Boolean {
         val window = createWindow.getOrPut(owner) { RateWindow() }
         synchronized(window) {
             if (now - window.windowStartMillis >= 60_000L) {
                 window.windowStartMillis = now
                 window.count = 0
             }
-            if (window.count >= MAX_CREATES_PER_MINUTE) return false
-            window.count += 1
+            if (window.count + count > MessageFormat.MAX_PER_MINUTE) return false
+            window.count += count
             return true
         }
     }
@@ -291,20 +323,12 @@ class MessageService(
     }
 
     companion object {
-        const val MAX_TEXT_CHARS = 500
-        const val MAX_CHOICE_CHARS = 20
-        const val MAX_REPLY_CHARS = 1_000
-        const val MAX_PENDING_PER_SESSION = 3
-        const val MAX_CREATES_PER_MINUTE = 6
-        const val EXPIRY_MILLIS = 10 * 60 * 1_000L
-
         private val idCounter = AtomicLong(0)
         private val secureRandom = SecureRandom()
 
         private fun defaultIdSource(): String {
             val n = idCounter.incrementAndGet()
-            val suffix = java.lang.Long.toHexString(n)
-            return "msg_$suffix"
+            return "msg_${java.lang.Long.toHexString(n)}"
         }
 
         private fun defaultTokenSource(): String {

@@ -15,6 +15,7 @@ android {
 dependencies {
   implementation(project(":bridge:contracts"))
   implementation(project(":bridge:core"))
+  implementation(project(":task:contract"))
   api(libs.kotlinx.coroutines.core)
   implementation(libs.ktor.server.core)
   implementation(libs.ktor.server.cio)

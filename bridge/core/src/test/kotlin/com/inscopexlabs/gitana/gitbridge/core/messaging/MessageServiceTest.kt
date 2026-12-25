@@ -1,6 +1,12 @@
 package com.inscopexlabs.gitana.gitbridge.core.messaging
 
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.task.contract.messaging.IncomingMessage
+import com.inscopexlabs.gitana.task.contract.messaging.MessageBatchRequest
+import com.inscopexlabs.gitana.task.contract.messaging.MessageCode
+import com.inscopexlabs.gitana.task.contract.messaging.MessageFormat
+import com.inscopexlabs.gitana.task.contract.messaging.MessageSeverity
+import com.inscopexlabs.gitana.task.contract.messaging.MessageStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -27,105 +33,108 @@ class MessageServiceTest {
 
     private fun service() = MessageService(clock, notifier, idSource = { "msg_test" }, tokenSource = { "tok" })
 
+    private fun note(ref: String = "n1") = IncomingMessage(ref, MessageCode.NOTE, "Done", MessageSeverity.INFO)
+    private fun ask(ref: String = "q1") = IncomingMessage(ref, MessageCode.ASK, "Title?")
+    private fun decide(ref: String = "d1") =
+        IncomingMessage(ref, MessageCode.DECIDE, "Go?", choices = listOf("Yes", "No"))
+
     @Test
-    fun noticeIsDeliveredImmediately() {
+    fun noteIsDelivered() {
         val s = service()
-        val r = s.create("sess-1", MessageKind.NOTICE, "Done", MessageSeverity.INFO)
-        assertTrue(r is CreateMessageResult.Ok)
-        val msg = (r as CreateMessageResult.Ok).message
-        assertEquals(MessageStatus.DELIVERED, msg.status)
-        assertEquals(1, posts.size)
+        val r = s.createBatch("o1", MessageBatchRequest(1, listOf(note())))
+        assertTrue(r is MessageService.BatchResult.Ok)
+        val reply = (r as MessageService.BatchResult.Ok).reply.replies.single()
+        assertEquals("n1", reply.ref)
+        assertEquals(MessageStatus.DELIVERED, reply.status)
     }
 
     @Test
-    fun decisionRequiresTwoOrThreeChoices() {
+    fun askIsPendingUntilAnswered() {
         val s = service()
-        val bad = s.create("sess-1", MessageKind.DECISION, "Merge?", choices = listOf("Yes"))
-        assertTrue(bad is CreateMessageResult.Rejected)
-        val ok = s.create("sess-1", MessageKind.DECISION, "Merge?", choices = listOf("Yes", "No"))
-        assertTrue(ok is CreateMessageResult.Ok)
-        assertEquals(MessageStatus.PENDING, (ok as CreateMessageResult.Ok).message.status)
+        val r = s.createBatch("o1", MessageBatchRequest(1, listOf(ask()))) as MessageService.BatchResult.Ok
+        assertEquals(MessageStatus.PENDING, r.reply.replies.single().status)
+        val stored = s.stored("o1", "q1")!!
+        assertTrue(s.answer("o1", stored.internalId, "Ship it", "tok"))
+        val got = s.getByRef("o1", "q1") as MessageService.BatchResult.Ok
+        assertEquals(MessageStatus.ANSWERED, got.reply.replies.single().status)
+        assertEquals("Ship it", got.reply.replies.single().answer)
     }
 
     @Test
-    fun ownerIsolationReturnsNotFound() {
+    fun ownerIsolation() {
         val s = service()
-        val created = (s.create("sess-1", MessageKind.QUESTION, "Title?") as CreateMessageResult.Ok).message
-        assertTrue(s.get("sess-2", created.id) is MessageLookupResult.NotFound)
-        assertTrue(s.get("sess-1", created.id) is MessageLookupResult.Ok)
+        s.createBatch("o1", MessageBatchRequest(1, listOf(ask())))
+        val other = s.getByRef("o2", "q1")
+        assertTrue(other is MessageService.BatchResult.Rejected)
+        assertEquals("NOT_FOUND", (other as MessageService.BatchResult.Rejected).error.code)
     }
 
     @Test
-    fun answerRecordsReplyAndCancelsNotification() {
+    fun sameRefSameContentIsIdempotent() {
         val s = service()
-        val created = (s.create("sess-1", MessageKind.QUESTION, "Title?") as CreateMessageResult.Ok).message
-        val answered = s.answer("sess-1", created.id, "Ship it", "tok")
-        assertTrue(answered is MessageLookupResult.Ok)
-        val msg = (answered as MessageLookupResult.Ok).message
-        assertEquals(MessageStatus.ANSWERED, msg.status)
-        assertEquals("Ship it", msg.answer)
-        assertTrue(created.id in cancels)
+        val batch = MessageBatchRequest(1, listOf(ask("q1")))
+        s.createBatch("o1", batch)
+        posts.clear()
+        val second = s.createBatch("o1", batch) as MessageService.BatchResult.Ok
+        assertEquals(MessageStatus.PENDING, second.reply.replies.single().status)
+        assertTrue(posts.isEmpty())
     }
 
     @Test
-    fun wrongTokenDoesNotAnswer() {
+    fun sameRefDifferentContentRejected() {
         val s = service()
-        val created = (s.create("sess-1", MessageKind.DECISION, "OK?", choices = listOf("Yes", "No")) as CreateMessageResult.Ok).message
-        val r = s.answer("sess-1", created.id, "Yes", "wrong")
-        assertTrue(r is MessageLookupResult.NotFound)
+        s.createBatch("o1", MessageBatchRequest(1, listOf(ask("q1"))))
+        val r = s.createBatch(
+            "o1",
+            MessageBatchRequest(1, listOf(IncomingMessage("q1", MessageCode.ASK, "Other?"))),
+        )
+        assertTrue(r is MessageService.BatchResult.Rejected)
     }
 
     @Test
-    fun pendingLimitIsEnforced() {
+    fun pendingLimit() {
         val s = service()
-        repeat(3) { i ->
-            val r = s.create("sess-1", MessageKind.QUESTION, "Q$i")
-            assertTrue(r is CreateMessageResult.Ok)
-        }
-        val fourth = s.create("sess-1", MessageKind.QUESTION, "Q4")
-        assertTrue(fourth is CreateMessageResult.Rejected)
-        assertEquals("RATE_LIMITED", (fourth as CreateMessageResult.Rejected).code)
+        s.createBatch(
+            "o1",
+            MessageBatchRequest(
+                1,
+                listOf(ask("a"), ask("b"), ask("c")),
+            ),
+        )
+        val fourth = s.createBatch("o1", MessageBatchRequest(1, listOf(ask("d"))))
+        assertTrue(fourth is MessageService.BatchResult.Rejected)
+        assertEquals("RATE_LIMITED", (fourth as MessageService.BatchResult.Rejected).error.code)
     }
 
     @Test
-    fun expiryMarksPendingMessages() {
+    fun expiry() {
         val s = service()
-        val created = (s.create("sess-1", MessageKind.QUESTION, "Later?") as CreateMessageResult.Ok).message
-        clock.now = created.expiresAtMillis + 1
+        s.createBatch("o1", MessageBatchRequest(1, listOf(ask())))
+        clock.now = 1_000_000L + MessageFormat.EXPIRY_MILLIS + 1
         s.expireDue()
-        val got = s.get("sess-1", created.id)
-        assertTrue(got is MessageLookupResult.Ok)
-        assertEquals(MessageStatus.EXPIRED, (got as MessageLookupResult.Ok).message.status)
+        val got = s.getByRef("o1", "q1") as MessageService.BatchResult.Ok
+        assertEquals(MessageStatus.EXPIRED, got.reply.replies.single().status)
     }
 
     @Test
-    fun endSessionRemovesMessages() {
+    fun endOwnerClears() {
         val s = service()
-        val created = (s.create("sess-1", MessageKind.NOTICE, "Bye") as CreateMessageResult.Ok).message
-        s.endSession("sess-1")
-        assertNull(s.stored(created.id))
-        assertTrue(created.id in cancels)
+        s.createBatch("o1", MessageBatchRequest(1, listOf(note())))
+        s.endOwner("o1")
+        assertNull(s.stored("o1", "n1"))
     }
 
     @Test
-    fun textLengthIsValidated() {
-        val s = service()
-        val empty = s.create("sess-1", MessageKind.NOTICE, "  ")
-        assertTrue(empty is CreateMessageResult.Rejected)
-        val tooLong = s.create("sess-1", MessageKind.NOTICE, "x".repeat(501))
-        assertTrue(tooLong is CreateMessageResult.Rejected)
-    }
-
-    @Test
-    fun permissionDeniedRejectsCreate() {
-        val denied = object : MessageNotifier {
-            override fun showMessageNotification(message: AgentMessage) =
-                NotificationPostOutcome.PermissionDenied
-            override fun cancelMessageNotification(messageId: String) {}
-        }
-        val s = MessageService(clock, denied)
-        val r = s.create("sess-1", MessageKind.NOTICE, "Hi")
-        assertTrue(r is CreateMessageResult.Rejected)
-        assertEquals("FORBIDDEN", (r as CreateMessageResult.Rejected).code)
+    fun acceptsWhenNotificationsDenied() {
+        val denied = MessageService(
+            clock,
+            object : MessageNotifier {
+                override fun showMessageNotification(message: AgentMessage) =
+                    NotificationPostOutcome.PermissionDenied
+                override fun cancelMessageNotification(messageId: String) {}
+            },
+        )
+        val r = denied.createBatch("o1", MessageBatchRequest(1, listOf(note())))
+        assertTrue(r is MessageService.BatchResult.Ok)
     }
 }

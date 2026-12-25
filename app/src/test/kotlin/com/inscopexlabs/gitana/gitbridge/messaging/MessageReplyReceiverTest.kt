@@ -7,14 +7,14 @@ import androidx.core.app.RemoteInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.inscopexlabs.gitana.gitbridge.core.messaging.AgentMessage
-import com.inscopexlabs.gitana.gitbridge.core.messaging.CreateMessageResult
-import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageKind
-import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageLookupResult
 import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageNotifier
 import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageService
-import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageStatus
 import com.inscopexlabs.gitana.gitbridge.core.messaging.NotificationPostOutcome
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.task.contract.messaging.IncomingMessage
+import com.inscopexlabs.gitana.task.contract.messaging.MessageBatchRequest
+import com.inscopexlabs.gitana.task.contract.messaging.MessageCode
+import com.inscopexlabs.gitana.task.contract.messaging.MessageStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -22,9 +22,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/**
- * Robolectric: notification reply actions, wrong token, and permission denial (Milestone 1).
- */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class MessageReplyReceiverTest {
@@ -52,57 +49,56 @@ class MessageReplyReceiverTest {
 
     @Test
     fun choiceActionRecordsAnswerWhenTokenMatches() {
-        val created = (service.create(
-            owner = "sess-1",
-            kind = MessageKind.DECISION,
-            text = "Merge?",
-            choices = listOf("Yes", "No"),
-        ) as CreateMessageResult.Ok).message
-
+        service.createBatch(
+            "sess-1",
+            MessageBatchRequest(
+                1,
+                listOf(IncomingMessage("d1", MessageCode.DECIDE, "Merge?", choices = listOf("Yes", "No"))),
+            ),
+        )
+        val stored = service.stored("sess-1", "d1")!!
         val intent = Intent(MessageReplyReceiver.ACTION_CHOICE).apply {
-            putExtra(MessageReplyReceiver.EXTRA_MESSAGE_ID, created.id)
+            putExtra(MessageReplyReceiver.EXTRA_MESSAGE_ID, stored.internalId)
             putExtra(MessageReplyReceiver.EXTRA_ACTION_TOKEN, "tok_good")
             putExtra(MessageReplyReceiver.EXTRA_OWNER, "sess-1")
             putExtra(MessageReplyReceiver.EXTRA_CHOICE, "Yes")
         }
         MessageReplyReceiver { service }.onReceive(context, intent)
-
-        val got = service.get("sess-1", created.id) as MessageLookupResult.Ok
-        assertEquals(MessageStatus.ANSWERED, got.message.status)
-        assertEquals("Yes", got.message.answer)
+        val got = service.getByRef("sess-1", "d1") as MessageService.BatchResult.Ok
+        assertEquals(MessageStatus.ANSWERED, got.reply.replies.single().status)
+        assertEquals("Yes", got.reply.replies.single().answer)
     }
 
     @Test
     fun wrongTokenDoesNotAnswer() {
-        val created = (service.create(
-            owner = "sess-1",
-            kind = MessageKind.DECISION,
-            text = "Merge?",
-            choices = listOf("Yes", "No"),
-        ) as CreateMessageResult.Ok).message
-
+        service.createBatch(
+            "sess-1",
+            MessageBatchRequest(
+                1,
+                listOf(IncomingMessage("d1", MessageCode.DECIDE, "Merge?", choices = listOf("Yes", "No"))),
+            ),
+        )
+        val stored = service.stored("sess-1", "d1")!!
         val intent = Intent(MessageReplyReceiver.ACTION_CHOICE).apply {
-            putExtra(MessageReplyReceiver.EXTRA_MESSAGE_ID, created.id)
+            putExtra(MessageReplyReceiver.EXTRA_MESSAGE_ID, stored.internalId)
             putExtra(MessageReplyReceiver.EXTRA_ACTION_TOKEN, "tok_wrong")
             putExtra(MessageReplyReceiver.EXTRA_OWNER, "sess-1")
             putExtra(MessageReplyReceiver.EXTRA_CHOICE, "Yes")
         }
         MessageReplyReceiver { service }.onReceive(context, intent)
-
-        val got = service.get("sess-1", created.id) as MessageLookupResult.Ok
-        assertEquals(MessageStatus.PENDING, got.message.status)
+        val got = service.getByRef("sess-1", "d1") as MessageService.BatchResult.Ok
+        assertEquals(MessageStatus.PENDING, got.reply.replies.single().status)
     }
 
     @Test
     fun remoteInputReplyRecordsAnswer() {
-        val created = (service.create(
-            owner = "sess-1",
-            kind = MessageKind.QUESTION,
-            text = "Title?",
-        ) as CreateMessageResult.Ok).message
-
+        service.createBatch(
+            "sess-1",
+            MessageBatchRequest(1, listOf(IncomingMessage("q1", MessageCode.ASK, "Title?"))),
+        )
+        val stored = service.stored("sess-1", "q1")!!
         val intent = Intent(MessageReplyReceiver.ACTION_REPLY).apply {
-            putExtra(MessageReplyReceiver.EXTRA_MESSAGE_ID, created.id)
+            putExtra(MessageReplyReceiver.EXTRA_MESSAGE_ID, stored.internalId)
             putExtra(MessageReplyReceiver.EXTRA_ACTION_TOKEN, "tok_good")
             putExtra(MessageReplyReceiver.EXTRA_OWNER, "sess-1")
         }
@@ -115,14 +111,13 @@ class MessageReplyReceiverTest {
             results,
         )
         MessageReplyReceiver { service }.onReceive(context, intent)
-
-        val got = service.get("sess-1", created.id) as MessageLookupResult.Ok
-        assertEquals(MessageStatus.ANSWERED, got.message.status)
-        assertEquals("Ship it", got.message.answer)
+        val got = service.getByRef("sess-1", "q1") as MessageService.BatchResult.Ok
+        assertEquals(MessageStatus.ANSWERED, got.reply.replies.single().status)
+        assertEquals("Ship it", got.reply.replies.single().answer)
     }
 
     @Test
-    fun permissionDeniedRejectsCreate() {
+    fun acceptsWhenPermissionDenied() {
         val denied = MessageService(
             clock = clock,
             notifier = object : MessageNotifier {
@@ -131,8 +126,20 @@ class MessageReplyReceiverTest {
                 override fun cancelMessageNotification(messageId: String) {}
             },
         )
-        val result = denied.create("sess-1", MessageKind.NOTICE, "Hello")
-        assertTrue(result is CreateMessageResult.Rejected)
-        assertEquals("FORBIDDEN", (result as CreateMessageResult.Rejected).code)
+        val r = denied.createBatch(
+            "sess-1",
+            MessageBatchRequest(
+                1,
+                listOf(
+                    IncomingMessage(
+                        "n1",
+                        MessageCode.NOTE,
+                        "Hello",
+                        severity = com.inscopexlabs.gitana.task.contract.messaging.MessageSeverity.INFO,
+                    ),
+                ),
+            ),
+        )
+        assertTrue(r is MessageService.BatchResult.Ok)
     }
 }
