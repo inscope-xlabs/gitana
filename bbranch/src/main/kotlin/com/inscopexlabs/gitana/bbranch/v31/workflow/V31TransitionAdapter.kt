@@ -608,6 +608,7 @@ internal class V31TransitionAdapter(
         if (snapshot.profile != TaskProfile.DOSSIER) {
             return "Task $taskId uses profile ${snapshot.profile.wireName}, not dossier (ATT-3)."
         }
+        unfinishedExclusionReason(snapshot.operations)?.let { return it }
         val attempt = snapshot.attempts.firstOrNull { it.attemptId == responseId } ?: return null
         if (attempt.state != AttemptState.SIGNED_OFF && attempt.state != AttemptState.QUEUED) {
             return "Attempt $responseId is ${attempt.state.wireName}; only SIGNED_OFF attempts may be transferred."
@@ -628,6 +629,7 @@ internal class V31TransitionAdapter(
         if (snapshot.profile != TaskProfile.DOSSIER) {
             return TransferPrep.Refused("Task $taskId uses profile ${snapshot.profile.wireName}, not dossier (ATT-3).")
         }
+        unfinishedExclusionReason(snapshot.operations)?.let { return TransferPrep.Refused(it) }
         val attempt = snapshot.attempts.firstOrNull { it.attemptId == responseId } ?: return TransferPrep.Untracked
         var version = snapshot.recordVersion
 
@@ -878,6 +880,7 @@ internal class V31TransitionAdapter(
         if (snapshot.phase != TaskPhase.COLLECTING && snapshot.phase != TaskPhase.DELIVERING) {
             return DeliveryPrep.Refused("Task $taskId cannot deliver from phase ${snapshot.phase.wireName}.")
         }
+        unfinishedExclusionReason(snapshot.operations)?.let { return DeliveryPrep.Refused(it) }
 
         val deliveryId = deliveryIdFor(taskId, targetBranch)
         var version = snapshot.recordVersion
@@ -975,11 +978,29 @@ internal class V31TransitionAdapter(
                     ),
                 ),
             )
-            if (delivering is TransitionResult.Rejected) {
-                return DeliveryPrep.Refused(delivering.error.message)
+            when (delivering) {
+                is TransitionResult.Applied -> version = delivering.value.recordVersion
+                is TransitionResult.Rejected -> return DeliveryPrep.Refused(delivering.error.message)
             }
         }
-        return DeliveryPrep.Ready(deliveryId)
+        val opId = "deliver-$taskId-v$version"
+        return when (
+            val op = boundary.recordOperation(
+                RecordOperationCommand(
+                    taskId = taskId,
+                    expectedRecordVersion = version,
+                    operationId = opId,
+                    operationType = OP_DELIVER,
+                    initialState = OperationState.STARTED,
+                    intentRecorded = true,
+                    actor = TransitionActor.SYSTEM,
+                    detail = "Delivering $taskId to $targetBranch",
+                ),
+            )
+        ) {
+            is TransitionResult.Applied -> DeliveryPrep.Ready(deliveryId, opId)
+            is TransitionResult.Rejected -> DeliveryPrep.Refused(op.error.message)
+        }
     }
 
     /**
@@ -991,6 +1012,7 @@ internal class V31TransitionAdapter(
         deliveryId: String?,
         targetBranch: String,
         outcome: DeliveryOutcome,
+        operationId: String? = null,
     ) {
         if (deliveryId == null) return
         val snapshot = boundary.getSnapshot(taskId) ?: return
@@ -1003,6 +1025,25 @@ internal class V31TransitionAdapter(
             DeliveryStatus.DELIVERED -> {
                 val commitSha = outcome.record?.deliveryCommitSha
                 val prNumber = outcome.pullRequest?.number
+                if (operationId != null) {
+                    val res = boundary.transitionOperation(
+                        TransitionOperationCommand(
+                            taskId = taskId,
+                            expectedRecordVersion = version,
+                            operationId = operationId,
+                            expectedState = OperationState.STARTED,
+                            targetState = OperationState.SUCCEEDED,
+                            actor = TransitionActor.SYSTEM,
+                            evidence = OperationTransitionContext(
+                                effectConfirmed = true,
+                                reason = "Delivery confirmed via pull request",
+                            ),
+                            disposition = OperationDisposition.OBSERVED,
+                            detail = prNumber?.let { "pr=#$it" } ?: "delivered",
+                        ),
+                    )
+                    if (res is TransitionResult.Applied) version = res.value.recordVersion
+                }
                 if (deliveryState == DeliveryLifecycleState.AUTHORIZED) {
                     val res = boundary.transitionDelivery(
                         TransitionDeliveryCommand(
@@ -1114,6 +1155,21 @@ internal class V31TransitionAdapter(
             DeliveryStatus.PAUSED_STALE_MAIN -> {
                 val observedTarget = outcome.staleMainRecord?.observedTargetSha ?: "unknown"
                 val reason = "Target branch $targetBranch moved to $observedTarget; delivery paused pending rebuild authorization (STA-4)."
+                if (operationId != null) {
+                    val res = boundary.transitionOperation(
+                        TransitionOperationCommand(
+                            taskId = taskId,
+                            expectedRecordVersion = version,
+                            operationId = operationId,
+                            expectedState = OperationState.STARTED,
+                            targetState = OperationState.FAILED,
+                            actor = TransitionActor.SYSTEM,
+                            evidence = OperationTransitionContext(confirmedFailure = true, reason = reason),
+                            detail = reason,
+                        ),
+                    )
+                    if (res is TransitionResult.Applied) version = res.value.recordVersion
+                }
                 if (deliveryState == DeliveryLifecycleState.AUTHORIZED || deliveryState == DeliveryLifecycleState.PUBLISHING) {
                     val paused = boundary.transitionDelivery(
                         TransitionDeliveryCommand(
@@ -1165,6 +1221,27 @@ internal class V31TransitionAdapter(
                         .ifBlank { "Delivery met a conflict" }
                     else -> outcome.failures.joinToString("; ") { "${it.gate} ${it.code}: ${it.message}" }
                         .ifBlank { "Delivery ended as ${outcome.status}" }
+                }
+                if (operationId != null) {
+                    val isUnknown = outcome.status == DeliveryStatus.FAILED
+                    val res = boundary.transitionOperation(
+                        TransitionOperationCommand(
+                            taskId = taskId,
+                            expectedRecordVersion = version,
+                            operationId = operationId,
+                            expectedState = OperationState.STARTED,
+                            targetState = if (isUnknown) OperationState.OUTCOME_UNKNOWN else OperationState.FAILED,
+                            actor = TransitionActor.SYSTEM,
+                            evidence = if (isUnknown) {
+                                OperationTransitionContext(restartOrUnconfirmable = true, reason = reason)
+                            } else {
+                                OperationTransitionContext(confirmedFailure = true, reason = reason)
+                            },
+                            disposition = if (isUnknown) OperationDisposition.RESTART else null,
+                            detail = reason,
+                        ),
+                    )
+                    if (res is TransitionResult.Applied) version = res.value.recordVersion
                 }
                 if (phase == TaskPhase.DELIVERING) {
                     val back = boundary.transitionPhase(
@@ -1241,6 +1318,16 @@ internal class V31TransitionAdapter(
             is TransitionResult.Rejected -> throw IllegalStateException(result.error.message)
         }
 
+    private fun unfinishedExclusionReason(
+        operations: List<com.inscopexlabs.gitana.bbranch.application.OperationSnapshot>,
+    ): String? {
+        val unfinished = operations.firstOrNull {
+            it.operationType in EXCLUSION_OPERATION_TYPES && it.state in UNFINISHED_OPERATION_STATES
+        } ?: return null
+        return "Unfinished ${unfinished.operationType} operation (${unfinished.operationId}) is ${unfinished.state.wireName}; " +
+            "reconcile before starting another transfer or delivery."
+    }
+
     sealed class FreezePrep {
         data class Ready(val operationId: String) : FreezePrep()
         data object AlreadyActive : FreezePrep()
@@ -1254,7 +1341,7 @@ internal class V31TransitionAdapter(
     }
 
     sealed class DeliveryPrep {
-        data class Ready(val deliveryId: String) : DeliveryPrep()
+        data class Ready(val deliveryId: String, val operationId: String? = null) : DeliveryPrep()
         data object Untracked : DeliveryPrep()
         data class Refused(val reason: String) : DeliveryPrep()
     }
@@ -1263,7 +1350,11 @@ internal class V31TransitionAdapter(
         const val DELIVERY_BRANCH_ROLE: String = "delivery"
         private const val OP_PROVISION_DOSSIER = "provision_dossier"
         private const val OP_TRANSFER_RESPONSE = "transfer_response"
+        private const val OP_DELIVER = "deliver"
         private const val DELIVERY_MODE_PULL_REQUEST = "pull_request"
+
+        private val EXCLUSION_OPERATION_TYPES = setOf(OP_TRANSFER_RESPONSE, OP_DELIVER)
+        private val UNFINISHED_OPERATION_STATES = setOf(OperationState.STARTED, OperationState.OUTCOME_UNKNOWN)
 
         private val AWAITING_ACTION_ATTEMPT_STATES = setOf(
             AttemptState.SUBMITTED,

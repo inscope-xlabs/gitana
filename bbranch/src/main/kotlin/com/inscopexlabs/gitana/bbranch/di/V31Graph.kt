@@ -14,7 +14,7 @@ import com.inscopexlabs.gitana.bbranch.v31.records.FileTrustedRecordStore
 import com.inscopexlabs.gitana.bbranch.v31.records.TrustedRecordStore
 import com.inscopexlabs.gitana.bbranch.v31.response.ResponseBranchProvisioner
 import com.inscopexlabs.gitana.bbranch.v31.response.ResponseIntake
-import com.inscopexlabs.gitana.bbranch.v31.transfer.InMemoryTransferLock
+import com.inscopexlabs.gitana.bbranch.v31.transfer.FileTransferLock
 import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorAdministration
 import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorDirectory
 import com.inscopexlabs.gitana.bbranch.v31.transfer.OperatorIdentityVerifier
@@ -78,6 +78,8 @@ class V31Graph(
     rootDirectory: File,
     adapters: V31Adapters = V31Adapters(),
     val transitionBoundary: TaskTransitionBoundary? = null,
+    /** The durable lock that serializes transfers of one task across restarts (`CNC-3`, `PIR-007`). */
+    val transferLock: TransferLock = FileTransferLock(File(rootDirectory, "locks")),
 ) {
 
     /** The append-only, hash-chained store of the trusted records. */
@@ -95,9 +97,6 @@ class V31Graph(
 
     /** Phase 2/3: writes the response that an agent handed over onto its response branch. */
     val responseIntake: ResponseIntake = ResponseIntake(gitHub = gitHub, journal = journal)
-
-    /** The lock that serializes the transfers of one task on this device. */
-    val transferLock: TransferLock = InMemoryTransferLock()
 
     /** Phase 4: reads the sign-offs recorded in the trusted store. */
     val signOffStore: SignOffStore = SignOffStore(trustedRecords)

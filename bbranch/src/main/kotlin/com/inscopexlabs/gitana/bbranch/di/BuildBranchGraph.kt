@@ -202,6 +202,27 @@ class BuildBranchGraph(
         dispatcher = dispatcher,
     )
 
+    /** Read-only per-operation reconciler against GitHub (P4.1, spec §8.3, DEL-2). */
+    val operationReconciler: com.inscopexlabs.gitana.bbranch.application.recovery.OperationReconciler =
+        com.inscopexlabs.gitana.bbranch.application.recovery.OperationReconciler(gitHub = gitHub)
+
+    /** Coordinates startup/manual recovery and operator resolution via [transitionBoundary] (P4.1, RCV-3, RCV-5). */
+    val recoveryCoordinator: com.inscopexlabs.gitana.bbranch.application.recovery.TaskRecoveryCoordinator =
+        com.inscopexlabs.gitana.bbranch.application.recovery.TaskRecoveryCoordinator(
+            boundary = transitionBoundary,
+            reconciler = operationReconciler,
+        )
+
+    /** Gates recovery/resume on token availability and per-repository access checks (P4.2, CRD-1..3). */
+    val credentialAwareRecoveryCoordinator: com.inscopexlabs.gitana.bbranch.application.recovery.CredentialAwareRecoveryCoordinator =
+        com.inscopexlabs.gitana.bbranch.application.recovery.CredentialAwareRecoveryCoordinator(
+            boundary = transitionBoundary,
+            gitHub = gitHub,
+            tokenSource = tokenSource,
+            credentialPersistence = credentialPersistence,
+            recoveryCoordinator = recoveryCoordinator,
+        )
+
     private val drafts: TaskSetupDraftStore = FileTaskSetupDraftStore(
         rootDirectory = File(appContext.filesDir, "bbranch"),
         dispatcher = dispatcher,
@@ -309,6 +330,7 @@ class BuildBranchGraph(
         provisionedTaskRepository = provisionedTaskRepository,
         share = share,
         transitionBoundary = transitionBoundary,
+        credentialRecovery = credentialAwareRecoveryCoordinator,
     )
 
     /**
@@ -345,6 +367,7 @@ class BuildBranchGraph(
         clipboard = clipboard,
         ledger = auditLedger,
         transitionBoundary = transitionBoundary,
+        credentialRecovery = credentialAwareRecoveryCoordinator,
     )
 
     /**

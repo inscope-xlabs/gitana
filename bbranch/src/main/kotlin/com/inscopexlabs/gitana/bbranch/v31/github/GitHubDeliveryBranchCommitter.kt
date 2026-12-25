@@ -50,7 +50,8 @@ class GitHubDeliveryBranchCommitter(
                     "\"; it needs an explicit commit SHA and never a pseudo-ref.",
             )
         }
-        journal.detail(operationId)?.let { recorded ->
+        if (journal.isDone(operationId)) {
+            val recorded = journal.detail(operationId)
             val sha = GitDataCommitter.shaOfDetail(recorded)
                 ?: throw IllegalStateException(
                     "The operation " + operationId + " was recorded, but the record names no commit.",

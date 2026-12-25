@@ -8,6 +8,8 @@ import com.inscopexlabs.gitana.bbranch.contract.jsonObject
 import com.inscopexlabs.gitana.bbranch.contract.sha256Hex
 import com.inscopexlabs.gitana.bbranch.contract.string
 import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * One record of the trusted store.
@@ -173,22 +175,23 @@ interface TrustedRecordStore {
  */
 class InMemoryTrustedRecordStore : TrustedRecordStore {
 
+    private val guard = Any()
     private val records = mutableListOf<TrustedRecord>()
 
-    override fun append(kind: String, payload: JsonValue, recordedAt: String): TrustedRecord {
+    override fun append(kind: String, payload: JsonValue, recordedAt: String): TrustedRecord = synchronized(guard) {
         val previous = records.lastOrNull()?.hash ?: TrustedRecord.GENESIS
         val id = "rec-" + sha256Hex("$kind$recordedAt$previous".toByteArray(Charsets.UTF_8)).substring(0, 16)
         val hash = TrustedRecord.hashOf(id, kind, payload, recordedAt, previous)
         val record = TrustedRecord(id, kind, payload, recordedAt, previous, hash)
         records += record
-        return record
+        record
     }
 
-    override fun all(): List<TrustedRecord> = records.toList()
+    override fun all(): List<TrustedRecord> = synchronized(guard) { records.toList() }
 
-    override fun verifyChain(): List<String> = TrustedRecordChain.verify(records)
+    override fun verifyChain(): List<String> = synchronized(guard) { TrustedRecordChain.verify(records) }
 
-    override fun inspectChain(): TrustedRecordChainInspection = TrustedRecordChain.inspect(records)
+    override fun inspectChain(): TrustedRecordChainInspection = synchronized(guard) { TrustedRecordChain.inspect(records) }
 }
 
 /**
@@ -201,8 +204,8 @@ class InMemoryTrustedRecordStore : TrustedRecordStore {
  */
 class FileTrustedRecordStore(private val file: File) : TrustedRecordStore {
 
-    override fun append(kind: String, payload: JsonValue, recordedAt: String): TrustedRecord {
-        val inspection = inspectChain()
+    override fun append(kind: String, payload: JsonValue, recordedAt: String): TrustedRecord = withStoreLock {
+        val inspection = inspectChainUnlocked()
         if (!inspection.isIntact) {
             throw IllegalStateException(
                 "Cannot append to a damaged trusted record store: " +
@@ -214,12 +217,17 @@ class FileTrustedRecordStore(private val file: File) : TrustedRecordStore {
         val hash = TrustedRecord.hashOf(id, kind, payload, recordedAt, previous)
         val record = TrustedRecord(id, kind, payload, recordedAt, previous, hash)
         file.parentFile?.mkdirs()
-        file.appendText(Json.write(record.toJson()) + "\n", Charsets.UTF_8)
-        return record
+        val line = (Json.write(record.toJson()) + "\n").toByteArray(Charsets.UTF_8)
+        FileOutputStream(file, true).use { out ->
+            out.write(line)
+            out.flush()
+            runCatching { out.fd.sync() }
+        }
+        record
     }
 
-    override fun all(): List<TrustedRecord> {
-        val inspection = inspectChain()
+    override fun all(): List<TrustedRecord> = withStoreLock {
+        val inspection = inspectChainUnlocked()
         if (inspection.truncatedFinalLine != null) {
             throw IllegalStateException(
                 "The final line (line ${inspection.truncatedFinalLine.lineNumber}) of the trusted record store is truncated: " +
@@ -230,12 +238,14 @@ class FileTrustedRecordStore(private val file: File) : TrustedRecordStore {
             val first = inspection.corruptLines.first()
             throw IllegalStateException("Line ${first.lineNumber} of the trusted record store is corrupt: ${first.reason}")
         }
-        return inspection.records
+        inspection.records
     }
 
     override fun verifyChain(): List<String> = inspectChain().problems
 
-    override fun inspectChain(): TrustedRecordChainInspection {
+    override fun inspectChain(): TrustedRecordChainInspection = withStoreLock { inspectChainUnlocked() }
+
+    private fun inspectChainUnlocked(): TrustedRecordChainInspection {
         if (!file.exists()) {
             return TrustedRecordChainInspection.EMPTY
         }
@@ -302,8 +312,15 @@ class FileTrustedRecordStore(private val file: File) : TrustedRecordStore {
     private fun extractTaskIdHint(rawLine: String): String? =
         TASK_ID_HINT_REGEX.find(rawLine)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
 
+    private fun <T> withStoreLock(block: () -> T): T {
+        val key = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+        val monitor = MONITORS.computeIfAbsent(key) { Any() }
+        return synchronized(monitor) { block() }
+    }
+
     private companion object {
         val TASK_ID_HINT_REGEX = Regex("\"task_id\"\\s*:\\s*\"([^\"]+)\"")
+        val MONITORS = ConcurrentHashMap<String, Any>()
     }
 }
 

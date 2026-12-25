@@ -293,15 +293,42 @@ class InMemoryGitHubPort(
         return GitHubUser(login = "operator", id = "9876543")
     }
 
+    private val openedPullRequests = mutableListOf<Pair<RepositoryRef, GitHubPullRequest>>()
+
     override suspend fun createPullRequest(
         repository: RepositoryRef,
         request: GitHubPullRequestRequest,
-    ): GitHubPullRequest = GitHubPullRequest(
-        number = 101,
-        url = "https://github.com/" + repository.owner + "/" + repository.name + "/pull/101",
-        headSha = "",
-        baseSha = "",
-    )
+    ): GitHubPullRequest {
+        val number = 101 + openedPullRequests.size
+        val pr = GitHubPullRequest(
+            number = number,
+            url = "https://github.com/" + repository.owner + "/" + repository.name + "/pull/" + number,
+            headSha = branches[request.head].orEmpty(),
+            baseSha = branches[request.base].orEmpty(),
+            state = "open",
+            headRef = request.head,
+            baseRef = request.base,
+        )
+        openedPullRequests += repository to pr
+        return pr
+    }
+
+    override suspend fun listPullRequests(
+        repository: RepositoryRef,
+        head: String?,
+        base: String?,
+        state: String,
+    ): List<GitHubPullRequest> {
+        val normalizedHead = head?.substringAfter(':')
+        return openedPullRequests
+            .filter { (repo, pr) ->
+                repo == repository &&
+                    (state == "all" || pr.state.equals(state, ignoreCase = true)) &&
+                    (normalizedHead.isNullOrBlank() || pr.headRef == normalizedHead) &&
+                    (base.isNullOrBlank() || pr.baseRef == base)
+            }
+            .map { it.second }
+    }
 
     private fun requireBranch(branch: String) {
         if (!branches.containsKey(branch)) {

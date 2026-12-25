@@ -41,6 +41,7 @@ import com.inscopexlabs.gitana.bbranch.provision.OperationDisposition
 interface TaskLifecycleReader {
     suspend fun getSnapshot(taskId: String, branchRole: String = DEFAULT_BRANCH_ROLE): TaskLifecycleSnapshot?
     suspend fun listActiveTasks(branchRole: String = DEFAULT_BRANCH_ROLE): List<TaskLifecycleSnapshot>
+    suspend fun listTasksForRecovery(branchRole: String = DEFAULT_BRANCH_ROLE): List<TaskLifecycleSnapshot>
 
     companion object {
         const val DEFAULT_BRANCH_ROLE: String = "task"
@@ -98,6 +99,11 @@ class RoomTaskTransitionBoundary(
     override suspend fun listActiveTasks(branchRole: String): List<TaskLifecycleSnapshot> =
         database.withTransaction {
             database.taskDao().listActive().mapNotNull { task -> buildSnapshot(task, branchRole) }
+        }
+
+    override suspend fun listTasksForRecovery(branchRole: String): List<TaskLifecycleSnapshot> =
+        database.withTransaction {
+            database.taskDao().listForRecovery().mapNotNull { task -> buildSnapshot(task, branchRole) }
         }
 
     private suspend fun buildSnapshot(task: TaskEntity, branchRole: String): TaskLifecycleSnapshot? {

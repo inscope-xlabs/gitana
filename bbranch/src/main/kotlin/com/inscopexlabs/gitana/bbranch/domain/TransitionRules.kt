@@ -431,7 +431,8 @@ object BranchStateTransitions {
                 }
             },
         )
-        listOf(BranchState.ABSENT, BranchState.PRESENT, BranchState.DELETED).forEach { from ->
+        // T-2 default: MISMATCH may be entered from any other repository state.
+        listOf(BranchState.ABSENT, BranchState.PRESENT, BranchState.DELETED, BranchState.UNKNOWN).forEach { from ->
             add(Rule(from, BranchState.MISMATCH, SYSTEM_ONLY) { null })
         }
         // T-2 default: UNKNOWN may be entered from any other repository state.

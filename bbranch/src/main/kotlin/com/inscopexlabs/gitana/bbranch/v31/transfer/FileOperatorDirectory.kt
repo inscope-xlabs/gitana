@@ -12,7 +12,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The directory of the operators, held in the private storage of the app.
@@ -48,7 +51,7 @@ class FileOperatorDirectory(
 ) : OperatorDirectory, OperatorAdministration {
 
     override suspend fun rolesOf(subject: String): Set<OperatorRole> = withContext(dispatcher) {
-        entries()[subject] ?: emptySet()
+        withDirectoryLock { entries()[subject] ?: emptySet() }
     }
 
     override suspend fun maySignOff(subject: String): Boolean = OperatorRole.SIGNER in rolesOf(subject)
@@ -56,7 +59,7 @@ class FileOperatorDirectory(
     override suspend fun mayResolve(subject: String): Boolean = OperatorRole.RESOLVER in rolesOf(subject)
 
     override suspend fun isEmpty(): Boolean = withContext(dispatcher) {
-        entries().values.none { roles -> roles.isNotEmpty() }
+        withDirectoryLock { entries().values.none { roles -> roles.isNotEmpty() } }
     }
 
     /**
@@ -72,9 +75,11 @@ class FileOperatorDirectory(
         if (subject.isBlank()) {
             throw IllegalArgumentException("The subject of an operator may not be blank.")
         }
-        val current = entries().toMutableMap()
-        current[subject] = (current[subject] ?: emptySet()) + role
-        write(current)
+        withDirectoryLock {
+            val current = entries().toMutableMap()
+            current[subject] = (current[subject] ?: emptySet()) + role
+            write(current)
+        }
     }
 
     /**
@@ -122,9 +127,34 @@ class FileOperatorDirectory(
             "version" to JsonValue.Text("1"),
             "operators" to jsonArray(operators),
         )
-        if (!file.parentFile.exists() && !file.parentFile.mkdirs()) {
+        val parent = file.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
             throw IOException("The folder of the operator directory could not be created.")
         }
-        file.writeText(Json.write(document))
+        val tmpDir = parent ?: File(".")
+        val tmp = File(tmpDir, "${file.name}.${UUID.randomUUID()}.tmp")
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(Json.write(document).toByteArray(Charsets.UTF_8))
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+            if (!tmp.renameTo(file)) {
+                throw IOException("The operator directory ${file.name} could not be updated atomically.")
+            }
+        } catch (error: Exception) {
+            tmp.delete()
+            throw error
+        }
+    }
+
+    private fun <T> withDirectoryLock(block: () -> T): T {
+        val key = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+        val monitor = MONITORS.computeIfAbsent(key) { Any() }
+        return synchronized(monitor) { block() }
+    }
+
+    private companion object {
+        val MONITORS = ConcurrentHashMap<String, Any>()
     }
 }

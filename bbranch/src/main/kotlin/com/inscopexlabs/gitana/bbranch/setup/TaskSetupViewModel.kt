@@ -207,6 +207,7 @@ class TaskSetupViewModel(
     private val clipboard: BuildBranchClipboard? = null,
     private val ledger: AuditLedger = NoOpAuditLedger,
     transitionBoundary: TaskTransitionBoundary? = null,
+    private val credentialRecovery: com.inscopexlabs.gitana.bbranch.application.recovery.CredentialAwareRecoveryCoordinator? = null,
 ) : ViewModel() {
 
     private val transitionAdapter: GuidedSetupTransitionAdapter? =
@@ -476,6 +477,7 @@ class TaskSetupViewModel(
                         failure = null,
                         hasUnsavedTokenInput = false,
                     )
+                    credentialRecovery?.resumePendingWork()
                 }
 
                 is TokenWriteResult.Failed -> {

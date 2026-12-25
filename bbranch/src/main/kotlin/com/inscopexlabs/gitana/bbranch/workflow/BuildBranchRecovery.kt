@@ -55,6 +55,50 @@ class BuildBranchRecovery(
             }
         }.recoverCatching { throwable -> throw toFailure(throwable, "reconcile", "reconcile") }
 
+    /**
+     * Performs operation-aware read-only verification for [task] against the provider
+     * (P4.1, RCV-1, RCV-2, RCV-4), distinguishing a matching branch from a foreign/divergent
+     * branch and reporting uncollected loss explicitly.
+     */
+    suspend fun reconcileObservation(
+        task: BuildBranchTask,
+        recordedCommits: Set<String> = emptySet(),
+    ): com.inscopexlabs.gitana.bbranch.application.recovery.ReconciliationObservation = withContext(dispatcher) {
+        val reconciler = com.inscopexlabs.gitana.bbranch.application.recovery.OperationReconciler(gitHub)
+        val target = if (task.deliveryState == DeliveryState.DELIVERED) {
+            com.inscopexlabs.gitana.bbranch.application.recovery.ReconciliationTarget.DeleteBranch(
+                operationId = "legacy-reconcile-${task.taskId}",
+                taskId = task.taskId,
+                repository = task.repository,
+                branch = task.branch,
+                expectedHeadSha = recordedCommits.lastOrNull() ?: task.baseCommitSha,
+            )
+        } else {
+            com.inscopexlabs.gitana.bbranch.application.recovery.ReconciliationTarget.CreateBranch(
+                operationId = "legacy-reconcile-${task.taskId}",
+                taskId = task.taskId,
+                repository = task.repository,
+                branch = task.branch,
+                baseSha = task.baseCommitSha,
+                recordedCommits = recordedCommits,
+            )
+        }
+        val obs = reconciler.reconcile(target)
+        if (task.deliveryState != DeliveryState.DELIVERED &&
+            obs.status == com.inscopexlabs.gitana.bbranch.application.recovery.ReconciliationStatus.CONFIRMED_ABSENT
+        ) {
+            obs.copy(
+                status = com.inscopexlabs.gitana.bbranch.application.recovery.ReconciliationStatus.LOST_WORK,
+                nextStep = com.inscopexlabs.gitana.bbranch.application.recovery.ReconciliationNextStep.INSPECT_LOSS,
+                disposition = null,
+                summary = "Task branch ${task.branch} is missing before collection",
+                detail = "Uncollected work on ${task.branch} in ${task.repository.fullName} is reported as loss (RCV-4).",
+            )
+        } else {
+            obs
+        }
+    }
+
     private fun toFailure(
         throwable: Throwable,
         operation: String,

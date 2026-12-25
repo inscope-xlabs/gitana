@@ -91,6 +91,21 @@ class InMemoryTaskTransitionBoundary(
                 .map { buildSnapshot(it, branchRole) }
         }
 
+    override suspend fun listTasksForRecovery(branchRole: String): List<TaskLifecycleSnapshot> =
+        mutex.withLock {
+            tasks.values
+                .filter { task ->
+                    val nonTerminal = !task.phase.isTerminal
+                    val hasUnfinished = operations.values.any { op ->
+                        op.taskId == task.taskId &&
+                            (op.state == OperationState.STARTED || op.state == OperationState.OUTCOME_UNKNOWN)
+                    }
+                    nonTerminal || hasUnfinished
+                }
+                .sortedByDescending { it.updatedAtMillis }
+                .map { buildSnapshot(it, branchRole) }
+        }
+
     override suspend fun createTask(
         command: CreateTaskCommand,
     ): TransitionResult<TransitionOutcome<TaskPhaseSnapshot>> = mutex.withLock {

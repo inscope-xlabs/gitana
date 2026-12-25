@@ -450,6 +450,9 @@ class FakeGitHubPort(
         return GitHubUser(login = authenticatedUser, id = authenticatedUserId)
     }
 
+    /** Stored pull requests per repository, used by [listPullRequests]. */
+    val openedPullRequests: MutableList<Pair<RepositoryRef, GitHubPullRequest>> = mutableListOf()
+
     override suspend fun createPullRequest(
         repository: RepositoryRef,
         request: GitHubPullRequestRequest,
@@ -459,12 +462,38 @@ class FakeGitHubPort(
         pullRequests += request
         pullRequestsByRepository += repository to request
         val number = pullRequestNumber++
-        return GitHubPullRequest(
+        val headSha = branches[branchKey(repository, request.head)].orEmpty()
+        val baseSha = branches[branchKey(repository, request.base)].orEmpty()
+        val pr = GitHubPullRequest(
             number = number,
             url = "https://github.com/" + repository.owner + "/" + repository.name + "/pull/" + number,
-            headSha = "",
-            baseSha = "",
+            headSha = headSha,
+            baseSha = baseSha,
+            state = "open",
+            headRef = request.head,
+            baseRef = request.base,
         )
+        openedPullRequests += repository to pr
+        return pr
+    }
+
+    override suspend fun listPullRequests(
+        repository: RepositoryRef,
+        head: String?,
+        base: String?,
+        state: String,
+    ): List<GitHubPullRequest> {
+        recordCall("listPullRequests", repository)
+        failure?.let { throw it }
+        val normalizedHead = head?.substringAfter(':')
+        return openedPullRequests
+            .filter { (repo, pr) ->
+                repo == repository &&
+                    (state == "all" || pr.state.equals(state, ignoreCase = true)) &&
+                    (normalizedHead.isNullOrBlank() || pr.headRef == normalizedHead) &&
+                    (base.isNullOrBlank() || pr.baseRef == base)
+            }
+            .map { it.second }
     }
 
     /** The metadata of a commit that the fake wrote, or null when it wrote none. */

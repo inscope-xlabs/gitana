@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
 import com.inscopexlabs.gitana.bbranch.application.TaskTransitionBoundary
+import com.inscopexlabs.gitana.bbranch.application.recovery.CredentialAwareRecoveryCoordinator
+import com.inscopexlabs.gitana.bbranch.application.recovery.CredentialResumeReport
 import com.inscopexlabs.gitana.bbranch.domain.TaskPhase
 import com.inscopexlabs.gitana.bbranch.domain.TaskProfile
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
@@ -101,6 +103,7 @@ class BuildBranchViewModel(
     private val provisionedTaskRepository: ProvisionedTaskRepository? = null,
     private val share: BuildBranchShare? = null,
     private val transitionBoundary: TaskTransitionBoundary? = null,
+    private val credentialRecovery: CredentialAwareRecoveryCoordinator? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<BuildBranchUiState>(BuildBranchUiState.Loading)
@@ -165,6 +168,10 @@ class BuildBranchViewModel(
 
     /** True when an encrypted GitHub credential is stored on this device. */
     val hasSavedToken: StateFlow<Boolean> = credentialPersistence.hasSavedToken
+
+    /** Latest credential-aware recovery report showing tasks awaiting credential or resumed (CRD-2, PIR-010). */
+    val credentialResumeReport: StateFlow<CredentialResumeReport?> =
+        credentialRecovery?.resumeState ?: MutableStateFlow<CredentialResumeReport?>(null).asStateFlow()
 
     private val _hasUnsavedTokenInput = MutableStateFlow(false)
 
@@ -448,6 +455,7 @@ class BuildBranchViewModel(
                     _hasUnsavedTokenInput.value = false
                     _credentialActionError.value = null
                     _credentialNotice.value = BuildBranchCredentialNotice.TOKEN_SAVED
+                    credentialRecovery?.resumePendingWork()
                 }
 
                 is TokenWriteResult.Failed -> {

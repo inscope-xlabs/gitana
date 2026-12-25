@@ -43,4 +43,50 @@ class GitHubPullRequestClient(
             headCommitSha = opened.headSha.ifBlank { spec.headCommitSha },
         )
     }
+
+    /**
+     * Searches open and closed pull requests matching [headBranch] -> [baseBranch] in
+     * [repository] whose head commit equals [expectedHeadSha] (DEL-2, spec §8.3).
+     * Returns null when absent or throws [IllegalStateException] when ambiguous/mismatched.
+     */
+    suspend fun findPullRequest(
+        repository: RepositoryRef,
+        headBranch: String,
+        baseBranch: String,
+        expectedHeadSha: String,
+        expectedBaseSha: String? = null,
+    ): OpenedPullRequest? {
+        val matches = gitHub.listPullRequests(
+            repository = repository,
+            head = headBranch,
+            base = baseBranch,
+            state = "all",
+        ).filter { pr ->
+            (pr.headRef.isBlank() || pr.headRef == headBranch) &&
+                (pr.baseRef.isBlank() || pr.baseRef == baseBranch)
+        }
+        if (matches.isEmpty()) return null
+        if (matches.size > 1) {
+            throw IllegalStateException(
+                "Multiple pull requests match $headBranch -> $baseBranch in ${repository.fullName}: " +
+                    matches.joinToString(",") { "#${it.number}" },
+            )
+        }
+        val pr = matches.single()
+        if (pr.headSha != expectedHeadSha || (expectedBaseSha != null && pr.baseSha != expectedBaseSha)) {
+            throw IllegalStateException(
+                "Pull request #${pr.number} SHA mismatch: expected head=$expectedHeadSha" +
+                    (expectedBaseSha?.let { " base=$it" } ?: "") +
+                    ", observed head=${pr.headSha} base=${pr.baseSha}.",
+            )
+        }
+        return OpenedPullRequest(
+            number = pr.number,
+            url = pr.url,
+            headBranch = headBranch,
+            baseBranch = baseBranch,
+            baseSha = pr.baseSha,
+            headCommitSha = pr.headSha,
+        )
+    }
 }

@@ -436,7 +436,46 @@ class BBranchGitHubClient(
             url = answer.optString("html_url", ""),
             headSha = answer.optJSONObject("head")?.optString("sha", "") ?: "",
             baseSha = answer.optJSONObject("base")?.optString("sha", "") ?: "",
+            state = answer.optString("state", "open"),
+            headRef = answer.optJSONObject("head")?.optString("ref", "") ?: request.head,
+            baseRef = answer.optJSONObject("base")?.optString("ref", "") ?: request.base,
         )
+    }
+
+    override suspend fun listPullRequests(
+        repository: RepositoryRef,
+        head: String?,
+        base: String?,
+        state: String,
+    ): List<GitHubPullRequest> = withContext(dispatcher) {
+        val params = buildList {
+            add("state=" + encodeQuery(state))
+            if (!head.isNullOrBlank()) {
+                val qualifiedHead = if (head.contains(':')) head else repository.owner + ":" + head
+                add("head=" + encodeQuery(qualifiedHead))
+            }
+            if (!base.isNullOrBlank()) {
+                add("base=" + encodeQuery(base))
+            }
+        }
+        val query = if (params.isEmpty()) "" else "?" + params.joinToString("&")
+        val array = org.json.JSONArray(
+            get("/repos/" + repository.owner + "/" + repository.name + "/pulls" + query),
+        )
+        (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            val headObj = item.optJSONObject("head")
+            val baseObj = item.optJSONObject("base")
+            GitHubPullRequest(
+                number = item.getInt("number"),
+                url = item.optString("html_url", ""),
+                headSha = headObj?.optString("sha", "") ?: "",
+                baseSha = baseObj?.optString("sha", "") ?: "",
+                state = item.optString("state", "open"),
+                headRef = headObj?.optString("ref", "") ?: "",
+                baseRef = baseObj?.optString("ref", "") ?: "",
+            )
+        }
     }
 
     private suspend fun get(path: String): String = execute(

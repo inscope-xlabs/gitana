@@ -196,6 +196,17 @@ interface BBranchGitHubPort {
         repository: RepositoryRef,
         request: GitHubPullRequestRequest,
     ): GitHubPullRequest
+
+    /**
+     * Lists pull requests in [repository] matching optional [head] branch, [base] branch,
+     * and [state] (`open`, `closed`, or `all`) for delivery reconciliation (spec §8.3, DEL-2).
+     */
+    suspend fun listPullRequests(
+        repository: RepositoryRef,
+        head: String? = null,
+        base: String? = null,
+        state: String = "all",
+    ): List<GitHubPullRequest>
 }
 
 /**

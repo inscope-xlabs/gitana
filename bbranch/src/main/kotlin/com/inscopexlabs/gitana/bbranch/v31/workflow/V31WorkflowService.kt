@@ -56,6 +56,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The scanner that decides whether a set of files holds a secret.
@@ -121,11 +122,16 @@ class V31WorkflowService(
     private val transitionAdapter = transitionBoundary?.let(::V31TransitionAdapter)
 
     /**
-     * Serializes the actions that change anything. Every action reads the state of the task and
-     * then acts on it, so two actions that overlap could both pass the check of a state that
-     * only one of them may use.
+     * Serializes actions per task (`CNC-1`, `CNC-2`). Distinct tasks — including tasks on the
+     * same repository (`CNC-5`) — execute concurrently without sharing a global mutex.
      */
-    private val actions = Mutex()
+    private val taskMutexes = ConcurrentHashMap<String, Mutex>()
+
+    /** Separate narrow lock for operator directory mutations (`CNC-4`). */
+    private val operatorAdminMutex = Mutex()
+
+    private suspend fun <T> withTaskLock(taskId: String, block: suspend () -> T): T =
+        taskMutexes.computeIfAbsent(taskId) { Mutex() }.withLock { block() }
 
     override suspend fun view(taskId: String): V31TaskView = ledger.project(taskId)
 
@@ -134,14 +140,23 @@ class V31WorkflowService(
         contractText: String,
         files: Map<String, ByteArray>,
         token: String,
-    ): V31ActionResult = actions.withLock { freezeUnlocked(repository, contractText, files, token) }
+    ): V31ActionResult {
+        val taskId = runCatching { Btc12Contract.parse(contractText).taskId }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        return if (taskId != null) {
+            withTaskLock(taskId) { freezeUnlocked(repository, contractText, files, token) }
+        } else {
+            freezeUnlocked(repository, contractText, files, token)
+        }
+    }
 
     override suspend fun issueResponse(
         repository: RepositoryRef,
         taskId: String,
         agentId: String,
         assignmentId: String,
-    ): V31ActionResult = actions.withLock { issueResponseUnlocked(repository, taskId, agentId, assignmentId) }
+    ): V31ActionResult = withTaskLock(taskId) { issueResponseUnlocked(repository, taskId, agentId, assignmentId) }
 
     /**
      * No mechanism of the app verifies that an agent ran its checks, so the flag that a caller
@@ -153,7 +168,7 @@ class V31WorkflowService(
         responseId: String,
         files: Map<String, ByteArray>,
         agentVerified: Boolean,
-    ): V31ActionResult = actions.withLock { submitResponseUnlocked(repository, taskId, responseId, files, false) }
+    ): V31ActionResult = withTaskLock(taskId) { submitResponseUnlocked(repository, taskId, responseId, files, false) }
 
     override suspend fun signOff(
         taskId: String,
@@ -161,22 +176,22 @@ class V31WorkflowService(
         token: String,
         decision: SignOffDecision,
         reason: String?,
-    ): V31ActionResult = actions.withLock { signOffUnlocked(taskId, responseId, token, decision, reason) }
+    ): V31ActionResult = withTaskLock(taskId) { signOffUnlocked(taskId, responseId, token, decision, reason) }
 
     override suspend fun transfer(repository: RepositoryRef, taskId: String, responseId: String): V31ActionResult =
-        actions.withLock { transferUnlocked(repository, taskId, responseId) }
+        withTaskLock(taskId) { transferUnlocked(repository, taskId, responseId) }
 
     override suspend fun deliver(repository: RepositoryRef, taskId: String, targetBranch: String): V31ActionResult =
-        actions.withLock { deliverUnlocked(repository, taskId, targetBranch) }
+        withTaskLock(taskId) { deliverUnlocked(repository, taskId, targetBranch) }
 
     override suspend fun authorizeRebuild(
         taskId: String,
         newBaseSha: String,
         token: String,
         reason: String,
-    ): V31ActionResult = actions.withLock { authorizeRebuildUnlocked(taskId, newBaseSha, token, reason) }
+    ): V31ActionResult = withTaskLock(taskId) { authorizeRebuildUnlocked(taskId, newBaseSha, token, reason) }
 
-    override suspend fun grantOperator(token: String, grantorToken: String?): V31ActionResult = actions.withLock {
+    override suspend fun grantOperator(token: String, grantorToken: String?): V31ActionResult = operatorAdminMutex.withLock {
         val administration = operatorAdministration
             ?: return@withLock V31ActionResult.refused("The directory of operators cannot be written here.")
         val verifier = operatorVerifier
@@ -543,7 +558,7 @@ class V31WorkflowService(
                 acceptedPatches = patches,
                 reportPaths = content.reports.keys.toList(),
                 fromState = ResponseState.QUEUED,
-                holder = "gitana",
+                holder = "transfer:$taskId:$responseId:${ids().take(8)}",
                 at = at,
             ),
         )
@@ -626,7 +641,9 @@ class V31WorkflowService(
         if (deliveryPrep is V31TransitionAdapter.DeliveryPrep.Refused) {
             return V31ActionResult.refused(deliveryPrep.reason)
         }
-        val deliveryId = (deliveryPrep as? V31TransitionAdapter.DeliveryPrep.Ready)?.deliveryId
+        val deliveryReady = deliveryPrep as? V31TransitionAdapter.DeliveryPrep.Ready
+        val deliveryId = deliveryReady?.deliveryId
+        val deliveryOpId = deliveryReady?.operationId
         val outcome = manager.deliver(
             DeliveryInput(
                 taskId = taskId,
@@ -647,6 +664,7 @@ class V31WorkflowService(
             deliveryId = deliveryId,
             targetBranch = targetBranch,
             outcome = outcome,
+            operationId = deliveryOpId,
         )
         return when (outcome.status) {
             DeliveryStatus.DELIVERED -> V31ActionResult.done(

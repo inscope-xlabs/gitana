@@ -44,7 +44,8 @@ class GitHubTransferCommitter(
         operationId: String,
     ): String {
         val branch = V31.taskBranch(taskId)
-        journal.detail(operationId)?.let { recorded ->
+        if (journal.isDone(operationId)) {
+            val recorded = journal.detail(operationId)
             val sha = GitDataCommitter.shaOfDetail(recorded)
                 ?: throw IllegalStateException(
                     "The operation " + operationId + " was recorded, but the record names no commit.",

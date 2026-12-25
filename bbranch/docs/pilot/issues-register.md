@@ -91,6 +91,7 @@ bound, so the adapters refuse.
 ### PIR-007: Global serialisation
 `V31WorkflowService.actions` is a single `Mutex`; `InMemoryTransferLock` is a plain mutable map.
 **Closes when:** different tasks run concurrently and a second transfer of one task is refused after restart.
+**Progress (2026-12-22):** P4.3 replaced `V31WorkflowService.actions` with per-task `Mutex` serialization plus a separate `operatorAdminMutex`, synchronized `InMemoryTransferLock`, added durable atomic `FileTransferLock` (wired by default in `V31Graph`, unique per-attempt holder), enforced durable `STARTED`/`OUTCOME_UNKNOWN` `transfer_response` and `deliver` exclusion in `V31TransitionAdapter` across restarts, and made `FileTrustedRecordStore`, `InMemoryTrustedRecordStore`, and `FileOperatorDirectory` thread-safe with fsync/atomic writes. Verified locally by `V31ConcurrencyAndDurableLockTest` (6/6) and 274/274 tests across 38 suites (`compile_applet` succeeded). Remains `Open` until P4.3 is merged with green CI.
 
 ### PIR-008: Three contract models
 `task/contract/TaskContract`, `bbranch/contract/BuildTaskContract` (1.1) and `bbranch/v31/contract/Btc12Contract` (1.2).
@@ -111,6 +112,7 @@ patches as delivered. See ADD-002.
 The token is held in memory only, so work needing GitHub waits for the operator.
 **Closes when:** pending operations are shown as awaiting a credential and resume correctly.
 **Verification note (2026-12-15):** Keystore-backed credential persistence (`P4.0` / `ADD-004`: `FileSecureTokenStore` + `PersistentGitHubTokenSource`) implemented and verified in unit/Robolectric tests (`PersistentGitHubTokenSourceTest`, `BuildBranchGraphPersistenceTest`, `BuildBranchViewModelTest`, `TaskSetupViewModelTest`). Remains `Open` until `P4.2` implements credential-aware task parking/resume across restarts and `P4.0` physical-device checks complete.
+**Progress (2026-12-22):** P4.2 added `CredentialAwareRecoveryCoordinator` (`bb:application/recovery/`) and wired it into `BuildBranchGraph`, `BuildBranchViewModel` (`credentialResumeReport` + auto-resume on `saveToken()`), and `TaskSetupViewModel` (auto-resume on `saveToken()`), awaiting async Keystore load, parking tasks with `AWAITING_CREDENTIAL` (deduplicating consecutive identical notices per session) when no token is present or unreadable (`PLANNED` preserved, `STARTED -> OUTCOME_UNKNOWN`/`RESTART`), verifying target repository read/write access per unique repo before resuming (`CRD-3`), marking HTTP 401 rejected without leaking tokens, keeping `OFFLINE` failures unresolved without rejecting the token, and resuming reconciled work via a fail-closed snapshot target resolver once a valid token is supplied. Verified locally by `CredentialAwareRecoveryCoordinatorTest` (6/6) and disk-backed `CredentialAwareRecoveryRoomTest` (3/3, intact `audit_ledger` hash chains and zero secret leaks). Remains `Open` until P4.0/P4.2 are merged with green CI and verified on a device.
 
 ### PIR-011: Broker not proven
 The v3.1 addendum records (V31-OI-03, 8 December 2026) that the broker is not deployed. Current state not checked.
@@ -131,6 +133,7 @@ the branch head is not in the journal, so adoption refuses the branch. `GitDataC
 `createBranchIfMissing = true` likewise refuses a retry after `updateRef` succeeded but before the record. Both fail
 safely. Found by reading the code at `504dd5f`; not reproduced.
 **Closes when:** a test interrupts between the write and the record, and reconciliation resumes the task.
+**Progress (2026-12-22):** P4.1 added read-only per-operation reconciliation (`OperationReconciler`) and `TaskRecoveryCoordinator` (`bb:application/recovery/`) covering `STARTED -> OUTCOME_UNKNOWN` (`RESTART`), keeping `PLANNED` untouched, reconciling `create_branch`, `write_files`/`commit`, `transfer_response`, `open_pull_request` (with `PUBLISHED_UNVERIFIED -> DELIVERED` confirmation), and `delete_branch` (including terminal tasks with unfinished ops per `RCV-3`), blocking mismatches (`BRANCH_STATE.MISMATCH` + attention), reporting lost work (`RCV-4`), preserving `OUTCOME_UNKNOWN` when offline, enforcing audited operator resolution (`RCV-5`), and guarding `GitHubTransferCommitter`/`GitHubDeliveryBranchCommitter` cached-SHA reuse with `journal.isDone`. Verified locally by `OperationReconcilerTest` (8/8) and `TaskRecoveryCoordinatorTest` (5/5). Remains `Open` until P4.1 is merged with green CI and mid-write interruption/resume is verified on device/CI.
 
 PIR-015 to PIR-021 were recorded on 2026-12-13 while closing the earlier plans, from the documents and the source at
 `bfef18f`.
