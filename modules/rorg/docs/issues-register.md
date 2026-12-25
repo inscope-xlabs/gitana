@@ -26,6 +26,7 @@ Deficiencies, ambiguities, severity, implications and resolution status for the 
 | RIR-010 | Phase 7 needs retrieval methods defined in Phase 8 | Medium | Ambiguity | Open |
 | RIR-011 | Minimum Cloudflare token and meaning of "revoke" undefined | Medium | Gap | Open |
 | RIR-012 | Dependency map in §4 has lost its layout | Low | Defect | Open |
+| RIR-013 | Anonymous GitHub rate limit may block public-repository access | Medium | Risk | Open |
 
 ## Entries
 
@@ -89,6 +90,8 @@ GitHub offers no way to query a fine-grained PAT's permissions ([community discu
 
 **Update 2026-12-25:** Owner chose direction A: fine-grained PATs, classic PATs refused, non-mutating write-permission probes, only an explicit permission refusal accepted. The owner reviews probe limits after real-token testing. Still open: those tests and the owner's acceptance of the limits.
 
+**Update 2026-12-25 (draft review):** ADD-RORG-001 §4 also requires repository scope to be shown, which the drafted gate does not yet do. Real-token tests added in the credential model §4.3. The rule is unchanged and transfer stays blocked.
+
 ### RIR-007: Class B grant delivery
 
 A GET-only agent cannot send headers, so the grant must be in the URL, and Phase 8 bars it from ordinary handoff text.
@@ -133,6 +136,16 @@ The §4 diagram reads as a flat list. A formatting correction is permitted by th
 
 **Update 2026-12-25:** Owner approved the layout correction (option A) in a dedicated pull request. Still open until that pull request is merged.
 
+### RIR-013: Anonymous GitHub rate limit
+
+The plan reads public repositories without authentication. GitHub limits unauthenticated REST requests to [60 per hour per IP address](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). Workers send requests from shared addresses, so the allowance may be used up by other traffic.
+
+**Implication:** public-repository reads may fail with rate-limit errors. Not yet measured.
+
+**Proposed path:** measure from a deployed Worker. If it is a problem, allow an optional user-supplied read-only token for public repositories, which the plan permits for a supported operational reason.
+
+**Closes when:** measurements exist and the public-repository handling is settled in the contracts.
+
 ## History
 
 | Date | Change |
@@ -140,3 +153,4 @@ The §4 diagram reads as a flat list. A formatting correction is permitted by th
 | 2026-12-25 | Register established. Five issues recorded from plan review. No critical defects requiring direct plan correction identified. |
 | 2026-12-25 | Added RIR-006 to 012; updated RIR-003 and 005. |
 | 2026-12-25 | Owner accepted RIR-001 and 002; chose directions for RIR-006, 011 and 012; updated RIR-005, 007 and 008. |
+| 2026-12-25 | Added RIR-013; updated RIR-006 after review of the Phase 1 drafts. |

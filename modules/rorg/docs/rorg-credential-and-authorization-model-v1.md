@@ -71,13 +71,14 @@ Per `rorg-v1.md` §Phase 2: *"Cloudflare KV must not be treated as a secret vaul
 3. **Encryption:**
    - Encrypt PAT UTF-8 bytes with `DEK` + random 96-bit IV, AAD = `gatewayId|credentialId|canonicalRepoId|pat|v1`.
    - Wrap `DEK` with `KEK` + random 96-bit IV, AAD = `gatewayId|credentialId|canonicalRepoId|dek|<kekVersion>`.
-4. **Storage:** Store `{ credentialId, canonicalRepoId, kekVersion, wrappedDek, dekIv, patCiphertext, patIv, status, metadata }` in the gateway's `StateStorePort` (prefer strongly consistent Cloudflare D1 on free tier). The plaintext PAT exists only transiently in memory during an authorized GitHub private-repo request.
+4. **Storage:** Store `{ credentialId, credentialVersion, canonicalRepoId, kekVersion, wrappedDek, dekIv, patCiphertext, patIv, status, metadata }` in the gateway's `StateStorePort` (prefer strongly consistent Cloudflare D1 on free tier). The plaintext PAT exists only transiently in memory during an authorized GitHub private-repo request.
 5. **Erasure on revoke:** Overwrite/delete `wrappedDek` and `patCiphertext` immediately and mark record `REVOKED` (retaining minimal non-sensitive audit tombstone if needed).
 
 ### 3.2 Gateway ↔ Credential Association Model
 
 - Each `credentialId` provisioned to a gateway creates a binding `(gatewayId, credentialId) → canonicalRepoId` with state `ACTIVE | VALIDATION_FAILED | REVOKED`.
-- Provisioning is **idempotent** by `credentialId`: re-sending the same `credentialId` updates metadata only if `canonicalRepoId` matches; mismatched `canonicalRepoId` returns `409 REPO_MISMATCH`.
+- Creation is **idempotent** by `transferId`: retrying the same transfer returns the original result. A `POST` with an existing `credentialId` and a new `transferId` never changes the stored token (`409 CREDENTIAL_EXISTS`); a different `canonicalRepoId` returns `409 REPO_MISMATCH`. Tokens are replaced only with `PUT`.
+- Each gateway record has an integer `credentialVersion`, starting at 1 and incremented by every successful `PUT`.
 - Deleting or revoking a PAT in Gitana prompts/executes remote revocation (`POST /v1/admin/credentials/{id}/revoke`) if connected, and marks local state clearly if the gateway is unreachable (`REVOCATION_PENDING_SYNC` — warns user loudly).
 
 ---
@@ -96,11 +97,36 @@ Because GitHub provides no API to inspect a fine-grained PAT's permission grant,
 | **4. Non-mutating write probes** | Controlled invalid write requests targeting the exact repo (designed so they cannot mutate state even if allowed) | **Explicit permission refusal** (`403` indicating resource not accessible by PAT) for **every** probed write capability | Any `2xx`, `404`, `422` validation error (ambiguous!), `5xx`, timeout, or unexpected status → **Refuse (`AMBIGUOUS_REFUSED` / `FAILED_WRITE_CAPABLE`)** |
 | **5. Explicit user attestation** | UI reminds user to create single-repository, `Contents: Read-only`, expiring fine-grained PAT | User acknowledges stated probe limits | Do not proceed |
 
-### 4.2 Documented Limitations (Must Be Accepted by Owner per `RIR-006`)
+### 4.2 Candidate Write Probes (Not Yet Approved)
+
+This set is a proposal for real-token testing. None of it has been tested. Every request is built to fail validation even if the token is allowed to write.
+
+| Capability | Request on `/repos/{owner}/{repo}` | Why it cannot change anything |
+|---|---|---|
+| Contents write | `POST /git/refs` with `ref: "refs/heads/rorg-probe"`, `sha`: 40 zeros | The object does not exist |
+| Pull requests write | `POST /pulls` with `{}` | Required fields missing |
+| Issues write | `POST /issues` with `{}` | Title missing |
+| Administration write | `POST /keys` with `{}` | Key missing |
+| Webhooks write | `POST /hooks` with `{"name": "rorg-invalid"}` | Name and configuration invalid |
+| Actions variables write | `POST /actions/variables` with `{}` | Name and value missing |
+
+A probe passes only on `403` with GitHub's "Resource not accessible by personal access token" message and no rate-limit signal. Anything else refuses the token. Test on a disposable repository first, with both read-only and write-capable tokens, and confirm after each run that nothing changed. A probe that can succeed, or cannot tell the two tokens apart, is removed or replaced.
+
+### 4.3 Repository-Scope and Extra-Permission Tests (Blocking)
+
+`ADD-RORG-001` §4 requires a token to be **shown** to be read-only as permitted and scoped to the intended repository. Stages 2 and 3 show only that the token reaches that repository, and attestation does not show scope. Real-token tests must therefore record:
+
+1. What repository-listing calls (for example `GET /user/repos`) return for a token limited to one private repository, several repositories, and all repositories.
+2. Whether access to other public repositories affects that result.
+3. Whether unwanted read permissions can be detected.
+
+If scope cannot be shown, the gate stays closed until the owner approves a change through the Change Request Register (for example, accepting attestation, or using GitHub App tokens). No such change is approved.
+
+### 4.4 Documented Limitations (Must Be Accepted by Owner per `RIR-006`)
 
 - GitHub does not officially document whether permission checks precede payload validation on every endpoint.
 - Probes can only cover explicitly probed write capabilities; they cannot guarantee absence of unprobed permissions or prove the token does not also grant access to **other** repositories.
-- **Gate status:** Until real-token tests validate the exact probe set and the owner accepts these limits, `probeStatus` remains `UNVERIFIED` and live PAT transfer stays **blocked (fail-closed)**.
+- **Gate status:** Until real-token tests validate the exact probe set, the scope requirement in §4.3 is met, and the owner accepts these limits, `probeStatus` remains `UNVERIFIED` and live PAT transfer stays **blocked (fail-closed)**.
 
 ---
 
@@ -123,6 +149,7 @@ Per `D-RORG-07` and `ADD-RORG-001` §5, **agent/execution identity is removed** 
 | `allowedPaths` | Non-empty list of canonical relative path prefixes (or explicit `["*"]`) |
 | `permissions` | Fixed `["read"]` — cannot express write/delete/admin |
 | `routeMode` | `"direct"` (`RORG-DIRECT`) or `"link"` (`RORG-LINK`) — not interchangeable |
+| `credentialVersion` | Version of the bound PAT at issuance; `null` for public repos |
 | `tokenHash` | SHA-256 hex digest of the 256-bit opaque token (plaintext never persisted) |
 | `createdAt` | Issuance UTC timestamp |
 | `expiresAt` | Hard expiry (`direct`: max 24h, default 1h; `link`: **max 15 min / 900s**, `D-RORG-12`) |
@@ -134,7 +161,7 @@ Per `D-RORG-07` and `ADD-RORG-001` §5, **agent/execution identity is removed** 
 effective_grant ⊆ gateway_authorization ∩ selected_credential_permissions ∩ task_request
 ```
 
-No request can expand `allowedPaths`, change `baseSha`, extend `expiresAt`, switch `routeMode`, or switch `credentialId` after issuance. To change scope, revoke the grant and issue a new one.
+No request can expand `allowedPaths`, change `baseSha`, extend `expiresAt`, switch `routeMode`, or switch `credentialId` or `credentialVersion` after issuance. To change scope, revoke the grant and issue a new one.
 
 ### 5.3 Credential Selection Rules
 
@@ -163,9 +190,9 @@ No request can expand `allowedPaths`, change `baseSha`, extend `expiresAt`, swit
 | Event | Consequence |
 |---|---|
 | Task **paused / suspended** | Active grants transition to `SUSPENDED` (all reads return `403 GRANT_SUSPENDED`). |
-| Task **resumed** | `SUSPENDED → ACTIVE` only if not expired, not revoked, and bound credential is still `ACTIVE`. |
+| Task **resumed** | `SUSPENDED → ACTIVE` only if not expired, not revoked, and the bound credential is still `ACTIVE` at the same `credentialVersion`. |
 | Task **completed / cancelled / failed** | All active/suspended grants transition to `REVOKED` immediately (mandatory for `RORG-LINK`, `D-RORG-12`). |
-| PAT **replaced / rotated** | Existing grants bound to the old `credentialId` MUST either be revoked (safe default) or explicitly re-bound only by operator policy; **v1 default: revoke grants tied to revoked/replaced credential** so old access cannot linger silently. |
+| PAT **replaced / rotated** | `credentialVersion` increments and every grant bound to an earlier version is revoked. Grants are never re-bound; issue a new grant. |
 | PAT **revoked** | Gateway immediately revokes all active/suspended grants bound to that `credentialId` and deletes ciphertext. |
 | **TTL elapsed** | Checked on every request before GitHub access; lazy status update to `EXPIRED`. |
 
@@ -190,7 +217,7 @@ Every data-plane request MUST pass **in order** before any upstream GitHub call:
 3. Compute `SHA-256(token)` and look up grant record (constant-time digest comparison).
 4. Verify `grant.gatewayId == this.gatewayId` and `grant.routeMode` matches the endpoint prefix.
 5. Verify `grant.status == ACTIVE` and `now < grant.expiresAt`.
-6. If `grant.visibility == private`, verify bound `credentialId` exists on this gateway, matches `grant.canonicalRepoId`, and has `status == ACTIVE`.
+6. If `grant.visibility == private`, verify bound `credentialId` exists on this gateway, matches `grant.canonicalRepoId`, has `status == ACTIVE`, and its `credentialVersion` equals the grant's.
 7. Validate canonical path (or `baseSha` exact match) against `grant.allowedPaths` / `grant.baseSha`.
 8. Check rate limit budget.
 9. Emit structured audit event metadata (excluding token/PAT/file body) and invoke read-only GitHub adapter.
