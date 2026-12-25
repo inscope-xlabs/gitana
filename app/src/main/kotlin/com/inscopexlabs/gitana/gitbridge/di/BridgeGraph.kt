@@ -6,6 +6,8 @@ import com.inscopexlabs.gitana.gitbridge.approval.AndroidApprovalNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalCoordinator
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotificationReceiver
 import com.inscopexlabs.gitana.gitbridge.approval.ApprovalNotifier
+import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageService
+import com.inscopexlabs.gitana.gitbridge.messaging.AndroidMessageNotifier
 import com.inscopexlabs.gitana.gitbridge.approval.BranchFileBaseline
 import com.inscopexlabs.gitana.gitbridge.approval.BranchFileBaselineReader
 import com.inscopexlabs.gitana.gitbridge.contracts.authz.Principal
@@ -272,6 +274,9 @@ class BridgeGraph(
     )
 
     val approvalNotifier: ApprovalNotifier = AndroidApprovalNotifier(appContext, clock = clock)
+
+    val messageService: MessageService =
+        MessageService(clock = clock, notifier = AndroidMessageNotifier(appContext, clock = clock))
 
     val approvalCoordinator: ApprovalCoordinator = ApprovalCoordinator(
         notifier = approvalNotifier,
@@ -573,6 +578,7 @@ class BridgeGraph(
         approvalCoordinator.setEligibilityCheck(service::isAwaitingApproval)
         // S6: when a session ends or is paused, its undispatched requests are cancelled.
         sessionService.addEndListener(UndispatchedRequestCanceller(service, serviceScope))
+        sessionService.addEndListener(messageService)
     }
 
     /**
@@ -624,6 +630,7 @@ class BridgeGraph(
         diagnostics = localDiagnostics,
         agents = localBinding.accessGate,
         bridge = localBinding.bridge,
+        messageService = messageService,
         limitsProvider = {
             LocalLimits(
                 maxRequestBytes = resourceLimits.maxRequestBytes.coerceIn(1024L, 4_194_304L),
@@ -649,7 +656,11 @@ class BridgeGraph(
         relayConfigProvider = { activeRelayConfig.get() },
         isRelayCredentialProvisioned = { relayDeviceCredentialManager.isProvisioned() },
         networkMonitor = networkMonitor,
-        expireSessionsDue = { sessionService.expireDue() },
+        expireSessionsDue = {
+            val expiredSessions = sessionService.expireDue()
+            messageService.expireDue()
+            expiredSessions
+        },
         pruneExpiredAudit = {
             try {
                 roomAuditSink.pruneExpired()

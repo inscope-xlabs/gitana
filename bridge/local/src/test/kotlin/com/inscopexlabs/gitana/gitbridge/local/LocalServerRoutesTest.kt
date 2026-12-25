@@ -13,14 +13,29 @@ import com.inscopexlabs.gitana.gitbridge.core.approval.ApprovalResult
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyDecision
 import com.inscopexlabs.gitana.gitbridge.core.policy.PolicyEngine
 import com.inscopexlabs.gitana.gitbridge.core.ports.ClockPort
+import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageService
+import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageNotifier
+import com.inscopexlabs.gitana.gitbridge.core.messaging.AgentMessage
+import com.inscopexlabs.gitana.gitbridge.core.messaging.NotificationPostOutcome
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalServerRoutesTest {
+private fun testMessageService(clock: ClockPort = object : ClockPort { override fun nowMillis() = 0L }): MessageService =
+    MessageService(
+        clock = clock,
+        notifier = object : MessageNotifier {
+            override fun showMessageNotification(message: AgentMessage) =
+                NotificationPostOutcome.Posted(1)
+            override fun cancelMessageNotification(messageId: String) {}
+        },
+    )
+
     private val validToken = "A".repeat(43)
 
     @Test
@@ -28,7 +43,7 @@ class LocalServerRoutesTest {
         val port = freePort()
         val bridge = fakeBridgeService()
         val server = LocalServer(
-            KtorListenerFactory(clock(), {}, FakeAgentAuthenticator(validToken), bridge),
+            KtorListenerFactory(clock(), {}, FakeAgentAuthenticator(validToken), bridge, testMessageService(clock())),
             {},
             port,
         )
@@ -131,7 +146,7 @@ class LocalServerRoutesTest {
     fun malformedToolRequestsAreRefusedWith400() = runBlocking {
         val port = freePort()
         val server = LocalServer(
-            KtorListenerFactory(clock(), {}, FakeAgentAuthenticator(validToken), fakeBridgeService()),
+            KtorListenerFactory(clock(), {}, FakeAgentAuthenticator(validToken), fakeBridgeService(), testMessageService(clock())),
             {},
             port,
         )
@@ -152,6 +167,72 @@ class LocalServerRoutesTest {
             )
             assertTrue(noContentType, noContentType.startsWith("HTTP/1.1 400"))
             assertTrue(noContentType, "Content-Type" in noContentType)
+        } finally {
+            server.stop()
+        }
+    }
+
+
+    @Test
+    fun messagingRoutesCoverNoticeDecisionQuestionAuthAndUnknownId() = runBlocking {
+        val port = freePort()
+        val clock = clock()
+        val messages = testMessageService(clock)
+        val bridge = fakeBridgeService()
+        val server = LocalServer(
+            KtorListenerFactory(clock, {}, FakeAgentAuthenticator(validToken), bridge, messages),
+            {},
+            port,
+        )
+        try {
+            server.start()
+            assertTrue("${server.state.value}", server.state.value is LocalServerState.Running)
+            val auth = listOf("Host: 127.0.0.1:$port", "Authorization: Bearer $validToken")
+            val hostOnly = listOf("Host: 127.0.0.1:$port")
+
+            // Missing bearer
+            val noAuth = request(port, "POST", "/api/v1/messages", hostOnly, """{"kind":"notice","text":"hi"}""")
+            assertTrue(noAuth, noAuth.startsWith("HTTP/1.1 401"))
+
+            // Notice
+            val notice = request(
+                port, "POST", "/api/v1/messages", auth,
+                """{"kind":"notice","text":"Task complete.","severity":"info"}""",
+            )
+            assertTrue(notice, notice.startsWith("HTTP/1.1 202"))
+            assertTrue(notice, """"status":"delivered"""" in notice)
+            assertTrue(notice, """"id":"msg_""" in notice || """"id":"""" in notice)
+
+            // Decision
+            val decision = request(
+                port, "POST", "/api/v1/messages", auth,
+                """{"kind":"decision","text":"Merge?","choices":["Yes","No"]}""",
+            )
+            assertTrue(decision, decision.startsWith("HTTP/1.1 202"))
+            assertTrue(decision, """"status":"pending"""" in decision)
+
+            // Question
+            val question = request(
+                port, "POST", "/api/v1/messages", auth,
+                """{"kind":"question","text":"PR title?"}""",
+            )
+            assertTrue(question, question.startsWith("HTTP/1.1 202"))
+            assertTrue(question, """"status":"pending"""" in question)
+
+            // Extract id from question response body
+            val idLine = question.lines().firstOrNull { "\"id\"" in it } ?: question
+            val idMatch = Regex(""""id"\s*:\s*"([^"]+)"""").find(question)
+            assertTrue("expected id in $question", idMatch != null)
+            val id = idMatch!!.groupValues[1]
+
+            val getPending = request(port, "GET", "/api/v1/messages/$id", auth)
+            assertTrue(getPending, getPending.startsWith("HTTP/1.1 200"))
+            assertTrue(getPending, """"status":"pending"""" in getPending)
+
+            // Unknown id
+            val unknown = request(port, "GET", "/api/v1/messages/msg_does_not_exist", auth)
+            assertTrue(unknown, unknown.startsWith("HTTP/1.1 404"))
+            assertTrue(unknown, "NOT_FOUND" in unknown)
         } finally {
             server.stop()
         }

@@ -17,6 +17,8 @@ import com.inscopexlabs.gitana.gitbridge.local.routes.CapabilitiesRoute
 import com.inscopexlabs.gitana.gitbridge.local.routes.HealthRoute
 import com.inscopexlabs.gitana.gitbridge.local.routes.RequestStatusRoute
 import com.inscopexlabs.gitana.gitbridge.local.routes.ToolRoute
+import com.inscopexlabs.gitana.gitbridge.local.routes.MessageRoute
+import com.inscopexlabs.gitana.gitbridge.core.messaging.MessageService
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -268,6 +270,7 @@ class KtorListenerFactory private constructor(
     agents: AgentAuthenticator,
     private val bridge: BridgeService,
     private val limitsProvider: () -> LocalLimits,
+    private val messageService: MessageService,
     @Suppress("UNUSED_PARAMETER") dynamicMarker: Unit,
 ) : LocalListenerFactory {
     constructor(
@@ -275,6 +278,7 @@ class KtorListenerFactory private constructor(
         diagnostics: LocalDiagnostics,
         agents: AgentAuthenticator,
         bridge: BridgeService,
+        messageService: MessageService,
         limits: LocalLimits = LocalLimits(),
     ) : this(
         clock = clock,
@@ -282,6 +286,7 @@ class KtorListenerFactory private constructor(
         agents = agents,
         bridge = bridge,
         limitsProvider = { limits },
+        messageService = messageService,
         dynamicMarker = Unit,
     )
 
@@ -290,6 +295,7 @@ class KtorListenerFactory private constructor(
         diagnostics: LocalDiagnostics,
         agents: AgentAuthenticator,
         bridge: BridgeService,
+        messageService: MessageService,
         limitsProvider: () -> LocalLimits,
     ) : this(
         clock = clock,
@@ -297,6 +303,7 @@ class KtorListenerFactory private constructor(
         agents = agents,
         bridge = bridge,
         limitsProvider = limitsProvider,
+        messageService = messageService,
         dynamicMarker = Unit,
     )
 
@@ -309,6 +316,7 @@ class KtorListenerFactory private constructor(
     private val capabilitiesRoute = CapabilitiesRoute(mapper)
     private val toolRoute = ToolRoute(bridge, mapper)
     private val requestStatusRoute = RequestStatusRoute(bridge, mapper)
+    private val messageRoute = MessageRoute(messageService)
 
     override fun create(host: String, port: Int, onFailure: (Throwable) -> Unit): LocalListener {
         val address = LoopbackBinding.requireLoopback(host)
@@ -484,6 +492,12 @@ class KtorListenerFactory private constructor(
             method == HttpMethod.Post && segments.size == 5 &&
                 segments[2] == "requests" && segments[4] == "cancel" ->
                 requestStatusRoute.cancel(call, segments[3], guard.owner)
+
+            method == HttpMethod.Post && segments.size == 3 && segments[2] == "messages" ->
+                messageRoute.create(call, guard)
+
+            method == HttpMethod.Get && segments.size == 4 && segments[2] == "messages" ->
+                messageRoute.get(call, segments[3], guard)
         }
     }
 
