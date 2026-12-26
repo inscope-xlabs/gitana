@@ -1,0 +1,36 @@
+name: RIR-006 probe test
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type this repository's OWNER/NAME (write requests are sent to it)"
+        required: true
+      other:
+        description: "Second private repo (OWNER/NAME) the read token must not reach"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Run probes
+        env:
+          RORG_RO_PAT: ${{ secrets.RORG_RO_PAT }}
+          RORG_RW_PAT: ${{ secrets.RORG_RW_PAT }}
+          RORG_CONFIRM: ${{ inputs.confirm }}
+          OTHER: ${{ inputs.other }}
+        run: python3 rorg_probe_test.py "$GITHUB_REPOSITORY" --other "$OTHER"
+      - name: Show report
+        if: always()
+        run: |
+          if [ -f rir006-report.json ]; then
+            { echo '```json'; cat rir006-report.json; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
