@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -71,6 +72,7 @@ import com.inscopexlabs.gitana.gitbridge.ui.setup.SetupViewModel
 import com.inscopexlabs.gitana.gitbridge.ui.status.ServiceControl
 import com.inscopexlabs.gitana.gitbridge.ui.status.StatusScreen
 import com.inscopexlabs.gitana.gitbridge.ui.status.StatusViewModel
+import com.inscopexlabs.gitana.rorg.RorgVaultEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import com.inscopexlabs.gitana.bbranch.R as BBranchR
@@ -87,6 +89,7 @@ private enum class BridgeDestination {
     BBRANCH_TASK,
     BBRANCH_TASK_LEDGER,
     BBRANCH_OPERATOR,
+    RORG_VAULT,
 }
 
 /**
@@ -191,6 +194,9 @@ fun BridgeNavHost(
             BridgeDestination.BBRANCH_OPERATOR -> {
                 destination = BridgeDestination.BBRANCH
             }
+            BridgeDestination.RORG_VAULT -> {
+                destination = BridgeDestination.SETUP
+            }
             else -> {
                 destination = BridgeDestination.STATUS
             }
@@ -258,7 +264,8 @@ fun BridgeNavHost(
                     modifier = Modifier.testTag("nav_audit_tab"),
                 )
                 NavigationBarItem(
-                    selected = destination == BridgeDestination.SETUP,
+                    selected = destination == BridgeDestination.SETUP ||
+                        destination == BridgeDestination.RORG_VAULT,
                     onClick = { destination = BridgeDestination.SETUP },
                     icon = {
                         Icon(
@@ -320,10 +327,28 @@ fun BridgeNavHost(
                     clipboardCopier = clipboardCopier,
                 )
                 BridgeDestination.AUDIT -> AuditScreen(viewModel = auditViewModel)
-                BridgeDestination.SETUP -> SetupScreen(
-                    viewModel = setupViewModel,
-                    clipboardCopier = clipboardCopier,
-                )
+                BridgeDestination.SETUP -> Column {
+                    OutlinedButton(
+                        onClick = { destination = BridgeDestination.RORG_VAULT },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("open_rorg_vault_button"),
+                    ) {
+                        Text(stringResource(R.string.setup_open_rorg_vault))
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        SetupScreen(
+                            viewModel = setupViewModel,
+                            clipboardCopier = clipboardCopier,
+                        )
+                    }
+                }
+                // The app Scaffold has already applied these insets.
+                BridgeDestination.RORG_VAULT -> Box(Modifier.consumeWindowInsets(innerPadding)) {
+                    RorgVaultEntry()
+                }
                 BridgeDestination.BBRANCH -> {
                     val buildBranchViewModel: BuildBranchViewModel = viewModel(
                         factory = viewModelFactory {

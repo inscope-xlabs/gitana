@@ -63,6 +63,23 @@ async function createTestHarness({
         { name: 'secret.env', path: 'secret.env', type: 'file', size: 10, sha: '333' },
       ]), { status: 200 });
     }
+    if (u.pathname === '/repos/inscopexlabs/gitana/contents/src') {
+      return new Response(JSON.stringify([
+        { name: 'App.kt', path: 'src/App.kt', type: 'file', sha: 'blob_sha_123' },
+        { name: 'link.kt', path: 'src/link.kt', type: 'symlink', sha: 'link_blob' },
+        { name: 'logo.bin', path: 'src/logo.bin', type: 'file', sha: 'blob_bin' },
+      ]), { status: 200 });
+    }
+    if (u.pathname === '/repos/inscopexlabs/gitana/contents/src/link.kt') {
+      // What GitHub returns for a symlink: the target's blob and content.
+      return new Response(JSON.stringify({ type: 'file', path: 'src/link.kt', sha: 'target_blob', size: 6, encoding: 'base64', content: btoa('SECRET') }), { status: 200 });
+    }
+    if (u.pathname === '/repos/inscopexlabs/gitana/contents/src/logo.bin') {
+      return new Response(JSON.stringify({ type: 'file', path: 'src/logo.bin', sha: 'blob_bin', size: 4, encoding: 'base64', content: btoa(String.fromCharCode(137, 0, 255, 10)) }), { status: 200 });
+    }
+    if (u.pathname === '/repos/octocat/hello-world/contents') {
+      return new Response(JSON.stringify([{ name: 'README.md', path: 'README.md', type: 'file', sha: 'blob_pub_1' }]), { status: 200 });
+    }
     if (u.pathname === '/repos/inscopexlabs/gitana/contents/src/App.kt') {
       const content = btoa('fun main() = Unit');
       return new Response(JSON.stringify({ type: 'file', path: 'src/App.kt', sha: 'blob_sha_123', size: 17, encoding: 'base64', content }), { status: 200 });
@@ -608,5 +625,73 @@ describe('RORG Gateway Core v1 — grants, data plane, and security invariants',
         ...env,
       }),
     );
+  });
+});
+
+describe('RORG Gateway Core v1 — M1 close-out regressions', () => {
+  const credentialBody = {
+    credentialId: 'cred_a',
+    canonicalRepoId: 'github:inscopexlabs/gitana',
+    tokenType: 'fine_grained_pat',
+    patValue: PAT_1,
+    transferId: 'tx_a',
+  };
+
+  async function setup(verifier) {
+    const h = await createTestHarness({ patTransferVerifier: verifier });
+    await h.register();
+    assert.equal((await h.signedAdmin('POST', '/v1/admin/credentials', credentialBody)).status, 201);
+    const res = await h.signedAdmin('POST', '/v1/admin/grants', {
+      taskId: 'task_1',
+      repository: { provider: 'github', owner: 'inscopexlabs', repo: 'gitana' },
+      visibility: 'private',
+      credentialSelection: { mode: 'explicit', credentialId: 'cred_a' },
+      baseSha: BASE_SHA,
+      allowedPaths: ['src'],
+      routeMode: 'direct',
+    });
+    assert.equal(res.status, 201);
+    const { grantToken } = await res.json();
+    const read = (query) => h.gateway.fetch(new Request(`${ORIGIN}/v1/repo/file?${query}`, {
+      headers: { Authorization: `Bearer ${grantToken}` },
+    }));
+    return { h, read };
+  }
+
+  const pass = async () => ({ ok: true, probeStatus: 'PASSED_PROBES' });
+
+  it('refuses symlinks in both formats', async () => {
+    const { read } = await setup(pass);
+    for (const query of ['path=src/link.kt', 'path=src/link.kt&format=raw']) {
+      const res = await read(query);
+      assert.equal(res.status, 403);
+      const body = await res.text();
+      assert.match(body, /PATH_FORBIDDEN/);
+      assert.doesNotMatch(body, /SECRET/);
+    }
+  });
+
+  it('returns binary files as unaltered bytes', async () => {
+    const { read } = await setup(pass);
+    const res = await read('path=src/logo.bin');
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('Content-Type'), 'application/octet-stream');
+    assert.equal(res.headers.get('X-RORG-Blob-SHA'), 'blob_bin');
+    assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [137, 0, 255, 10]);
+  });
+
+  it('re-runs the gate on validate and revokes grants when it fails', async () => {
+    let ok = true;
+    const { h, read } = await setup(async () => ({ ok }));
+    assert.equal((await read('path=src/App.kt')).status, 200);
+    ok = false;
+    const refused = await h.signedAdmin('POST', '/v1/admin/credentials/cred_a/validate', {});
+    assert.equal(refused.status, 403);
+    assert.equal((await read('path=src/App.kt')).status, 403);
+    ok = true;
+    const restored = await h.signedAdmin('POST', '/v1/admin/credentials/cred_a/validate', {});
+    assert.equal(restored.status, 200);
+    // Restoring the credential does not restore revoked grants.
+    assert.equal((await read('path=src/App.kt')).status, 403);
   });
 });
