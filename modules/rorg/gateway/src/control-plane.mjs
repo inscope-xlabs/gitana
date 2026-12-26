@@ -795,6 +795,15 @@ async function handleReplaceCredential({
   if (unknown.length > 0) {
     return errorResponse({ status: 400, code: ERROR_CODES.INVALID_REQUEST, message: `Unknown fields: ${unknown.join(', ')}`, requestId });
   }
+  if (body.transferId !== undefined) {
+    if (!isSafeId(body.transferId)) {
+      return errorResponse({ status: 400, code: ERROR_CODES.INVALID_REQUEST, message: 'Invalid transferId.', requestId });
+    }
+    const priorTransfer = await store.getTransfer(body.transferId);
+    if (priorTransfer) {
+      return jsonResponse(priorTransfer.body, { status: priorTransfer.status, requestId }).response;
+    }
+  }
   const repo = parseCanonicalRepo(body.canonicalRepoId);
   if (!repo || repo.canonicalId !== existing.canonicalRepoId) {
     return errorResponse({ status: 409, code: ERROR_CODES.REPO_MISMATCH, message: 'Cannot change canonicalRepoId on existing credential.', requestId });
@@ -847,8 +856,12 @@ async function handleReplaceCredential({
   };
   await store.saveCredential(updated);
   const revokedGrants = await store.revokeGrantsByCredential(credentialId, { onlyBelowVersion: nextVersion });
+  const responseBody = { ...publicCredentialView(updated), revokedGrants };
+  if (body.transferId !== undefined) {
+    await store.saveTransfer(body.transferId, { status: 200, body: responseBody });
+  }
   await audit({ eventType: 'credential.replaced', outcome: 'allow', httpStatus: 200, credentialId, canonicalRepoId: repo.canonicalId });
-  return jsonResponse({ ...publicCredentialView(updated), revokedGrants }, { requestId }).response;
+  return jsonResponse(responseBody, { requestId }).response;
 }
 
 async function handleCreateGrant({ body, requestId, store, gatewayId, gatewayOrigin, nowMs, audit }) {

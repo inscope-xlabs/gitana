@@ -7,6 +7,8 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import com.inscopexlabs.gitana.rorg.install.model.GatewayRegistration
 import com.inscopexlabs.gitana.rorg.install.model.InstallationAttempt
+import com.inscopexlabs.gitana.rorg.provision.model.GatewayCredentialAssociation
+import com.inscopexlabs.gitana.rorg.provision.store.GatewayAssociationCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -102,6 +104,17 @@ open class GatewayRegistrationStore private constructor(
             if (existing != null) {
                 deleteBlobLocked(controlKeyAlias(existing.gatewayId, existing.controlKeyId))
             }
+            if (removed) {
+                val assocs = loadAssociationsLocked().toMutableList()
+                if (assocs.removeAll { it.gatewayId == gatewayId }) {
+                    writeEncryptedLocked(
+                        alias = GatewayAssociationCodec.ALIAS_ASSOCIATIONS,
+                        plaintext = GatewayAssociationCodec.encodeAssociations(assocs)
+                            .toByteArray(StandardCharsets.UTF_8),
+                        aad = GatewayAssociationCodec.aadForAssociations(),
+                    )
+                }
+            }
             writeEncryptedLocked(
                 alias = GatewayRegistrationCodec.ALIAS_REGISTRATIONS,
                 plaintext = GatewayRegistrationCodec.encodeRegistrations(list)
@@ -190,6 +203,105 @@ open class GatewayRegistrationStore private constructor(
                 deleteBlobLocked(controlKeyAlias(gatewayId, controlKeyId))
             }
         }
+
+    open suspend fun listAssociations(gatewayId: String? = null): List<GatewayCredentialAssociation> =
+        withContext(Dispatchers.IO) {
+            synchronized(ioLock) {
+                val all = loadAssociationsLocked()
+                val filtered = if (gatewayId != null) all.filter { it.gatewayId == gatewayId } else all
+                filtered.sortedByDescending { it.createdAtEpochMs }
+            }
+        }
+
+    open suspend fun getAssociation(
+        gatewayId: String,
+        credentialId: String,
+    ): GatewayCredentialAssociation? = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            loadAssociationsLocked().firstOrNull {
+                it.gatewayId == gatewayId && it.credentialId == credentialId
+            }
+        }
+    }
+
+    /**
+     * Persists a credential-to-gateway association (`P5.4`).
+     * Enforces immutability of `canonicalRepoId` for an existing `(gatewayId, credentialId)`.
+     */
+    open suspend fun saveAssociation(
+        association: GatewayCredentialAssociation,
+    ): GatewayCredentialAssociation = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            val list = loadAssociationsLocked().toMutableList()
+            val existing = list.firstOrNull {
+                it.gatewayId == association.gatewayId && it.credentialId == association.credentialId
+            }
+            if (existing != null) {
+                require(existing.canonicalRepoId == association.canonicalRepoId) {
+                    "Cannot reassign gateway credential association to a different repository."
+                }
+                list.remove(existing)
+            }
+            list.add(association)
+            writeEncryptedLocked(
+                alias = GatewayAssociationCodec.ALIAS_ASSOCIATIONS,
+                plaintext = GatewayAssociationCodec.encodeAssociations(list)
+                    .toByteArray(StandardCharsets.UTF_8),
+                aad = GatewayAssociationCodec.aadForAssociations(),
+            )
+            association
+        }
+    }
+
+    open suspend fun deleteAssociation(gatewayId: String, credentialId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            synchronized(ioLock) {
+                val list = loadAssociationsLocked().toMutableList()
+                val removed = list.removeAll {
+                    it.gatewayId == gatewayId && it.credentialId == credentialId
+                }
+                if (removed) {
+                    writeEncryptedLocked(
+                        alias = GatewayAssociationCodec.ALIAS_ASSOCIATIONS,
+                        plaintext = GatewayAssociationCodec.encodeAssociations(list)
+                            .toByteArray(StandardCharsets.UTF_8),
+                        aad = GatewayAssociationCodec.aadForAssociations(),
+                    )
+                }
+                removed
+            }
+        }
+
+    open suspend fun deleteAssociationsForGateway(gatewayId: String): Int =
+        withContext(Dispatchers.IO) {
+            synchronized(ioLock) {
+                val list = loadAssociationsLocked().toMutableList()
+                val before = list.size
+                list.removeAll { it.gatewayId == gatewayId }
+                val removedCount = before - list.size
+                if (removedCount > 0) {
+                    writeEncryptedLocked(
+                        alias = GatewayAssociationCodec.ALIAS_ASSOCIATIONS,
+                        plaintext = GatewayAssociationCodec.encodeAssociations(list)
+                            .toByteArray(StandardCharsets.UTF_8),
+                        aad = GatewayAssociationCodec.aadForAssociations(),
+                    )
+                }
+                removedCount
+            }
+        }
+
+    private fun loadAssociationsLocked(): List<GatewayCredentialAssociation> {
+        val raw = readEncryptedLocked(
+            alias = GatewayAssociationCodec.ALIAS_ASSOCIATIONS,
+            aad = GatewayAssociationCodec.aadForAssociations(),
+        ) ?: return emptyList()
+        return try {
+            GatewayAssociationCodec.decodeAssociations(String(raw, StandardCharsets.UTF_8))
+        } finally {
+            raw.fill(0)
+        }
+    }
 
     private fun loadRegistrationsLocked(): List<GatewayRegistration> {
         val raw = readEncryptedLocked(

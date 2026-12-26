@@ -45,6 +45,7 @@ import com.inscopexlabs.gitana.rorg.R
 import com.inscopexlabs.gitana.rorg.install.model.GatewayRegistration
 import com.inscopexlabs.gitana.rorg.install.model.GatewayStatus
 import com.inscopexlabs.gitana.rorg.install.model.InstallationStep
+import com.inscopexlabs.gitana.rorg.provision.model.GatewayCredentialAssociation
 
 /**
  * Material 3 RORG Gateway Installation & Status Screen (Phase 4: `P4.1`, `P4.2`, `P4.5`).
@@ -432,9 +433,21 @@ fun RorgInstallScreen(
                     items(state.registeredGateways, key = { it.gatewayId }) { gateway ->
                         RegisteredGatewayCard(
                             gateway = gateway,
+                            associations = state.associationsByGateway[gateway.gatewayId].orEmpty(),
                             isVerifying = state.isVerifyingGatewayId == gateway.gatewayId,
+                            isProvisioningBusy = state.provisioningBusyGatewayId == gateway.gatewayId,
                             onVerify = { viewModel.verifyGateway(gateway.gatewayId) },
                             onRequestRemove = { viewModel.requestRemoveGateway(gateway) },
+                            onAddPat = { viewModel.openProvisionDialog(gateway.gatewayId) },
+                            onSyncCredentials = { viewModel.syncGatewayCredentials(gateway.gatewayId) },
+                            onRetryPendingRevocations = {
+                                viewModel.retryPendingRevocations(gateway.gatewayId)
+                            },
+                            onValidateCredential = viewModel::validateGatewayCredential,
+                            onReplaceCredential = { assoc ->
+                                viewModel.openProvisionDialog(gateway.gatewayId, replaceTarget = assoc)
+                            },
+                            onRevokeCredential = viewModel::requestRevokeAssociation,
                         )
                     }
                 }
@@ -467,6 +480,25 @@ fun RorgInstallScreen(
                     Text(stringResource(R.string.rorg_action_cancel))
                 }
             },
+        )
+    }
+
+    state.provisionDialog?.let { dialog ->
+        ProvisionPatDialog(
+            dialogState = dialog,
+            githubCredentials = state.githubCredentials,
+            onSelectCredential = viewModel::selectProvisionCredential,
+            onConfirmRepoChanged = viewModel::setProvisionRepoConfirmed,
+            onSubmit = viewModel::submitProvisionDialog,
+            onDismiss = viewModel::dismissProvisionDialog,
+        )
+    }
+
+    state.revokeConfirmAssociation?.let { assoc ->
+        RevokeGatewayCredentialDialog(
+            association = assoc,
+            onConfirm = viewModel::confirmRevokeAssociation,
+            onDismiss = viewModel::dismissRevokeAssociationDialog,
         )
     }
 }
@@ -639,9 +671,17 @@ private fun SuccessSummaryCard(
 @Composable
 private fun RegisteredGatewayCard(
     gateway: GatewayRegistration,
+    associations: List<GatewayCredentialAssociation>,
     isVerifying: Boolean,
+    isProvisioningBusy: Boolean,
     onVerify: () -> Unit,
     onRequestRemove: () -> Unit,
+    onAddPat: () -> Unit,
+    onSyncCredentials: () -> Unit,
+    onRetryPendingRevocations: () -> Unit,
+    onValidateCredential: (GatewayCredentialAssociation) -> Unit,
+    onReplaceCredential: (GatewayCredentialAssociation) -> Unit,
+    onRevokeCredential: (GatewayCredentialAssociation) -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -734,6 +774,17 @@ private fun RegisteredGatewayCard(
                     Text(stringResource(R.string.rorg_install_action_remove_local))
                 }
             }
+            GatewayCredentialsSection(
+                gatewayId = gateway.gatewayId,
+                associations = associations,
+                isBusy = isVerifying || isProvisioningBusy,
+                onAddPat = onAddPat,
+                onSync = onSyncCredentials,
+                onRetryPendingRevocations = onRetryPendingRevocations,
+                onValidate = onValidateCredential,
+                onReplace = onReplaceCredential,
+                onRevoke = onRevokeCredential,
+            )
         }
     }
 }

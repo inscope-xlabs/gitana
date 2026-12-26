@@ -694,4 +694,33 @@ describe('RORG Gateway Core v1 — M1 close-out regressions', () => {
     // Restoring the credential does not restore revoked grants.
     assert.equal((await read('path=src/App.kt')).status, 403);
   });
+
+  it('deduplicates retried PUT credential rotations by transferId', async () => {
+    const { h } = await setup(pass);
+    const first = await h.signedAdmin('PUT', '/v1/admin/credentials/cred_a', {
+      canonicalRepoId: 'github:inscopexlabs/gitana',
+      tokenType: 'fine_grained_pat',
+      patValue: PAT_2,
+      transferId: 'tx_rot_1',
+    });
+    assert.equal(first.status, 200);
+    const firstBody = await first.json();
+    assert.equal(firstBody.credentialVersion, 2);
+
+    const retry = await h.signedAdmin('PUT', '/v1/admin/credentials/cred_a', {
+      canonicalRepoId: 'github:inscopexlabs/gitana',
+      tokenType: 'fine_grained_pat',
+      patValue: PAT_2,
+      transferId: 'tx_rot_1',
+    });
+    assert.equal(retry.status, 200);
+    const retryBody = await retry.json();
+    assert.equal(retryBody.credentialVersion, 2);
+    assert.deepEqual(retryBody, firstBody);
+
+    const list = await h.signedAdmin('GET', '/v1/admin/credentials');
+    assert.equal(list.status, 200);
+    const creds = (await list.json()).credentials;
+    assert.equal(creds.find((c) => c.credentialId === 'cred_a').credentialVersion, 2);
+  });
 });

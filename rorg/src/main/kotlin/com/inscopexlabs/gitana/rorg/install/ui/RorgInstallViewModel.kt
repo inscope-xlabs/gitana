@@ -13,12 +13,23 @@ import com.inscopexlabs.gitana.rorg.install.model.InstallationStep
 import com.inscopexlabs.gitana.rorg.install.store.GatewayRegistrationStore
 import com.inscopexlabs.gitana.rorg.model.CredentialKind
 import com.inscopexlabs.gitana.rorg.model.CredentialMetadata
+import com.inscopexlabs.gitana.rorg.provision.CredentialProvisioningService
+import com.inscopexlabs.gitana.rorg.provision.model.GatewayCredentialAssociation
+import com.inscopexlabs.gitana.rorg.provision.model.OwnershipVerificationOutcome
+import com.inscopexlabs.gitana.rorg.provision.model.ProvisioningOutcome
 import com.inscopexlabs.gitana.rorg.repo.CredentialRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class ProvisionDialogState(
+    val gatewayId: String,
+    val replaceTarget: GatewayCredentialAssociation? = null,
+    val selectedCredentialId: String? = null,
+    val repoConfirmed: Boolean = false,
+)
 
 /**
  * State container for the Phase 4 RORG Gateway Installation Wizard (`P4.5`).
@@ -44,6 +55,11 @@ data class RorgInstallUiState(
     val lastError: InstallationError? = null,
     val lastSucceeded: InstallationOutcome.Succeeded? = null,
     val registeredGateways: List<GatewayRegistration> = emptyList(),
+    val githubCredentials: List<CredentialMetadata> = emptyList(),
+    val associationsByGateway: Map<String, List<GatewayCredentialAssociation>> = emptyMap(),
+    val provisioningBusyGatewayId: String? = null,
+    val provisionDialog: ProvisionDialogState? = null,
+    val revokeConfirmAssociation: GatewayCredentialAssociation? = null,
     val infoBanner: String? = null,
     val removeConfirmGateway: GatewayRegistration? = null,
 )
@@ -52,6 +68,7 @@ class RorgInstallViewModel(
     private val credentialRepository: CredentialRepository,
     private val registrationStore: GatewayRegistrationStore,
     private val orchestrator: InstallationOrchestrator,
+    private val provisioningService: CredentialProvisioningService? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -74,7 +91,13 @@ class RorgInstallViewModel(
             val cfTokens = credentialRepository
                 .listByKind(CredentialKind.CLOUDFLARE_API_TOKEN)
                 .filter { it.isUsable(now) }
+            val ghTokens = credentialRepository
+                .listByKind(CredentialKind.GITHUB_FINE_GRAINED_PAT)
+                .filter { it.isUsable(now) }
             val gateways = registrationStore.listRegistrations()
+            val associationsByGw = gateways.associate { gw ->
+                gw.gatewayId to registrationStore.listAssociations(gw.gatewayId)
+            }
             val pendingAttempt = registrationStore.listAttempts().firstOrNull()
 
             _uiState.update { state ->
@@ -86,6 +109,7 @@ class RorgInstallViewModel(
                 state.copy(
                     loading = false,
                     cloudflareCredentials = cfTokens,
+                    githubCredentials = ghTokens,
                     selectedCredentialId = selectedCred,
                     displayName = pendingAttempt?.config?.displayName ?: state.displayName,
                     workerName = pendingAttempt?.config?.workerName ?: state.workerName,
@@ -98,6 +122,7 @@ class RorgInstallViewModel(
                     completedSteps = completedStepsFromAttempt(pendingAttempt),
                     lastError = pendingAttempt?.error,
                     registeredGateways = gateways,
+                    associationsByGateway = associationsByGw,
                 )
             }
         }
@@ -233,15 +258,198 @@ class RorgInstallViewModel(
         if (_uiState.value.isVerifyingGatewayId != null) return
         viewModelScope.launch {
             _uiState.update { it.copy(isVerifyingGatewayId = gatewayId, infoBanner = null) }
-            orchestrator.verifyRegisteredGateway(gatewayId)
+            val svc = provisioningService
+            val banner = if (svc != null) {
+                when (val outcome = svc.verifyGatewayOwnership(gatewayId)) {
+                    is OwnershipVerificationOutcome.Verified -> "Gateway ownership and signed identity verified."
+                    is OwnershipVerificationOutcome.Failed -> outcome.error.message
+                }
+            } else {
+                orchestrator.verifyRegisteredGateway(gatewayId)
+                "Gateway health and signed identity checked."
+            }
             val gateways = registrationStore.listRegistrations()
             _uiState.update {
                 it.copy(
                     isVerifyingGatewayId = null,
                     registeredGateways = gateways,
-                    infoBanner = "Gateway health and signed identity checked.",
+                    infoBanner = banner,
                 )
             }
+        }
+    }
+
+    fun openProvisionDialog(gatewayId: String, replaceTarget: GatewayCredentialAssociation? = null) {
+        val candidates = _uiState.value.githubCredentials.let { all ->
+            if (replaceTarget != null) {
+                all.filter { it.canonicalRepoId == replaceTarget.canonicalRepoId }
+            } else {
+                all
+            }
+        }
+        _uiState.update {
+            it.copy(
+                provisionDialog = ProvisionDialogState(
+                    gatewayId = gatewayId,
+                    replaceTarget = replaceTarget,
+                    selectedCredentialId = candidates.firstOrNull()?.id,
+                    repoConfirmed = false,
+                ),
+            )
+        }
+    }
+
+    fun selectProvisionCredential(credentialId: String) {
+        _uiState.update { state ->
+            state.copy(
+                provisionDialog = state.provisionDialog?.copy(
+                    selectedCredentialId = credentialId,
+                    repoConfirmed = false,
+                ),
+            )
+        }
+    }
+
+    fun setProvisionRepoConfirmed(confirmed: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                provisionDialog = state.provisionDialog?.copy(repoConfirmed = confirmed),
+            )
+        }
+    }
+
+    fun dismissProvisionDialog() {
+        _uiState.update { it.copy(provisionDialog = null) }
+    }
+
+    fun submitProvisionDialog() {
+        val svc = provisioningService ?: return
+        val dialog = _uiState.value.provisionDialog ?: return
+        val selectedId = dialog.selectedCredentialId ?: return
+        val meta = _uiState.value.githubCredentials.firstOrNull { it.id == selectedId } ?: return
+        val confirmedRepo = dialog.replaceTarget?.canonicalRepoId
+            ?: meta.canonicalRepoId
+            ?: return
+        if (!dialog.repoConfirmed) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    provisionDialog = null,
+                    provisioningBusyGatewayId = dialog.gatewayId,
+                    infoBanner = null,
+                )
+            }
+            val outcome = if (dialog.replaceTarget != null) {
+                svc.replaceCredential(
+                    gatewayId = dialog.gatewayId,
+                    targetCredentialId = dialog.replaceTarget.credentialId,
+                    replacementCredentialId = selectedId,
+                    confirmedCanonicalRepoId = confirmedRepo,
+                )
+            } else {
+                svc.provisionCredential(
+                    gatewayId = dialog.gatewayId,
+                    credentialId = selectedId,
+                    confirmedCanonicalRepoId = confirmedRepo,
+                )
+            }
+            val message = when (outcome) {
+                is ProvisioningOutcome.Succeeded -> if (dialog.replaceTarget != null) {
+                    "Credential replaced (v${outcome.association.credentialVersion}); ${outcome.revokedGrants} prior grant(s) revoked."
+                } else {
+                    "Credential provisioned to gateway."
+                }
+                is ProvisioningOutcome.Blocked -> outcome.error.message
+                is ProvisioningOutcome.PendingOfflineSync -> outcome.error.message
+                is ProvisioningOutcome.Failed -> outcome.error.message
+            }
+            reloadGatewayAssociations(dialog.gatewayId, message)
+        }
+    }
+
+    fun syncGatewayCredentials(gatewayId: String) {
+        val svc = provisioningService ?: return
+        if (_uiState.value.provisioningBusyGatewayId != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(provisioningBusyGatewayId = gatewayId, infoBanner = null) }
+            val result = svc.syncCredentialsFromGateway(gatewayId)
+            val banner = result.error?.message ?: "Synced credentials from gateway."
+            reloadGatewayAssociations(gatewayId, banner)
+        }
+    }
+
+    fun validateGatewayCredential(association: GatewayCredentialAssociation) {
+        val svc = provisioningService ?: return
+        if (_uiState.value.provisioningBusyGatewayId != null) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(provisioningBusyGatewayId = association.gatewayId, infoBanner = null)
+            }
+            val outcome = svc.validateRemoteCredential(association.gatewayId, association.credentialId)
+            val banner = when (outcome) {
+                is ProvisioningOutcome.Succeeded -> "Remote credential validation passed."
+                is ProvisioningOutcome.Blocked -> outcome.error.message
+                is ProvisioningOutcome.PendingOfflineSync -> outcome.error.message
+                is ProvisioningOutcome.Failed -> outcome.error.message
+            }
+            reloadGatewayAssociations(association.gatewayId, banner)
+        }
+    }
+
+    fun requestRevokeAssociation(association: GatewayCredentialAssociation) {
+        _uiState.update { it.copy(revokeConfirmAssociation = association) }
+    }
+
+    fun dismissRevokeAssociationDialog() {
+        _uiState.update { it.copy(revokeConfirmAssociation = null) }
+    }
+
+    fun confirmRevokeAssociation() {
+        val svc = provisioningService ?: return
+        val assoc = _uiState.value.revokeConfirmAssociation ?: return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    revokeConfirmAssociation = null,
+                    provisioningBusyGatewayId = assoc.gatewayId,
+                    infoBanner = null,
+                )
+            }
+            val outcome = svc.revokeCredential(assoc.gatewayId, assoc.credentialId)
+            val banner = when (outcome) {
+                is ProvisioningOutcome.Succeeded ->
+                    "Credential revoked on gateway; ${outcome.revokedGrants} grant(s) revoked."
+                is ProvisioningOutcome.PendingOfflineSync ->
+                    "Gateway unreachable — marked REVOCATION_PENDING_SYNC locally."
+                is ProvisioningOutcome.Blocked -> outcome.error.message
+                is ProvisioningOutcome.Failed -> outcome.error.message
+            }
+            reloadGatewayAssociations(assoc.gatewayId, banner)
+        }
+    }
+
+    fun retryPendingRevocations(gatewayId: String) {
+        val svc = provisioningService ?: return
+        if (_uiState.value.provisioningBusyGatewayId != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(provisioningBusyGatewayId = gatewayId, infoBanner = null) }
+            val outcomes = svc.retryPendingRevocations(gatewayId)
+            val done = outcomes.count { it is ProvisioningOutcome.Succeeded }
+            reloadGatewayAssociations(gatewayId, "Synced $done of ${outcomes.size} pending revocation(s).")
+        }
+    }
+
+    private suspend fun reloadGatewayAssociations(gatewayId: String, banner: String) {
+        val updatedAssocs = registrationStore.listAssociations(gatewayId)
+        val gateways = registrationStore.listRegistrations()
+        _uiState.update { state ->
+            state.copy(
+                provisioningBusyGatewayId = null,
+                registeredGateways = gateways,
+                associationsByGateway = state.associationsByGateway + (gatewayId to updatedAssocs),
+                infoBanner = banner,
+            )
         }
     }
 
@@ -250,10 +458,11 @@ class RorgInstallViewModel(
         viewModelScope.launch {
             registrationStore.deleteRegistration(target.gatewayId)
             val gateways = registrationStore.listRegistrations()
-            _uiState.update {
-                it.copy(
+            _uiState.update { state ->
+                state.copy(
                     removeConfirmGateway = null,
                     registeredGateways = gateways,
+                    associationsByGateway = state.associationsByGateway - target.gatewayId,
                     infoBanner = "Gateway removed locally.",
                 )
             }

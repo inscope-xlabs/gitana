@@ -11,12 +11,13 @@ import com.inscopexlabs.gitana.rorg.install.cloudflare.WorkerBundleLoader
 import com.inscopexlabs.gitana.rorg.install.store.GatewayRegistrationStore
 import com.inscopexlabs.gitana.rorg.install.ui.RorgInstallScreen
 import com.inscopexlabs.gitana.rorg.install.ui.RorgInstallViewModel
+import com.inscopexlabs.gitana.rorg.provision.CredentialProvisioningService
 import com.inscopexlabs.gitana.rorg.repo.CredentialRepository
 import com.inscopexlabs.gitana.rorg.store.CredentialStore
 
 /**
- * Public entry point for embedding the Phase 4 RORG Gateway Installer inside a
- * host application, mirroring [RorgVaultEntry].
+ * Public entry point for embedding the Phase 4–5 RORG Gateway Installer and
+ * Credential Provisioning screen inside a host application, mirroring [RorgVaultEntry].
  */
 @Composable
 fun RorgInstallEntry(
@@ -24,6 +25,7 @@ fun RorgInstallEntry(
     credentialRepository: CredentialRepository? = null,
     registrationStore: GatewayRegistrationStore? = null,
     orchestrator: InstallationOrchestrator? = null,
+    provisioningService: CredentialProvisioningService? = null,
 ) {
     val appContext = LocalContext.current.applicationContext
     val resolvedCredStore = remember(appContext) { CredentialStore(appContext) }
@@ -40,11 +42,23 @@ fun RorgInstallEntry(
             bundleLoader = WorkerBundleLoader(appContext),
         )
     }
+    val resolvedProvisioningService = remember(
+        appContext,
+        provisioningService,
+        resolvedCredStore,
+        resolvedRegStore,
+    ) {
+        provisioningService ?: CredentialProvisioningService(
+            credentialStore = resolvedCredStore,
+            registrationStore = resolvedRegStore,
+        )
+    }
     val vm: RorgInstallViewModel = viewModel(
         factory = InstallVmFactory(
             credentialRepository = resolvedCredRepo,
             registrationStore = resolvedRegStore,
             orchestrator = resolvedOrchestrator,
+            provisioningService = resolvedProvisioningService,
         ),
     )
     RorgInstallScreen(
@@ -57,6 +71,7 @@ private class InstallVmFactory(
     private val credentialRepository: CredentialRepository,
     private val registrationStore: GatewayRegistrationStore,
     private val orchestrator: InstallationOrchestrator,
+    private val provisioningService: CredentialProvisioningService,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         @Suppress("UNCHECKED_CAST")
@@ -64,6 +79,7 @@ private class InstallVmFactory(
             credentialRepository = credentialRepository,
             registrationStore = registrationStore,
             orchestrator = orchestrator,
+            provisioningService = provisioningService,
         ) as T
     }
 }

@@ -72,6 +72,8 @@ Phase 2 notes that Android Keystore does not secure transfer, and Phase 5 requir
 
 **Update 2026-12-25:** Transfer and envelope-storage model specified in accepted Phase 1 contract (`P1.4` §5, `P1.3` §3). Still `Open` until Phase 5 tests exist.
 
+**Update 2026-12-25 (Phase 5):** Phase 5 client transfer protocol (`GatewayProvisioningClient`, `CredentialProvisioningService`, `GatewayAssociationCodec`) and gateway `PUT` `transferId` idempotency implemented with 17 new JVM tests (`:rorg:testDebugUnitTest` 80/80) and 13/13 `gateway.test.mjs` tests passing. Kept `Open` pending PR merge and owner review; live PAT transfer remains blocked fail-closed by `RIR-006`.
+
 ### RIR-005: Class C agent fallback
 
 Phase 8 acknowledges restricted agents and snapshot delivery, yet does not enumerate which agent classes are in scope for v1 or the exact fallback matrix when neither HTTPS nor snapshot is available.
@@ -172,3 +174,4 @@ The plan reads public repositories without authentication. GitHub limits unauthe
 | 2026-12-25 | Added RIR-013; updated RIR-006 after review of the Phase 1 drafts. |
 | 2026-12-25 | Phase 1 closeout: marked contract-only items RIR-005, RIR-007, RIR-010 and RIR-011 `Accepted` (PR refs pending). Updated RIR-003, RIR-004 and RIR-012. High-severity RIR-006 and RIR-009, plus RIR-003, RIR-004, RIR-008, RIR-012 and RIR-013, remain `Open`. |
 | 2026-12-25 | Closed RIR-012 (#158 merged). |
+| 2026-12-25 | Phase 5 note added to RIR-004 (Android client transfer, association codec, `PUT` `transferId` idempotency, and tests implemented). RIR-004, RIR-006, RIR-008, RIR-009, and RIR-013 remain `Open` pending PR merge, live testing, and owner review. |
