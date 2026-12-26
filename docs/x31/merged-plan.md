@@ -81,8 +81,8 @@ form, and the owner may veto any of them. A default that differs from the code t
 ## Work order and gates (`Q37` to `Q39`)
 
 Implementation order: B0 fixes; Standard 2 for Phases B, then C, then D (including the D rework); Phase S;
-Phase E; Phase F; G1 to G4. Stage gates in [`Coding Standards.md`](../Coding%20Standards.md) apply: one stage per pass,
-none skipped. New files start at Standard 1. **Phase S Standard 2 priority (owner, 4 December 2026): S5, S2, S4, S6, S1, S3.** S5, E2 and E8 reach Standard 2 before G1 or G2. S5 is not security-complete without S2 approval-integrity guarantees. Technical and security
+Phase E; Phase F; G1 to G4. Stage gates in [`Coding Standards.md`](../Coding%20Standards.md) apply: complete all stages of the
+requested standard unless the instruction is scoped or a required stop applies, none skipped. New files start at Standard 1. **Phase S Standard 2 priority (owner, 4 December 2026): S5, S2, S4, S6, S1, S3.** S5, E2 and E8 reach Standard 2 before G1 or G2. S5 is not security-complete without S2 approval-integrity guarantees. Technical and security
 review, with named reviewers and recorded outcomes, is required before the specifications leave draft or any production
 use, not for the proof of concept on a private sandbox repository.
 

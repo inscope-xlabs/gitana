@@ -47,7 +47,8 @@ record an issue and ask the owner.
 
 ## 4. One work package at a time
 
-- Coding Standards apply: classify each Kotlin file first, advance one stage per pass, never regress.
+- Coding Standards apply: classify each Kotlin file first, complete all stages of the requested standard unless the
+  instruction is scoped or a required stop applies, and never regress.
 - One work package per pull request, titled `bbranch pilot <ID>: <summary>`.
 - If your environment can only commit to `main`, keep each commit to one work package, put the ID in the message,
   and ask the owner to review before starting the next.
