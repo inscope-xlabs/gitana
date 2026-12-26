@@ -17,3 +17,6 @@ local.properties
 .env
 *.jks
 *.keystore
+
+# Attachments saved by AI Studio; not part of the project
+/public/assets/aistudio/
