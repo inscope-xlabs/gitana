@@ -157,4 +157,95 @@ class CloudflareDeploymentClientTest {
         assertEquals(InstallationErrorKind.NETWORK_ERROR, netRes.kind)
         assertTrue(netRes.retryable)
     }
+
+    @Test
+    fun `executeD1Migration posts each statement in order and stops on failure`() = runTest {
+        val seenSql = mutableListOf<String>()
+        val client = clientWithHandler { req ->
+            val buf = okio.Buffer()
+            req.body?.writeTo(buf)
+            val body = buf.readUtf8()
+            seenSql += org.json.JSONObject(body).getString("sql")
+            if (seenSql.size == 2) {
+                jsonResponse(req, 500, """{"success":false,"errors":[{"code":500,"message":"boom"}]}""")
+            } else {
+                jsonResponse(req, 200, """{"success":true,"result":[]}""")
+            }
+        }
+        val res = client.executeD1Migration(
+            apiToken = "tok",
+            accountId = "acc_1",
+            databaseId = "db_1",
+            statements = listOf("CREATE TABLE a (id INT)", "CREATE TABLE b (id INT)", "CREATE TABLE c (id INT)"),
+        )
+        assertTrue(res is CloudflareResult.Failure)
+        assertEquals(listOf("CREATE TABLE a (id INT)", "CREATE TABLE b (id INT)"), seenSql)
+    }
+
+    @Test
+    fun `uploadWorkerSecret sends secret_text payload and never leaks value on error`() = runTest {
+        val secretVal = "super-secret-kek-value"
+        var capturedPayload = ""
+        val client = clientWithHandler { req ->
+            val buf = okio.Buffer()
+            req.body?.writeTo(buf)
+            capturedPayload = buf.readUtf8()
+            assertEquals("PUT", req.method)
+            assertTrue(req.url.encodedPath.endsWith("/workers/scripts/rorg-gw/secrets"))
+            jsonResponse(req, 200, """{"success":true,"result":{}}""")
+        }
+        val ok = client.uploadWorkerSecret("tok", "acc_1", "rorg-gw", "RORG_KEK_V1", secretVal)
+        assertTrue(ok is CloudflareResult.Success)
+        val parsed = org.json.JSONObject(capturedPayload)
+        assertEquals("RORG_KEK_V1", parsed.getString("name"))
+        assertEquals("secret_text", parsed.getString("type"))
+        assertEquals(secretVal, parsed.getString("text"))
+
+        val failClient = clientWithHandler { req ->
+            jsonResponse(req, 403, """{"success":false,"errors":[{"code":10000,"message":"forbidden"}]}""")
+        }
+        val fail = failClient.uploadWorkerSecret("tok", "acc_1", "rorg-gw", "RORG_KEK_V1", secretVal) as CloudflareResult.Failure
+        assertFalse(fail.message.contains(secretVal))
+    }
+
+    @Test
+    fun `enableWorkersDevSubdomain posts enabled true`() = runTest {
+        var captured = ""
+        val client = clientWithHandler { req ->
+            val buf = okio.Buffer()
+            req.body?.writeTo(buf)
+            captured = buf.readUtf8()
+            assertEquals("POST", req.method)
+            assertTrue(req.url.encodedPath.endsWith("/workers/scripts/rorg-gw/subdomain"))
+            jsonResponse(req, 200, """{"success":true,"result":{"enabled":true}}""")
+        }
+        val res = client.enableWorkersDevSubdomain("tok", "acc_1", "rorg-gw")
+        assertTrue(res is CloudflareResult.Success)
+        assertTrue(org.json.JSONObject(captured).getBoolean("enabled"))
+    }
+
+    @Test
+    fun `getWorkerDeploymentMetadata verifies D1 binding and workers dev route`() = runTest {
+        val client = clientWithHandler { req ->
+            when {
+                req.url.encodedPath.endsWith("/settings") -> jsonResponse(
+                    req,
+                    200,
+                    """{"success":true,"result":{"compatibility_date":"2026-12-01","bindings":[{"name":"RORG_DB","type":"d1","id":"d1-123"}]}}""",
+                )
+                req.url.encodedPath.endsWith("/subdomain") -> jsonResponse(
+                    req,
+                    200,
+                    """{"success":true,"result":{"enabled":true}}""",
+                )
+                else -> jsonResponse(req, 404, """{"success":false}""")
+            }
+        }
+        val res = client.getWorkerDeploymentMetadata("tok", "acc_1", "rorg-gw", "my-sub") as CloudflareResult.Success
+        assertEquals("rorg-gw", res.value.scriptName)
+        assertTrue(res.value.hasD1Binding)
+        assertEquals("d1-123", res.value.d1DatabaseId)
+        assertTrue(res.value.workersDevEnabled)
+        assertEquals("https://rorg-gw.my-sub.workers.dev", res.value.expectedWorkersDevUrl)
+    }
 }

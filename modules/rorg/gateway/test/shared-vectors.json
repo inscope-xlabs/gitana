@@ -1,0 +1,46 @@
+{
+  "description": "Shared JS/Kotlin contract vectors for RORG Gateway v1 control-plane cryptography and payload schemas.",
+  "sha256": {
+    "input": "rorg-vector-payload-v1",
+    "expectedHex": "9c0a66b8f5e1da91b1b900f904921bfbb9c02d0ba4445158353c054dedf01704"
+  },
+  "base64Url": {
+    "rawBytesHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "expectedBase64Url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+  },
+  "controlRequest": {
+    "controlKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "method": "POST",
+    "pathWithSortedQuery": "/v1/admin/credentials",
+    "timestamp": "1735171200",
+    "nonce": "nonce_0123456789abcdef",
+    "rawBody": "{\"canonicalRepoId\":\"github:acme/private-repo\",\"credentialId\":\"cred_01\",\"displayName\":\"Acme Read\",\"expectedPermissions\":[\"contents:read\"],\"tokenType\":\"fine_grained_pat\",\"transferId\":\"tx_01\"}",
+    "expectedSignature": "v1=576ff2365b40e7b600dbd86d88a4ce84717b915bddb893839fbe2e413b7c0943"
+  },
+  "registrationResponse": {
+    "controlKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "timestamp": "1735171205",
+    "registrationNonce": "reg_nonce_0123456789abcdef",
+    "rawResponseBody": "{\"gatewayId\":\"gw_0123456789abcdef01234567\",\"controlKeyId\":\"ck_0123456789abcdef01234567\",\"apiVersion\":\"v1\",\"registeredAt\":\"2026-12-26T00:00:00.000Z\"}",
+    "expectedSignature": "v1=ff30ed65dc046f6fd0c8e69b9c39abc7297089c514e373f68cb358a4cdbe6280"
+  },
+  "provisioningPayloadRequiredKeys": [
+    "credentialId",
+    "canonicalRepoId",
+    "displayName",
+    "tokenType",
+    "patValue",
+    "expectedPermissions",
+    "transferId"
+  ],
+  "provisioningPayloadAllowedKeys": [
+    "credentialId",
+    "canonicalRepoId",
+    "displayName",
+    "tokenType",
+    "patValue",
+    "expectedPermissions",
+    "expiresAt",
+    "transferId"
+  ]
+}

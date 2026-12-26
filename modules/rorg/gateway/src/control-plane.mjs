@@ -146,24 +146,31 @@ export async function handleControlPlane({
     await store.recordAudit(buildAuditEvent({ nowMs, requestId, gatewayId, ...event }));
   };
 
-  // --- Rate limit per gateway (30 req/min) ---
-  const rate = await store.checkRateLimit(
-    `admin:${gatewayId}`,
-    LIMITS.ADMIN_RATE_LIMIT_PER_MIN,
-    nowMs,
-    LIMITS.RATE_WINDOW_MS,
-  );
-  if (!rate.allowed) {
-    await audit({ eventType: 'admin.rate_limited', outcome: 'deny', httpStatus: 429, path, errorCode: ERROR_CODES.RATE_LIMITED });
-    return errorResponse({
-      status: 429,
-      code: ERROR_CODES.RATE_LIMITED,
-      message: 'Control-plane rate limit exceeded.',
-      requestId,
-      retryable: true,
-      extraHeaders: { 'Retry-After': rate.retryAfterSeconds },
-    });
-  }
+  // Helper: unauthenticated flood limiter keyed by hashed caller IP (never stores raw IP in D1).
+  const enforceUnauthFloodLimit = async () => {
+    const rawIp = request.headers.get('CF-Connecting-IP')
+      ?? request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim()
+      ?? 'unknown';
+    const ipHash = (await sha256Hex(`rorg_ip:${rawIp}`)).slice(0, 24);
+    const unauthRate = await store.checkRateLimit(
+      `admin_unauth:${ipHash}`,
+      LIMITS.ADMIN_UNAUTH_RATE_LIMIT_PER_MIN,
+      nowMs,
+      LIMITS.RATE_WINDOW_MS,
+    );
+    if (!unauthRate.allowed) {
+      await audit({ eventType: 'admin.unauth_rate_limited', outcome: 'deny', httpStatus: 429, path, errorCode: ERROR_CODES.RATE_LIMITED });
+      return errorResponse({
+        status: 429,
+        code: ERROR_CODES.RATE_LIMITED,
+        message: 'Too many unauthenticated control-plane requests.',
+        requestId,
+        retryable: true,
+        extraHeaders: { 'Retry-After': unauthRate.retryAfterSeconds },
+      });
+    }
+    return null;
+  };
 
   // --- Bootstrap one-time registration: POST /v1/admin/register ---
   if (path === '/v1/admin/register') {
@@ -175,6 +182,8 @@ export async function handleControlPlane({
         requestId,
       });
     }
+    const floodDenied = await enforceUnauthFloodLimit();
+    if (floodDenied) return floodDenied;
     return handleRegister({ request, requestId, store, secrets, gatewayId, kekBytes, nowMs, nowSec, audit });
   }
 
@@ -185,6 +194,8 @@ export async function handleControlPlane({
 
   const meta = await store.getGatewayMeta();
   if (!meta) {
+    const floodDenied = await enforceUnauthFloodLimit();
+    if (floodDenied) return floodDenied;
     await audit({ eventType: 'admin.auth_failed', outcome: 'deny', httpStatus: 401, path, errorCode: ERROR_CODES.AUTH_MISSING });
     return errorResponse({
       status: 401,
@@ -199,6 +210,8 @@ export async function handleControlPlane({
   const nonce = request.headers.get('X-RORG-Nonce');
   const sigHeader = request.headers.get('X-RORG-Signature');
   if (!keyId || !tsHeader || !nonce || !sigHeader) {
+    const floodDenied = await enforceUnauthFloodLimit();
+    if (floodDenied) return floodDenied;
     await audit({ eventType: 'admin.auth_failed', outcome: 'deny', httpStatus: 401, path, errorCode: ERROR_CODES.AUTH_MISSING });
     return errorResponse({
       status: 401,
@@ -208,6 +221,8 @@ export async function handleControlPlane({
     });
   }
   if (!constantTimeEqual(keyId, meta.controlKeyId)) {
+    const floodDenied = await enforceUnauthFloodLimit();
+    if (floodDenied) return floodDenied;
     await audit({ eventType: 'admin.auth_failed', outcome: 'deny', httpStatus: 401, path, errorCode: ERROR_CODES.AUTH_INVALID });
     return errorResponse({
       status: 401,
@@ -217,10 +232,14 @@ export async function handleControlPlane({
     });
   }
   if (!/^\d+$/.test(tsHeader)) {
+    const floodDenied = await enforceUnauthFloodLimit();
+    if (floodDenied) return floodDenied;
     return errorResponse({ status: 401, code: ERROR_CODES.AUTH_INVALID, message: 'Invalid timestamp header.', requestId });
   }
   const tsSec = Number(tsHeader);
   if (Math.abs(nowSec - tsSec) > LIMITS.CONTROL_SKEW_SECONDS) {
+    const floodDenied = await enforceUnauthFloodLimit();
+    if (floodDenied) return floodDenied;
     await audit({ eventType: 'admin.auth_failed', outcome: 'deny', httpStatus: 401, path, errorCode: ERROR_CODES.AUTH_INVALID });
     return errorResponse({
       status: 401,
@@ -230,6 +249,8 @@ export async function handleControlPlane({
     });
   }
   if (!sigHeader.startsWith('v1=') || nonce.length < 16 || nonce.length > 128) {
+    const floodDenied = await enforceUnauthFloodLimit();
+    if (floodDenied) return floodDenied;
     return errorResponse({ status: 401, code: ERROR_CODES.AUTH_INVALID, message: 'Invalid signature or nonce format.', requestId });
   }
 
@@ -255,6 +276,8 @@ export async function handleControlPlane({
   });
   const expectedSig = `v1=${await hmacSha256Hex(controlKeyBytes, canonical)}`;
   if (!constantTimeEqual(sigHeader, expectedSig)) {
+    const floodDenied = await enforceUnauthFloodLimit();
+    if (floodDenied) return floodDenied;
     await audit({ eventType: 'admin.auth_failed', outcome: 'deny', httpStatus: 401, path, errorCode: ERROR_CODES.AUTH_INVALID });
     return errorResponse({
       status: 401,
@@ -266,12 +289,33 @@ export async function handleControlPlane({
 
   const nonceFresh = await store.consumeNonce(nonce, nowMs, LIMITS.CONTROL_NONCE_WINDOW_MS);
   if (!nonceFresh) {
+    const floodDenied = await enforceUnauthFloodLimit();
+    if (floodDenied) return floodDenied;
     await audit({ eventType: 'admin.replay_rejected', outcome: 'deny', httpStatus: 401, path, errorCode: ERROR_CODES.AUTH_INVALID });
     return errorResponse({
       status: 401,
       code: ERROR_CODES.AUTH_INVALID,
       message: 'Replayed control-plane nonce rejected.',
       requestId,
+    });
+  }
+
+  // --- Authenticated rate limit per gateway (30 req/min) — runs AFTER HMAC verification ---
+  const rate = await store.checkRateLimit(
+    `admin:${gatewayId}`,
+    LIMITS.ADMIN_RATE_LIMIT_PER_MIN,
+    nowMs,
+    LIMITS.RATE_WINDOW_MS,
+  );
+  if (!rate.allowed) {
+    await audit({ eventType: 'admin.rate_limited', outcome: 'deny', httpStatus: 429, path, errorCode: ERROR_CODES.RATE_LIMITED });
+    return errorResponse({
+      status: 429,
+      code: ERROR_CODES.RATE_LIMITED,
+      message: 'Control-plane rate limit exceeded.',
+      requestId,
+      retryable: true,
+      extraHeaders: { 'Retry-After': rate.retryAfterSeconds },
     });
   }
 
@@ -782,6 +826,22 @@ async function handleReplaceCredential({
   const existing = await store.getCredential(credentialId);
   if (!existing) {
     return errorResponse({ status: 404, code: ERROR_CODES.NOT_FOUND, message: 'Credential not found.', requestId });
+  }
+  if (existing.status === CREDENTIAL_STATUS.REVOKED) {
+    await audit({
+      eventType: 'credential.replace_refused',
+      outcome: 'deny',
+      httpStatus: 403,
+      credentialId,
+      canonicalRepoId: existing.canonicalRepoId,
+      errorCode: ERROR_CODES.GRANT_REVOKED,
+    });
+    return errorResponse({
+      status: 403,
+      code: ERROR_CODES.GRANT_REVOKED,
+      message: 'Revoked credentials cannot be reactivated via PUT.',
+      requestId,
+    });
   }
   const unknown = findUnknownFields(body, [
     'canonicalRepoId',

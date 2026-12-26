@@ -80,6 +80,8 @@ data class InstallationConfig(
     val d1DatabaseName: String = DEFAULT_D1_DATABASE_NAME,
     val selectedAccountId: String? = null,
     val clientLabel: String = DEFAULT_CLIENT_LABEL,
+    val selectedPatCredentialIds: List<String> = emptyList(),
+    val confirmedPatRepos: Map<String, String> = emptyMap(),
 ) {
     companion object {
         const val DEFAULT_WORKER_NAME = "rorg-gateway"
@@ -172,11 +174,19 @@ data class GatewayHealthInfo(
     val snapshotsSupported: Boolean,
 )
 
+data class InstallPatProvisionOutcome(
+    val credentialId: String,
+    val status: String,
+    val message: String,
+)
+
 sealed class InstallationOutcome {
     data class Succeeded(
         val registration: GatewayRegistration,
         val attemptId: String,
         val patProvisionSkippedReason: String,
+        val patProvisionOutcomes: List<InstallPatProvisionOutcome> = emptyList(),
+        val codeOnlyRedeploy: Boolean = false,
     ) : InstallationOutcome()
 
     data class Failed(

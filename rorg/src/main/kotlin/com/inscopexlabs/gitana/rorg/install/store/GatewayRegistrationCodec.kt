@@ -164,7 +164,9 @@ object GatewayRegistrationCodec {
                     .put("workerName", a.config.workerName)
                     .put("d1DatabaseName", a.config.d1DatabaseName)
                     .put("selectedAccountId", a.config.selectedAccountId ?: JSONObject.NULL)
-                    .put("clientLabel", a.config.clientLabel),
+                    .put("clientLabel", a.config.clientLabel)
+                    .put("selectedPatCredentialIds", JSONArray(a.config.selectedPatCredentialIds))
+                    .put("confirmedPatRepos", JSONObject(a.config.confirmedPatRepos)),
             )
             .put("lastCompletedStep", a.lastCompletedStep?.name ?: JSONObject.NULL)
             .put("failedStep", a.failedStep?.name ?: JSONObject.NULL)
@@ -195,6 +197,22 @@ object GatewayRegistrationCodec {
 
     private fun decodeAttempt(obj: JSONObject): InstallationAttempt {
         val cfgObj = obj.getJSONObject("config")
+        val selectedPatIdsArr = cfgObj.optJSONArray("selectedPatCredentialIds") ?: JSONArray()
+        val selectedPatIds = buildList(selectedPatIdsArr.length()) {
+            for (i in 0 until selectedPatIdsArr.length()) {
+                selectedPatIdsArr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+        }
+        val confirmedReposObj = cfgObj.optJSONObject("confirmedPatRepos")
+        val confirmedRepos = buildMap {
+            if (confirmedReposObj != null) {
+                val keys = confirmedReposObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    confirmedReposObj.optString(key).takeIf { it.isNotBlank() }?.let { put(key, it) }
+                }
+            }
+        }
         val config = InstallationConfig(
             cloudflareCredentialId = cfgObj.getString("cloudflareCredentialId"),
             displayName = cfgObj.getString("displayName"),
@@ -208,6 +226,8 @@ object GatewayRegistrationCodec {
                 "clientLabel",
                 InstallationConfig.DEFAULT_CLIENT_LABEL,
             ),
+            selectedPatCredentialIds = selectedPatIds,
+            confirmedPatRepos = confirmedRepos,
         )
         val errObj = obj.optJSONObject("error")
         val error = errObj?.let {

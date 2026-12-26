@@ -10,6 +10,7 @@ import com.inscopexlabs.gitana.rorg.install.crypto.InstallationSecretsGenerator
 import com.inscopexlabs.gitana.rorg.install.model.CloudflareAccountInfo
 import com.inscopexlabs.gitana.rorg.install.model.GatewayRegistration
 import com.inscopexlabs.gitana.rorg.install.model.GatewayStatus
+import com.inscopexlabs.gitana.rorg.install.model.InstallPatProvisionOutcome
 import com.inscopexlabs.gitana.rorg.install.model.InstallationAttempt
 import com.inscopexlabs.gitana.rorg.install.model.InstallationConfig
 import com.inscopexlabs.gitana.rorg.install.model.InstallationError
@@ -18,6 +19,8 @@ import com.inscopexlabs.gitana.rorg.install.model.InstallationOutcome
 import com.inscopexlabs.gitana.rorg.install.model.InstallationStep
 import com.inscopexlabs.gitana.rorg.install.store.GatewayRegistrationStore
 import com.inscopexlabs.gitana.rorg.model.CredentialKind
+import com.inscopexlabs.gitana.rorg.provision.CredentialProvisioningService
+import com.inscopexlabs.gitana.rorg.provision.model.ProvisioningOutcome
 import com.inscopexlabs.gitana.rorg.store.CredentialStore
 import java.util.UUID
 
@@ -42,6 +45,7 @@ class InstallationOrchestrator(
     private val cloudflareClient: CloudflareDeploymentClient = CloudflareDeploymentClient(),
     private val gatewayClient: GatewayBootstrapClient = GatewayBootstrapClient(),
     private val bundleLoader: WorkerBundleLoader,
+    private val provisioningService: CredentialProvisioningService? = null,
     private val secretsProvider: () -> GeneratedSecrets = { InstallationSecretsGenerator.generate() },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -118,17 +122,45 @@ class InstallationOrchestrator(
         onProgress: (InstallationStep, String) -> Unit = { _, _ -> },
     ): InstallationOutcome {
         val now = clock()
-        var attempt = resumeAttempt?.copy(
-            config = config,
-            failedStep = null,
-            error = null,
-            updatedAtEpochMs = now,
-        ) ?: InstallationAttempt(
-            installationAttemptId = "inst_${UUID.randomUUID().toString().replace("-", "")}",
-            config = config,
-            startedAtEpochMs = now,
-            updatedAtEpochMs = now,
-        )
+        var attempt = if (resumeAttempt != null) {
+            val resourcesTouched = resumeAttempt.workerUploaded ||
+                resumeAttempt.secretsUploaded ||
+                resumeAttempt.registered
+            val accountEdited = resumeAttempt.config.selectedAccountId != config.selectedAccountId
+            val workerNameEdited = resumeAttempt.config.workerName != config.workerName
+            val d1NameEdited = resumeAttempt.config.d1DatabaseName != config.d1DatabaseName
+            if (resourcesTouched && (accountEdited || workerNameEdited)) {
+                return failAttempt(
+                    resumeAttempt.copy(updatedAtEpochMs = now),
+                    resumeAttempt.failedStep ?: InstallationStep.CONNECT_ACCOUNT,
+                    InstallationError(
+                        kind = InstallationErrorKind.INVALID_CONFIG,
+                        step = resumeAttempt.failedStep ?: InstallationStep.CONNECT_ACCOUNT,
+                        message = "Cannot change Cloudflare account or Worker name after deployment started. Discard this attempt to start fresh.",
+                    ),
+                )
+            }
+            val resetCachedTargets = !resourcesTouched && (accountEdited || workerNameEdited || d1NameEdited)
+            resumeAttempt.copy(
+                config = config,
+                failedStep = null,
+                error = null,
+                accountId = if (accountEdited && !resourcesTouched) null else resumeAttempt.accountId,
+                workersSubdomain = if (accountEdited && !resourcesTouched) null else resumeAttempt.workersSubdomain,
+                workerUrl = if (resetCachedTargets) null else resumeAttempt.workerUrl,
+                d1DatabaseId = if ((accountEdited || d1NameEdited) && !resourcesTouched) null else resumeAttempt.d1DatabaseId,
+                migrationApplied = if ((accountEdited || d1NameEdited) && !resourcesTouched) false else resumeAttempt.migrationApplied,
+                lastCompletedStep = if (resetCachedTargets) null else resumeAttempt.lastCompletedStep,
+                updatedAtEpochMs = now,
+            )
+        } else {
+            InstallationAttempt(
+                installationAttemptId = "inst_${UUID.randomUUID().toString().replace("-", "")}",
+                config = config,
+                startedAtEpochMs = now,
+                updatedAtEpochMs = now,
+            )
+        }
 
         // Validate config before making any network calls.
         val configError = validateConfig(config)
@@ -212,6 +244,8 @@ class InstallationOrchestrator(
         }
 
         // --- Step 2: CHECK_PREREQUISITES ---
+        var matchedExistingRegistration: GatewayRegistration? = null
+        var isCodeOnlyRedeploy = false
         if (!hasCompleted(attempt, InstallationStep.CHECK_PREREQUISITES)) {
             onProgress(InstallationStep.CHECK_PREREQUISITES, "Checking Worker prerequisites…")
             val existsRes = cloudflareClient.workerExists(cfToken, accountId, config.workerName)
@@ -223,27 +257,83 @@ class InstallationOrchestrator(
                 )
             }
             val exists = (existsRes as CloudflareResult.Success).value
-            if (exists && !attempt.workerUploaded && !allowUpdateExistingWorker) {
-                return failAttempt(
-                    attempt,
-                    InstallationStep.CHECK_PREREQUISITES,
-                    InstallationError(
-                        kind = InstallationErrorKind.WORKER_NAME_TAKEN,
-                        step = InstallationStep.CHECK_PREREQUISITES,
-                        message = "A Worker named '${config.workerName}' already exists in this account. Choose a unique name.",
-                    ),
-                )
+            if (exists && !attempt.workerUploaded) {
+                val localMatch = registrationStore.listRegistrations().firstOrNull {
+                    it.cloudflareAccountId == accountId && it.workerName == config.workerName
+                }
+                if (localMatch == null) {
+                    // No local registration exists — stop before touching D1 or Worker secrets!
+                    return failAttempt(
+                        attempt,
+                        InstallationStep.CHECK_PREREQUISITES,
+                        InstallationError(
+                            kind = InstallationErrorKind.WORKER_NAME_TAKEN,
+                            step = InstallationStep.CHECK_PREREQUISITES,
+                            message = "A Worker named '${config.workerName}' already exists in this account with no matching local registration. Choose a unique Worker name, or delete the existing Worker and D1 database in the Cloudflare Dashboard before retrying.",
+                        ),
+                    )
+                }
+                if (!allowUpdateExistingWorker) {
+                    return failAttempt(
+                        attempt,
+                        InstallationStep.CHECK_PREREQUISITES,
+                        InstallationError(
+                            kind = InstallationErrorKind.WORKER_NAME_TAKEN,
+                            step = InstallationStep.CHECK_PREREQUISITES,
+                            message = "A registered gateway named '${config.workerName}' already exists. Enable 'Update existing gateway' for a code-only redeploy (keeps secrets & D1 data intact), or choose a unique Worker name.",
+                        ),
+                    )
+                }
+                matchedExistingRegistration = localMatch
+                isCodeOnlyRedeploy = true
             }
             attempt = attempt.copy(
+                gatewayId = matchedExistingRegistration?.gatewayId ?: attempt.gatewayId,
+                controlKeyId = matchedExistingRegistration?.controlKeyId ?: attempt.controlKeyId,
+                d1DatabaseId = matchedExistingRegistration?.d1DatabaseId?.takeIf { it.isNotBlank() } ?: attempt.d1DatabaseId,
+                workerUrl = matchedExistingRegistration?.baseUrl ?: attempt.workerUrl,
+                secretsUploaded = if (isCodeOnlyRedeploy) true else attempt.secretsUploaded,
+                registered = if (isCodeOnlyRedeploy) true else attempt.registered,
                 lastCompletedStep = InstallationStep.CHECK_PREREQUISITES,
                 updatedAtEpochMs = clock(),
             )
             registrationStore.saveAttempt(attempt)
+        } else if (allowUpdateExistingWorker && attempt.registered) {
+            matchedExistingRegistration = registrationStore.listRegistrations().firstOrNull {
+                it.cloudflareAccountId == accountId && it.workerName == config.workerName
+            }
+            if (matchedExistingRegistration != null && matchedExistingRegistration.gatewayId == attempt.gatewayId) {
+                isCodeOnlyRedeploy = true
+            }
         }
 
         // --- Step 3: GENERATE_SECRETS ---
         val accountHash = InstallationSecretsGenerator.sha256Hex(accountId)
         val workerUrl = attempt.workerUrl ?: cloudflareClient.buildWorkersDevUrl(config.workerName, workersSubdomain)
+
+        // Issue 2: If resuming after secretsUploaded && !registered (e.g. lost 201 response or app restart),
+        // check if the control key was already saved before registerGateway and matches /v1/admin/identity.
+        if (attempt.secretsUploaded && !attempt.registered && !rotateBootstrapToken) {
+            val savedGwId = attempt.gatewayId
+            val savedKeyId = attempt.controlKeyId
+            if (!savedGwId.isNullOrBlank() && !savedKeyId.isNullOrBlank()) {
+                val recovered = tryRecoverRegisteredIdentity(
+                    workerUrl = workerUrl,
+                    gatewayId = savedGwId,
+                    controlKeyId = savedKeyId,
+                    expectedAccountHash = accountHash,
+                )
+                if (recovered) {
+                    sessionSecretsByAttempt.remove(attempt.installationAttemptId)?.clearAll()
+                    attempt = attempt.copy(
+                        registered = true,
+                        lastCompletedStep = InstallationStep.REGISTER_GATEWAY,
+                        updatedAtEpochMs = clock(),
+                    )
+                    registrationStore.saveAttempt(attempt)
+                }
+            }
+        }
 
         var activeSecrets = sessionSecretsByAttempt[attempt.installationAttemptId]
         val needsBootstrapRotation = rotateBootstrapToken && attempt.secretsUploaded && !attempt.registered
@@ -346,7 +436,79 @@ class InstallationOrchestrator(
             )
 
         // --- Step 4: DEPLOY_RESOURCES ---
-        if (!attempt.secretsUploaded) {
+        if (isCodeOnlyRedeploy && !attempt.workerUploaded) {
+            // Code-only redeploy for an existing registered gateway: update schema + Worker bundle only.
+            // Never overwrite RORG_KEK_V1, RORG_GATEWAY_ID, RORG_BOOTSTRAP_TOKEN_HASH, or account hash!
+            onProgress(InstallationStep.DEPLOY_RESOURCES, "Updating Worker bundle (preserving existing secrets & D1 data)…")
+            val bundle = try {
+                bundleLoader.load()
+            } catch (e: Exception) {
+                return failAttempt(
+                    attempt,
+                    InstallationStep.DEPLOY_RESOURCES,
+                    InstallationError(
+                        kind = InstallationErrorKind.BUNDLE_MISSING,
+                        step = InstallationStep.DEPLOY_RESOURCES,
+                        message = e.message ?: "Packaged RORG Worker bundle could not be loaded.",
+                    ),
+                )
+            }
+            val d1DatabaseId = attempt.d1DatabaseId?.takeIf { it.isNotBlank() } ?: run {
+                val d1Res = cloudflareClient.createOrFindD1Database(cfToken, accountId, config.d1DatabaseName)
+                if (d1Res is CloudflareResult.Failure) {
+                    return failAttempt(
+                        attempt,
+                        InstallationStep.DEPLOY_RESOURCES,
+                        InstallationError(d1Res.kind, InstallationStep.DEPLOY_RESOURCES, d1Res.message, d1Res.httpCode, d1Res.retryable),
+                    )
+                }
+                (d1Res as CloudflareResult.Success).value
+            }
+            val migRes = cloudflareClient.executeD1Migration(
+                apiToken = cfToken,
+                accountId = accountId,
+                databaseId = d1DatabaseId,
+                statements = bundle.migrationStatements(),
+            )
+            if (migRes is CloudflareResult.Failure) {
+                return failAttempt(
+                    attempt,
+                    InstallationStep.DEPLOY_RESOURCES,
+                    InstallationError(migRes.kind, InstallationStep.DEPLOY_RESOURCES, migRes.message, migRes.httpCode, migRes.retryable),
+                )
+            }
+            val uploadRes = cloudflareClient.uploadWorkerModule(
+                apiToken = cfToken,
+                accountId = accountId,
+                scriptName = config.workerName,
+                d1DatabaseId = d1DatabaseId,
+                bundle = bundle,
+            )
+            if (uploadRes is CloudflareResult.Failure) {
+                return failAttempt(
+                    attempt,
+                    InstallationStep.DEPLOY_RESOURCES,
+                    InstallationError(uploadRes.kind, InstallationStep.DEPLOY_RESOURCES, uploadRes.message, uploadRes.httpCode, uploadRes.retryable),
+                )
+            }
+            val subEnableRes = cloudflareClient.enableWorkersDevSubdomain(cfToken, accountId, config.workerName)
+            if (subEnableRes is CloudflareResult.Failure) {
+                return failAttempt(
+                    attempt,
+                    InstallationStep.DEPLOY_RESOURCES,
+                    InstallationError(subEnableRes.kind, InstallationStep.DEPLOY_RESOURCES, subEnableRes.message, subEnableRes.httpCode, subEnableRes.retryable),
+                )
+            }
+            attempt = attempt.copy(
+                d1DatabaseId = d1DatabaseId,
+                migrationApplied = true,
+                workerUploaded = true,
+                workerUrl = workerUrl,
+                lastCompletedStep = InstallationStep.DEPLOY_RESOURCES,
+                updatedAtEpochMs = clock(),
+            )
+            registrationStore.saveAttempt(attempt)
+        } else if (!attempt.secretsUploaded) {
             onProgress(InstallationStep.DEPLOY_RESOURCES, "Provisioning D1 database and deploying Worker…")
             val bundle = try {
                 bundleLoader.load()
@@ -464,6 +626,8 @@ class InstallationOrchestrator(
         if (!attempt.registered) {
             onProgress(InstallationStep.REGISTER_GATEWAY, "Completing authenticated gateway handshake…")
             val secrets = checkNotNull(activeSecrets) { "Missing in-memory secrets before registration." }
+            // Issue 2: Persist control HMAC key BEFORE registerGateway so a lost 201 response can recover via /v1/admin/identity.
+            registrationStore.saveControlKey(gatewayId, controlKeyId, secrets.controlKeyBytes)
             val regRes = gatewayClient.registerGateway(
                 baseUrl = workerUrl,
                 gatewayId = gatewayId,
@@ -474,15 +638,23 @@ class InstallationOrchestrator(
                 registrationNonce = secrets.registrationNonce,
             )
             if (regRes is GatewayClientResult.Failure) {
-                return failAttempt(
-                    attempt,
-                    InstallationStep.REGISTER_GATEWAY,
-                    InstallationError(regRes.kind, InstallationStep.REGISTER_GATEWAY, regRes.message, regRes.httpCode, regRes.retryable),
+                val shouldProbeRecovery = regRes.kind == InstallationErrorKind.NETWORK_ERROR || regRes.httpCode == 409
+                val recovered = shouldProbeRecovery && tryRecoverRegisteredIdentity(
+                    workerUrl = workerUrl,
+                    gatewayId = gatewayId,
+                    controlKeyId = controlKeyId,
+                    expectedAccountHash = accountHash,
                 )
+                if (!recovered) {
+                    return failAttempt(
+                        attempt,
+                        InstallationStep.REGISTER_GATEWAY,
+                        InstallationError(regRes.kind, InstallationStep.REGISTER_GATEWAY, regRes.message, regRes.httpCode, regRes.retryable),
+                    )
+                }
             }
 
-            // Persist control HMAC key isolated in Android Keystore, then wipe all in-memory secrets.
-            registrationStore.saveControlKey(gatewayId, controlKeyId, secrets.controlKeyBytes)
+            // Registration confirmed — wipe all in-memory secrets immediately.
             secrets.clearAll()
             sessionSecretsByAttempt.remove(attempt.installationAttemptId)
 
@@ -576,19 +748,68 @@ class InstallationOrchestrator(
             )
         }
 
-        // --- Step 7: OPTIONAL_PAT_PROVISION (skipped safely under RIR-006) ---
-        onProgress(InstallationStep.OPTIONAL_PAT_PROVISION, "Skipping live PAT transfer (RIR-006)…")
-        attempt = attempt.copy(
-            lastCompletedStep = InstallationStep.OPTIONAL_PAT_PROVISION,
-            patProvisionSkippedReason = RIR_006_PAT_SKIP_REASON,
-            updatedAtEpochMs = clock(),
+        // Issue 12: Verify Cloudflare deployment metadata (P1.4 §4.2) alongside health & signed identity.
+        val metaRes = cloudflareClient.getWorkerDeploymentMetadata(
+            apiToken = cfToken,
+            accountId = accountId,
+            scriptName = config.workerName,
+            expectedWorkersSubdomain = workersSubdomain,
         )
-        registrationStore.saveAttempt(attempt)
+        if (metaRes is CloudflareResult.Failure) {
+            return failAttempt(
+                attempt,
+                InstallationStep.VERIFY_INSTALLATION,
+                InstallationError(
+                    kind = metaRes.kind,
+                    step = InstallationStep.VERIFY_INSTALLATION,
+                    message = metaRes.message,
+                    httpCode = metaRes.httpCode,
+                    retryable = metaRes.retryable,
+                ),
+            )
+        }
+        val deployMeta = (metaRes as CloudflareResult.Success).value
+        if (!deployMeta.workersDevEnabled || !deployMeta.hasD1Binding) {
+            return failAttempt(
+                attempt,
+                InstallationStep.VERIFY_INSTALLATION,
+                InstallationError(
+                    kind = InstallationErrorKind.OWNERSHIP_MISMATCH,
+                    step = InstallationStep.VERIFY_INSTALLATION,
+                    message = "Cloudflare Worker deployment metadata failed verification (missing D1 binding or disabled workers.dev route).",
+                ),
+            )
+        }
+        val expectedD1Id = attempt.d1DatabaseId?.takeIf { it.isNotBlank() }
+        if (expectedD1Id != null && deployMeta.d1DatabaseId != null && deployMeta.d1DatabaseId != expectedD1Id) {
+            return failAttempt(
+                attempt,
+                InstallationStep.VERIFY_INSTALLATION,
+                InstallationError(
+                    kind = InstallationErrorKind.OWNERSHIP_MISMATCH,
+                    step = InstallationStep.VERIFY_INSTALLATION,
+                    message = "Deployed Worker RORG_DB binding does not match expected D1 database ID.",
+                ),
+            )
+        }
+        if (deployMeta.expectedWorkersDevUrl != null && deployMeta.expectedWorkersDevUrl != workerUrl) {
+            return failAttempt(
+                attempt,
+                InstallationStep.VERIFY_INSTALLATION,
+                InstallationError(
+                    kind = InstallationErrorKind.OWNERSHIP_MISMATCH,
+                    step = InstallationStep.VERIFY_INSTALLATION,
+                    message = "Deployed Worker hostname does not match expected workers.dev origin.",
+                ),
+            )
+        }
 
-        // --- Step 8: COMPLETE ---
-        onProgress(InstallationStep.COMPLETE, "Saving gateway registration…")
+        // Persist verified gateway registration before optional Step 7 so CredentialProvisioningService
+        // can inspect the REGISTERED, ownership-verified gateway record.
         val verifiedAt = clock()
-        val registration = GatewayRegistration(
+        val existingReg = matchedExistingRegistration
+            ?: registrationStore.getRegistration(gatewayId)
+        val initialRegistration = GatewayRegistration(
             gatewayId = gatewayId,
             displayName = config.displayName.trim().ifEmpty { config.workerName },
             baseUrl = workerUrl,
@@ -597,25 +818,107 @@ class InstallationOrchestrator(
             cloudflareAccountHash = accountHash,
             cloudflareCredentialId = config.cloudflareCredentialId,
             workerName = config.workerName,
-            d1DatabaseId = attempt.d1DatabaseId ?: "",
+            d1DatabaseId = attempt.d1DatabaseId ?: existingReg?.d1DatabaseId.orEmpty(),
             d1DatabaseName = config.d1DatabaseName,
             controlKeyId = controlKeyId,
             gatewayVersion = identity.apiVersion,
             status = GatewayStatus.REGISTERED,
             ownershipVerified = true,
             snapshotsSupported = false,
-            provisionedCredentials = emptyList(),
-            registeredAtEpochMs = verifiedAt,
+            provisionedCredentials = existingReg?.provisionedCredentials ?: emptyList(),
+            registeredAtEpochMs = existingReg?.registeredAtEpochMs ?: verifiedAt,
             lastVerifiedAtEpochMs = verifiedAt,
         )
-        registrationStore.saveRegistration(registration)
+        registrationStore.saveRegistration(initialRegistration)
+
+        // --- Step 7: OPTIONAL_PAT_PROVISION (Issue 4) ---
+        val patOutcomes = mutableListOf<InstallPatProvisionOutcome>()
+        val selectedPatIds = config.selectedPatCredentialIds.distinct()
+        val patSummary = if (selectedPatIds.isEmpty()) {
+            onProgress(InstallationStep.OPTIONAL_PAT_PROVISION, "Skipping live PAT transfer (RIR-006)…")
+            RIR_006_PAT_SKIP_REASON
+        } else if (provisioningService == null) {
+            onProgress(InstallationStep.OPTIONAL_PAT_PROVISION, "PAT provisioning service unavailable; skipping…")
+            "Selected PATs were skipped because provisioning is unavailable in this session ($RIR_006_PAT_SKIP_REASON)."
+        } else {
+            onProgress(InstallationStep.OPTIONAL_PAT_PROVISION, "Provisioning ${selectedPatIds.size} selected PAT(s)…")
+            for (patId in selectedPatIds) {
+                val confirmedRepo = config.confirmedPatRepos[patId].orEmpty()
+                val outcome = provisioningService.provisionCredential(
+                    gatewayId = gatewayId,
+                    credentialId = patId,
+                    confirmedCanonicalRepoId = confirmedRepo,
+                )
+                val entry = when (outcome) {
+                    is ProvisioningOutcome.Succeeded -> InstallPatProvisionOutcome(
+                        credentialId = patId,
+                        status = "PROVISIONED",
+                        message = "Provisioned to gateway.",
+                    )
+                    is ProvisioningOutcome.Blocked -> InstallPatProvisionOutcome(
+                        credentialId = patId,
+                        status = "BLOCKED_RIR006",
+                        message = outcome.error.message,
+                    )
+                    is ProvisioningOutcome.PendingOfflineSync -> InstallPatProvisionOutcome(
+                        credentialId = patId,
+                        status = "PENDING_SYNC",
+                        message = outcome.error.message,
+                    )
+                    is ProvisioningOutcome.Failed -> InstallPatProvisionOutcome(
+                        credentialId = patId,
+                        status = "FAILED",
+                        message = outcome.error.message,
+                    )
+                }
+                patOutcomes += entry
+            }
+            val okCount = patOutcomes.count { it.status == "PROVISIONED" }
+            val blockedCount = patOutcomes.count { it.status == "BLOCKED_RIR006" }
+            val failedCount = patOutcomes.count { it.status == "FAILED" || it.status == "PENDING_SYNC" }
+            "PAT provisioning summary: $okCount provisioned, $blockedCount blocked (RIR-006 fail-closed), $failedCount failed."
+        }
+        attempt = attempt.copy(
+            lastCompletedStep = InstallationStep.OPTIONAL_PAT_PROVISION,
+            patProvisionSkippedReason = patSummary,
+            updatedAtEpochMs = clock(),
+        )
+        registrationStore.saveAttempt(attempt)
+
+        // --- Step 8: COMPLETE ---
+        onProgress(InstallationStep.COMPLETE, "Saving gateway registration…")
+        val finalRegistration = registrationStore.getRegistration(gatewayId) ?: initialRegistration
         registrationStore.deleteAttempt(attempt.installationAttemptId)
 
         return InstallationOutcome.Succeeded(
-            registration = registration,
+            registration = finalRegistration,
             attemptId = attempt.installationAttemptId,
-            patProvisionSkippedReason = RIR_006_PAT_SKIP_REASON,
+            patProvisionSkippedReason = patSummary,
+            patProvisionOutcomes = patOutcomes,
+            codeOnlyRedeploy = isCodeOnlyRedeploy,
         )
+    }
+
+    private suspend fun tryRecoverRegisteredIdentity(
+        workerUrl: String,
+        gatewayId: String,
+        controlKeyId: String,
+        expectedAccountHash: String,
+    ): Boolean {
+        val savedKey = registrationStore.readControlKey(gatewayId, controlKeyId) ?: return false
+        val identityRes = try {
+            gatewayClient.verifyIdentity(workerUrl, controlKeyId, savedKey)
+        } finally {
+            savedKey.fill(0)
+        }
+        if (identityRes !is GatewayClientResult.Success) return false
+        val id = identityRes.value
+        return InstallationSecretsGenerator.constantTimeEquals(id.gatewayId, gatewayId) &&
+            InstallationSecretsGenerator.constantTimeEquals(id.controlKeyId, controlKeyId) &&
+            id.cloudflareAccountHash != null &&
+            InstallationSecretsGenerator.constantTimeEquals(id.cloudflareAccountHash, expectedAccountHash) &&
+            id.readOnly &&
+            !id.snapshotsSupported
     }
 
     /** Re-verify an already registered gateway's health and signed identity. */

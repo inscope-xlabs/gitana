@@ -881,7 +881,17 @@ private fun BannerCard(banner: UiBanner, onDismiss: () -> Unit) {
         UiBanner.Replaced -> stringResource(R.string.rorg_banner_replaced)
         UiBanner.Revalidated -> stringResource(R.string.rorg_banner_revalidated)
         UiBanner.Deleted -> stringResource(R.string.rorg_banner_deleted)
+        is UiBanner.DeletedWithGateways -> stringResource(
+            R.string.rorg_banner_deleted_with_gateways,
+            banner.revokedCount,
+            banner.pendingCount,
+        )
         UiBanner.RevokedLocal -> stringResource(R.string.rorg_banner_revoked_local)
+        is UiBanner.RevokedLocalWithGateways -> stringResource(
+            R.string.rorg_banner_revoked_local_with_gateways,
+            banner.revokedCount,
+            banner.pendingCount,
+        )
         is UiBanner.ValidationPassed ->
             stringResource(R.string.rorg_banner_validation_passed)
         UiBanner.ValidationFailed -> stringResource(R.string.rorg_banner_validation_failed)

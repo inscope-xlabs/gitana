@@ -723,4 +723,48 @@ describe('RORG Gateway Core v1 — M1 close-out regressions', () => {
     const creds = (await list.json()).credentials;
     assert.equal(creds.find((c) => c.credentialId === 'cred_a').credentialVersion, 2);
   });
+
+  it('Issue 8: refuses PUT reactivation of a revoked credential', async () => {
+    const { h } = await setup(pass);
+    const rev = await h.signedAdmin('POST', '/v1/admin/credentials/cred_a/revoke', {});
+    assert.equal(rev.status, 200);
+
+    const reactivate = await h.signedAdmin('PUT', '/v1/admin/credentials/cred_a', {
+      canonicalRepoId: 'github:inscopexlabs/gitana',
+      tokenType: 'fine_grained_pat',
+      patValue: PAT_2,
+      transferId: 'tx_reactivate',
+    });
+    assert.equal(reactivate.status, 403);
+    assert.equal((await reactivate.json()).error.code, 'GRANT_REVOKED');
+
+    const stored = await h.store.getCredential('cred_a');
+    assert.equal(stored.status, 'REVOKED');
+    assert.equal(stored.patCiphertext, null);
+  });
+
+  it('Issue 13: unauthenticated floods are rate-limited without exhausting authenticated admin quota', async () => {
+    const h = await createTestHarness();
+    await h.register();
+
+    let saw429 = false;
+    for (let i = 0; i < 35; i++) {
+      const r = await h.gateway.fetch(new Request(`${ORIGIN}/v1/admin/identity`, {
+        method: 'GET',
+        headers: {
+          'CF-Connecting-IP': '203.0.113.10',
+          'X-RORG-Key-Id': 'ck_attacker',
+          'X-RORG-Timestamp': String(Math.floor(1_760_000_000_000 / 1000)),
+          'X-RORG-Nonce': `attacker_nonce_${String(i).padStart(8, '0')}`,
+          'X-RORG-Signature': 'v1=' + '0'.repeat(64),
+        },
+      }));
+      if (r.status === 429) saw429 = true;
+    }
+    assert.equal(saw429, true, 'Unauthenticated flood must still hit rate limit');
+
+    // Authenticated owner request must NOT be blocked by attacker's flood.
+    const ownerRes = await h.signedAdmin('GET', '/v1/admin/identity');
+    assert.equal(ownerRes.status, 200);
+  });
 });

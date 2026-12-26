@@ -12,8 +12,11 @@ import com.inscopexlabs.gitana.rorg.model.TransferGateDecision
 import com.inscopexlabs.gitana.rorg.model.ValidationResult
 import com.inscopexlabs.gitana.rorg.store.CredentialStore
 import com.inscopexlabs.gitana.rorg.validator.CloudflareRemoteProbe
+import com.inscopexlabs.gitana.rorg.validator.FailClosedPatReadOnlyVerifier
 import com.inscopexlabs.gitana.rorg.validator.GitHubRemoteProbe
 import com.inscopexlabs.gitana.rorg.validator.PatFormatValidator
+import com.inscopexlabs.gitana.rorg.validator.PatReadOnlyVerifier
+import com.inscopexlabs.gitana.rorg.validator.PatVerificationResult
 import java.util.UUID
 
 /**
@@ -33,6 +36,7 @@ class CredentialRepository(
     private val store: CredentialStore,
     private val gitHubProbe: GitHubRemoteProbe = GitHubRemoteProbe(),
     private val cloudflareProbe: CloudflareRemoteProbe = CloudflareRemoteProbe(),
+    private val patReadOnlyVerifier: PatReadOnlyVerifier = FailClosedPatReadOnlyVerifier(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -341,6 +345,31 @@ class CredentialRepository(
      */
     suspend fun acceptRir006(id: String): CredentialMetadata? =
         store.acceptRir006Gap(id)
+
+    /**
+     * Runs the configured [PatReadOnlyVerifier] against a stored GitHub fine-grained PAT (`Issue 5`).
+     *
+     * Sets `rir006ProbesVerified = true` strictly when [patReadOnlyVerifier] returns
+     * [PatVerificationResult.Verified]. The default production verifier is fail-closed
+     * ([FailClosedPatReadOnlyVerifier]), so `RIR-006` stays blocked until real probes pass.
+     */
+    suspend fun verifyReadOnlyScope(id: String): PatVerificationResult? {
+        val meta = store.getMetadata(id) ?: return null
+        if (meta.kind != CredentialKind.GITHUB_FINE_GRAINED_PAT) return null
+        if (!meta.isUsable(clock())) return null
+        val canonicalRepoId = meta.canonicalRepoId ?: return null
+        val secret = store.readSecret(id) ?: return null
+
+        val result = patReadOnlyVerifier.verify(secret, canonicalRepoId)
+        val verified = result is PatVerificationResult.Verified
+        val updated = meta.copy(
+            probeStatus = result.toProbeStatus(),
+            rir006ProbesVerified = verified,
+            lastValidatedEpochMs = clock(),
+        )
+        store.updateMetadata(updated)
+        return result
+    }
 
     /**
      * `RIR-011`: revoke locally. Deletes the encrypted secret and marks the

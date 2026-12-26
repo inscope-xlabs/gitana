@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.inscopexlabs.gitana.rorg.install.InstallationOrchestrator
 import com.inscopexlabs.gitana.rorg.install.cloudflare.WorkerBundleLoader
+import com.inscopexlabs.gitana.rorg.install.network.AndroidNetworkConnectivityMonitor
+import com.inscopexlabs.gitana.rorg.install.network.NetworkConnectivityMonitor
 import com.inscopexlabs.gitana.rorg.install.store.GatewayRegistrationStore
 import com.inscopexlabs.gitana.rorg.install.ui.RorgInstallScreen
 import com.inscopexlabs.gitana.rorg.install.ui.RorgInstallViewModel
@@ -35,13 +37,6 @@ fun RorgInstallEntry(
     val resolvedRegStore = remember(appContext, registrationStore) {
         registrationStore ?: GatewayRegistrationStore(appContext)
     }
-    val resolvedOrchestrator = remember(appContext, orchestrator, resolvedCredStore, resolvedRegStore) {
-        orchestrator ?: InstallationOrchestrator(
-            credentialStore = resolvedCredStore,
-            registrationStore = resolvedRegStore,
-            bundleLoader = WorkerBundleLoader(appContext),
-        )
-    }
     val resolvedProvisioningService = remember(
         appContext,
         provisioningService,
@@ -53,12 +48,30 @@ fun RorgInstallEntry(
             registrationStore = resolvedRegStore,
         )
     }
+    val resolvedOrchestrator = remember(
+        appContext,
+        orchestrator,
+        resolvedCredStore,
+        resolvedRegStore,
+        resolvedProvisioningService,
+    ) {
+        orchestrator ?: InstallationOrchestrator(
+            credentialStore = resolvedCredStore,
+            registrationStore = resolvedRegStore,
+            bundleLoader = WorkerBundleLoader(appContext),
+            provisioningService = resolvedProvisioningService,
+        )
+    }
+    val resolvedConnectivityMonitor = remember(appContext) {
+        AndroidNetworkConnectivityMonitor(appContext)
+    }
     val vm: RorgInstallViewModel = viewModel(
         factory = InstallVmFactory(
             credentialRepository = resolvedCredRepo,
             registrationStore = resolvedRegStore,
             orchestrator = resolvedOrchestrator,
             provisioningService = resolvedProvisioningService,
+            connectivityMonitor = resolvedConnectivityMonitor,
         ),
     )
     RorgInstallScreen(
@@ -72,6 +85,7 @@ private class InstallVmFactory(
     private val registrationStore: GatewayRegistrationStore,
     private val orchestrator: InstallationOrchestrator,
     private val provisioningService: CredentialProvisioningService,
+    private val connectivityMonitor: NetworkConnectivityMonitor,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         @Suppress("UNCHECKED_CAST")
@@ -80,6 +94,7 @@ private class InstallVmFactory(
             registrationStore = registrationStore,
             orchestrator = orchestrator,
             provisioningService = provisioningService,
+            connectivityMonitor = connectivityMonitor,
         ) as T
     }
 }

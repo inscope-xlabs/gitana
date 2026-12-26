@@ -27,6 +27,21 @@ Deficiencies, ambiguities, severity, implications and resolution status for the 
 | RIR-011 | Minimum Cloudflare token and meaning of "revoke" undefined | Medium | Gap | Accepted |
 | RIR-012 | Dependency map in §4 has lost its layout | Low | Defect | Closed |
 | RIR-013 | Anonymous GitHub rate limit may block public-repository access | Medium | Risk | Open |
+| RIR-014 | Failed verification after registration offered only Discard, orphaning deployed gateway (M2 #1) | High | Defect | Open |
+| RIR-015 | Reinstall overwrote KEK / gateway ID on existing Worker and lost 201 led to permanent 409 (M2 #2) | High | Defect | Open |
+| RIR-016 | Tokens added in Vault did not appear on return to Install screen (M2 #3) | High | Defect | Open |
+| RIR-017 | Installation lacked optional multi-PAT selection and step-7 provisioning (M2 #4) | High | Gap | Open |
+| RIR-018 | No verifier interface path existed for PAT read-only eligibility (M2 #5) | High | Gap | Open |
+| RIR-019 | Revoking or deleting a Vault PAT did not revoke it across associated gateways (M2 #6) | High | Defect | Open |
+| RIR-020 | Remove gateway deleted control key without revoking credentials or deletion guidance (M2 #7) | High | Defect | Open |
+| RIR-021 | `PUT` credential rotation reactivated a revoked credential (M2 #8) | Medium | Defect | Open |
+| RIR-022 | Install ViewModel lacked exception handling across storage, Keystore, and network calls (M2 #9) | Medium | Defect | Open |
+| RIR-023 | Install retries reused cached account/Worker targets and ignored edited config (M2 #10) | Medium | Defect | Open |
+| RIR-024 | Pending revocations retried only manually, not on reconnect (M2 #11) | Medium | Gap | Open |
+| RIR-025 | Worker bundle lacked pinned checksum/manifest and CF deployment metadata check (M2 #12) | Low | Gap | Open |
+| RIR-026 | Admin rate limit ran before HMAC authentication, allowing unauthenticated quota exhaustion (M2 #13) | Low | Defect | Open |
+| RIR-027 | Missing M2 tests for Install VM, D1 adapter, bundle packaging, shared vectors, and CF steps (M2 #14) | Low | Gap | Open |
+| RIR-028 | Phase 4 & 5 Kotlin files have unmet Coding Standard 1 (Stages 2–3) requirements (M2 #15) | Low | Deviation | Open |
 
 ## Entries
 
@@ -164,6 +179,124 @@ The plan reads public repositories without authentication. GitHub limits unauthe
 
 **Closes when:** measurements exist and the public-repository handling is settled in the contracts.
 
+### RIR-014: Failed verification after registration dead end (M2 #1)
+
+After `registerGateway` succeeded, a subsequent verification failure offered only Discard, orphaning the deployed Worker.
+
+**Closes when:** Verified in PR merge and owner review.
+
+**Update 2026-12-26 (M2 closure):** Fixed in code (resume straight to Step 6 using saved control key, `Retry Verification` button, across restarts). Tests: `InstallationOrchestratorTest."Issue 1 - resumes directly to verification after registration and app restart"`, `RorgInstallViewModelTest."Issue 1 - canRetryDirectly is true for registered attempt pending verification"`. Status remains `Open` pending git commit/PR merge (workspace has no `.git` repo) and on-device check.
+
+### RIR-015: Reinstall overwrote existing gateway KEK/identity and lost 201 recovery (M2 #2)
+
+Ticking "update existing" reused D1 and overwrote `RORG_KEK_V1` before hitting `409`; a dropped `201` registration response caused a permanent `409`.
+
+**Closes when:** Verified in PR merge and live Cloudflare test.
+
+**Update 2026-12-26 (M2 closure):** Fixed in code (distinguishes code-only redeploy when local registration exists vs hard stop when none exists; persists pending control key before `registerGateway` and recovers lost `201` via signed identity check). Tests: `InstallationOrchestratorTest."Issue 2 - existing worker with local registration performs code-only redeploy without overwriting secrets"`, `InstallationOrchestratorTest."Issue 2 - existing worker without local registration stops even when allowUpdateExistingWorker is true"`, `InstallationOrchestratorTest."Issue 2 - recovers when registerGateway response is lost using saved control key"`. Remains `Open` pending PR merge and live CF deploy.
+
+### RIR-016: Vault tokens stale on return to Install screen (M2 #3)
+
+Returning from "Open vault" did not reload newly saved tokens, and refreshing risked clobbering edited install config.
+
+**Closes when:** Verified in PR merge and on-device UI check.
+
+**Update 2026-12-26 (M2 closure):** Fixed via `ON_RESUME` refresh in `RorgInstallScreen` and `hasUserEditedConfig` guard in `RorgInstallViewModel`. Test: `RorgInstallViewModelTest."Issue 3 - refresh reloads newly added vault tokens without clobbering user edits"`. Remains `Open` pending PR merge and on-device check.
+
+### RIR-017: Installation lacked optional multi-PAT selection (M2 #4)
+
+Install flow had no way to select saved PATs to provision during Step 7.
+
+**Closes when:** Verified in PR merge and owner review (`RIR-006` still gates live PAT transfer).
+
+**Update 2026-12-26 (M2 closure):** Fixed in `InstallationConfig`, `GatewayRegistrationCodec`, `InstallationOrchestrator`, `RorgInstallViewModel`, and `RorgInstallScreen` (optional multi-PAT picker with `RIR-006` fail-closed badge and repo confirmations; gateway install still succeeds if PAT transfer is blocked). Test: `InstallationOrchestratorTest."Issue 4 - step 7 runs optional PAT provisioning and keeps gateway succeeded when blocked by RIR-006"`. Remains `Open` pending PR merge and on-device check.
+
+### RIR-018: Missing `PatReadOnlyVerifier` path for PAT eligibility (M2 #5)
+
+No interface existed to evaluate read-only PAT probes without hardcoding flags.
+
+**Closes when:** Verified in PR merge (`RIR-006` remains `Open` separately until real-token probes run and owner accepts limits).
+
+**Update 2026-12-26 (M2 closure):** Added `PatReadOnlyVerifier` + fail-closed `FailClosedPatReadOnlyVerifier` default in `CredentialRepository.verifyReadOnlyScope`. Production code never sets `rir006ProbesVerified = true` or `rir006Accepted = true`. Tests: `PatReadOnlyVerifierTest."default FailClosedPatReadOnlyVerifier keeps rir006ProbesVerified false"`, `PatReadOnlyVerifierTest."test-only verifier toggles rir006ProbesVerified strictly on Verified outcome"`. Remains `Open` pending PR merge.
+
+### RIR-019: Vault revoke/delete skipped gateway revocation (M2 #6)
+
+Revoking or deleting a PAT in the vault left it active on associated gateways.
+
+**Closes when:** Verified in PR merge and live multi-gateway test.
+
+**Update 2026-12-26 (M2 closure):** Added `CredentialProvisioningService.revokeCredentialAcrossGateways` and wired `CredentialVaultViewModel` (`revokeLocal` / `delete`) to revoke across all associated gateways first, preserving `REVOCATION_PENDING_SYNC` when unreachable. Test: `CredentialVaultViewModelTest."Issue 6 - revokeLocal and delete revoke across online and offline gateways first"`. Remains `Open` pending PR merge.
+
+### RIR-020: Remove gateway skipped credential revocation and CF deletion guidance (M2 #7)
+
+Removing a gateway deleted its control key without revoking provisioned credentials or explaining Cloudflare Worker/D1 cleanup.
+
+**Closes when:** Verified in PR merge and on-device UI check.
+
+**Update 2026-12-26 (M2 closure):** Added `CredentialProvisioningService.decommissionGateway`, explicit pending-revocation warning + optional forced local removal, and Cloudflare Dashboard Worker/D1 cleanup steps in `RorgInstallScreen`. Test: `RorgInstallViewModelTest."Issue 7 - confirmRemoveGateway enforces revoke-first and allows forced local removal"`. Remains `Open` pending PR merge and on-device check.
+
+### RIR-021: `PUT` reactivated revoked credentials (M2 #8)
+
+Gateway `handleReplaceCredential` accepted `PUT` on a `REVOKED` credential and reactivated it.
+
+**Closes when:** Verified in PR merge and live gateway deployment.
+
+**Update 2026-12-26 (M2 closure):** Reproduced failing test (`200 !== 403`), fixed in `modules/rorg/gateway/src/control-plane.mjs` to return HTTP `403` with documented `ERROR_CODES.GRANT_REVOKED`. Test: `gateway.test.mjs` `"Issue 8: refuses PUT reactivation of a revoked credential"`. Remains `Open` pending PR merge and live deploy.
+
+### RIR-022: Missing exception handling in `RorgInstallViewModel` (M2 #9)
+
+Storage, Keystore, and network errors could crash or leave busy flags stuck in `RorgInstallViewModel`.
+
+**Closes when:** Verified in PR merge and on-device check.
+
+**Update 2026-12-26 (M2 closure):** Wrapped every coroutine in `try/catch` (rethrowing `CancellationException`), resetting loading/busy flags and surfacing user-visible errors with retry where applicable. Test: `RorgInstallViewModelTest."Issue 9 - exceptions in storage do not crash and reset loading state"`. Remains `Open` pending PR merge.
+
+### RIR-023: Install retries ignored edited Worker/D1 config (M2 #10)
+
+Retries reused cached account/Worker targets and ignored later user edits prior to upload.
+
+**Closes when:** Verified in PR merge and on-device check.
+
+**Update 2026-12-26 (M2 closure):** Cleared cached targets on retry config edits before upload (rejecting account/workerName changes post-upload) and forwarded edited config from `RorgInstallViewModel`. Test: `InstallationOrchestratorTest."Issue 10 - retry before upload respects edited worker and D1 names"`. Remains `Open` pending PR merge.
+
+### RIR-024: Pending revocations did not retry on reconnect (M2 #11)
+
+Pending revocations required tapping a manual retry button after coming back online.
+
+**Closes when:** Verified in PR merge and on-device connectivity test.
+
+**Update 2026-12-26 (M2 closure):** Added `NetworkConnectivityMonitor` (`AndroidNetworkConnectivityMonitor` via `ConnectivityManager.NetworkCallback`) and guarded auto-retry via `retryAllPendingRevocations()` in `RorgInstallViewModel`. Test: `RorgInstallViewModelTest."Issue 11 - auto retries pending revocations when connectivity returns"`. Remains `Open` pending PR merge and on-device test.
+
+### RIR-025: Missing CF deployment metadata check and pinned Worker bundle checksum (M2 #12)
+
+Packaged Worker assets lacked a version/SHA-256 manifest, and Step 6 did not verify Cloudflare `/settings` and `/subdomain` metadata.
+
+**Closes when:** Verified in PR merge and live CF deploy.
+
+**Update 2026-12-26 (M2 closure):** `SyncRorgGatewayAssetsTask` now writes `rorg_gateway/bundle-manifest.json` (`bundleVersion = "1.0.0"`, per-file + aggregate SHA-256); `WorkerBundleLoader` verifies hashes fail-closed; `CloudflareDeploymentClient.getWorkerDeploymentMetadata` checks D1 binding, `compatibility_date`, and `workers.dev` enablement in Step 6. Tests: `WorkerBundlePackagingTest` (2/2), `CloudflareDeploymentClientTest."getWorkerDeploymentMetadata verifies D1 binding and workers dev route"`, `InstallationOrchestratorTest."Issue 12 - fails verification when Cloudflare deployment metadata lacks D1 binding"`. Remains `Open` pending PR merge and live deploy.
+
+### RIR-026: Admin rate limit ran before authentication (M2 #13)
+
+Unauthenticated callers hit the shared `admin:${gatewayId}` 30/min bucket before HMAC verification, letting floods lock out the legitimate owner.
+
+**Closes when:** Verified in PR merge and live CF deploy.
+
+**Update 2026-12-26 (M2 closure):** Reproduced failing test (`429 !== 200`), added `ADMIN_UNAUTH_RATE_LIMIT_PER_MIN: 20` keyed by hashed IP for `/v1/admin/register` and auth failures, and moved `admin:${gatewayId}` quota after HMAC + nonce checks. Test: `gateway.test.mjs` `"Issue 13: unauthenticated floods are rate-limited without exhausting authenticated admin quota"`. Remains `Open` pending PR merge and live deploy.
+
+### RIR-027: M2 test suite gaps (M2 #14)
+
+Missing automated tests for Install VM, D1 adapter, Worker bundle packaging, shared JS/Kotlin vectors, and CF migration/secret/subdomain steps.
+
+**Closes when:** Verified in PR merge and CI run.
+
+**Update 2026-12-26 (M2 closure):** Added `RorgInstallViewModelTest` (5), `d1-adapter.test.mjs` (5, real SQLite via `node:sqlite`), `WorkerBundlePackagingTest` (2), `shared-vectors.test.mjs` (3) + `SharedContractVectorsTest` (2), and 4 new tests in `CloudflareDeploymentClientTest` (total 9). Gateway JS suite: `23/23` pass; Kotlin `:rorg:testDebugUnitTest`: `103/103` pass; `compile_applet` succeeded. Remains `Open` pending PR merge and CI run.
+
+### RIR-028: Unmet Coding Standard 1 (Stages 2–3) items in Phase 4 & 5 Kotlin files (M2 #15)
+
+Audit against `docs/Coding Standards.md` Standard 1 (Stages 1–3) found remaining gaps: Hilt/Koin DI intentionally omitted (per task hard limit forbidding new DI framework), `RorgInstallUiState` is a flat `data class` rather than a sealed `Loading | Success | Error | Empty` hierarchy, `SavedStateHandle` is not wired for process-death restoration, and several files exceed 500 lines (`InstallationOrchestrator.kt` 1028L, `RorgInstallScreen.kt` 934L, `CredentialProvisioningService.kt` 850L, `RorgInstallViewModel.kt` 846L).
+
+**Closes when:** Owner accepts deviations or schedules refactoring PRs.
+
 ## History
 
 | Date | Change |
@@ -175,3 +308,4 @@ The plan reads public repositories without authentication. GitHub limits unauthe
 | 2026-12-25 | Phase 1 closeout: marked contract-only items RIR-005, RIR-007, RIR-010 and RIR-011 `Accepted` (PR refs pending). Updated RIR-003, RIR-004 and RIR-012. High-severity RIR-006 and RIR-009, plus RIR-003, RIR-004, RIR-008, RIR-012 and RIR-013, remain `Open`. |
 | 2026-12-25 | Closed RIR-012 (#158 merged). |
 | 2026-12-25 | Phase 5 note added to RIR-004 (Android client transfer, association codec, `PUT` `transferId` idempotency, and tests implemented). RIR-004, RIR-006, RIR-008, RIR-009, and RIR-013 remain `Open` pending PR merge, live testing, and owner review. |
+| 2026-12-26 | M2 closure pass: added RIR-014 through RIR-028 (Issues 1–15). Verified `node --test modules/rorg/gateway/test/*.test.mjs` (23/23), `./gradlew :rorg:testDebugUnitTest --rerun-tasks` (103/103), and `compile_applet` (succeeded). Workspace has no `.git` repository, so commits/PR SHAs could not be created; all RIR-014–028 plus RIR-004, RIR-006, RIR-008, RIR-009, and RIR-013 remain `Open`. |

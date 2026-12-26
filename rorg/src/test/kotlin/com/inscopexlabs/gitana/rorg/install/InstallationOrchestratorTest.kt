@@ -7,6 +7,7 @@ import com.inscopexlabs.gitana.rorg.install.cloudflare.CloudflareDeploymentClien
 import com.inscopexlabs.gitana.rorg.install.cloudflare.CloudflareResult
 import com.inscopexlabs.gitana.rorg.install.cloudflare.WorkerBundle
 import com.inscopexlabs.gitana.rorg.install.cloudflare.WorkerBundleLoader
+import com.inscopexlabs.gitana.rorg.install.cloudflare.WorkerDeploymentMetadata
 import com.inscopexlabs.gitana.rorg.install.crypto.InstallationSecretsGenerator
 import com.inscopexlabs.gitana.rorg.install.model.CloudflareAccountInfo
 import com.inscopexlabs.gitana.rorg.install.model.GatewayHealthInfo
@@ -23,6 +24,7 @@ import com.inscopexlabs.gitana.rorg.model.CredentialKind
 import com.inscopexlabs.gitana.rorg.model.CredentialMetadata
 import com.inscopexlabs.gitana.rorg.model.CredentialStatus
 import com.inscopexlabs.gitana.rorg.model.ProbeStatus
+import com.inscopexlabs.gitana.rorg.provision.CredentialProvisioningService
 import com.inscopexlabs.gitana.rorg.store.CredentialStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -95,6 +97,10 @@ class InstallationOrchestratorTest {
         var uploadedSecrets = mutableMapOf<String, String>()
         var failOnSecretName: String? = null
         var workerAlreadyExists = false
+        var workersDevEnabled = true
+        var hasD1Binding = true
+        val lastUploadedWorkerNames = mutableListOf<String>()
+        val lastD1Names = mutableListOf<String>()
 
         override suspend fun listAccounts(apiToken: String) =
             CloudflareResult.Success(listOf(CloudflareAccountInfo("acc_42", "Demo Account")))
@@ -107,6 +113,7 @@ class InstallationOrchestratorTest {
 
         override suspend fun createOrFindD1Database(apiToken: String, accountId: String, databaseName: String): CloudflareResult<String> {
             d1CreateCalls++
+            lastD1Names += databaseName
             return CloudflareResult.Success("d1_uuid_42")
         }
 
@@ -117,11 +124,28 @@ class InstallationOrchestratorTest {
 
         override suspend fun uploadWorkerModule(apiToken: String, accountId: String, scriptName: String, d1DatabaseId: String, bundle: WorkerBundle): CloudflareResult<Unit> {
             uploadCalls++
+            lastUploadedWorkerNames += scriptName
             return CloudflareResult.Success(Unit)
         }
 
         override suspend fun enableWorkersDevSubdomain(apiToken: String, accountId: String, scriptName: String) =
             CloudflareResult.Success(Unit)
+
+        override suspend fun getWorkerDeploymentMetadata(
+            apiToken: String,
+            accountId: String,
+            scriptName: String,
+            expectedWorkersSubdomain: String?,
+        ): CloudflareResult<WorkerDeploymentMetadata> = CloudflareResult.Success(
+            WorkerDeploymentMetadata(
+                scriptName = scriptName,
+                hasD1Binding = hasD1Binding,
+                d1DatabaseId = "d1_uuid_42",
+                compatibilityDate = "2026-12-01",
+                workersDevEnabled = workersDevEnabled,
+                expectedWorkersDevUrl = expectedWorkersSubdomain?.let { buildWorkersDevUrl(scriptName, it) },
+            ),
+        )
 
         override suspend fun uploadWorkerSecret(apiToken: String, accountId: String, scriptName: String, secretName: String, secretValue: String): CloudflareResult<Unit> {
             if (failOnSecretName == secretName) {
@@ -418,5 +442,227 @@ class InstallationOrchestratorTest {
         ) as InstallationOutcome.Failed
         assertEquals(InstallationErrorKind.WORKER_NAME_TAKEN, failed.error.kind)
         assertEquals(0, cfClient.uploadCalls)
+    }
+
+    @Test
+    fun `Issue 1 - resumes directly to verification after registration and app restart`() = runTest {
+        val credStore = FakeCredentialStore()
+        val cfId = seedCloudflareToken(credStore)
+        val regStore = FakeRegistrationStore()
+        val cfClient = FakeCloudflareClient().apply { workersDevEnabled = false }
+        val gwClient = FakeGatewayClient()
+        val generated = InstallationSecretsGenerator.generate()
+
+        val orchestrator = InstallationOrchestrator(
+            credentialStore = credStore,
+            registrationStore = regStore,
+            cloudflareClient = cfClient,
+            gatewayClient = gwClient,
+            bundleLoader = FakeBundleLoader(),
+            secretsProvider = { generated },
+        )
+        val config = InstallationConfig(cfId, "PostReg", "rorg-post-reg")
+        val failed = orchestrator.install(config) as InstallationOutcome.Failed
+        assertEquals(InstallationStep.VERIFY_INSTALLATION, failed.error.step)
+        assertTrue(failed.attempt.registered)
+
+        // Simulate restart: session secrets are gone, control key is already persisted
+        orchestrator.clearSessionSecrets()
+        cfClient.workersDevEnabled = true
+        val resumed = orchestrator.install(config, resumeAttempt = failed.attempt) as InstallationOutcome.Succeeded
+        assertEquals(generated.gatewayId, resumed.registration.gatewayId)
+        assertEquals(1, cfClient.uploadCalls) // Did not re-upload Worker
+        assertEquals(1, gwClient.registerCalls) // Did not re-register
+    }
+
+    @Test
+    fun `Issue 2 - existing worker without local registration stops even when allowUpdateExistingWorker is true`() = runTest {
+        val credStore = FakeCredentialStore()
+        val cfId = seedCloudflareToken(credStore)
+        val cfClient = FakeCloudflareClient().apply { workerAlreadyExists = true }
+        val orchestrator = InstallationOrchestrator(
+            credentialStore = credStore,
+            registrationStore = FakeRegistrationStore(),
+            cloudflareClient = cfClient,
+            gatewayClient = FakeGatewayClient(),
+            bundleLoader = FakeBundleLoader(),
+        )
+        val failed = orchestrator.install(
+            InstallationConfig(cfId, "Orphan", "rorg-orphan"),
+            allowUpdateExistingWorker = true,
+        ) as InstallationOutcome.Failed
+        assertEquals(InstallationErrorKind.WORKER_NAME_TAKEN, failed.error.kind)
+        assertEquals(0, cfClient.d1CreateCalls)
+        assertEquals(0, cfClient.uploadCalls)
+        assertTrue(cfClient.uploadedSecrets.isEmpty())
+    }
+
+    @Test
+    fun `Issue 2 - existing worker with local registration performs code-only redeploy without overwriting secrets`() = runTest {
+        val credStore = FakeCredentialStore()
+        val cfId = seedCloudflareToken(credStore)
+        val regStore = FakeRegistrationStore()
+        val existingKey = ByteArray(32) { 7 }
+        regStore.saveControlKey("gw_existing", "ck_existing", existingKey)
+        regStore.saveRegistration(
+            GatewayRegistration(
+                gatewayId = "gw_existing",
+                displayName = "Old Name",
+                baseUrl = "https://rorg-redeploy.demo-sub.workers.dev",
+                cloudflareAccountId = "acc_42",
+                cloudflareAccountHash = InstallationSecretsGenerator.sha256Hex("acc_42"),
+                cloudflareCredentialId = cfId,
+                workerName = "rorg-redeploy",
+                d1DatabaseId = "d1_uuid_42",
+                d1DatabaseName = "rorg-state",
+                controlKeyId = "ck_existing",
+                gatewayVersion = "v1",
+                status = GatewayStatus.REGISTERED,
+                ownershipVerified = true,
+                snapshotsSupported = false,
+                registeredAtEpochMs = 100L,
+                lastVerifiedAtEpochMs = 100L,
+            ),
+        )
+        val cfClient = FakeCloudflareClient().apply { workerAlreadyExists = true }
+        val gwClient = FakeGatewayClient().apply {
+            lastRegisteredGatewayId = "gw_existing"
+            lastRegisteredKeyId = "ck_existing"
+        }
+        val orchestrator = InstallationOrchestrator(
+            credentialStore = credStore,
+            registrationStore = regStore,
+            cloudflareClient = cfClient,
+            gatewayClient = gwClient,
+            bundleLoader = FakeBundleLoader(),
+        )
+        val ok = orchestrator.install(
+            InstallationConfig(cfId, "Updated Name", "rorg-redeploy"),
+            allowUpdateExistingWorker = true,
+        ) as InstallationOutcome.Succeeded
+        assertTrue(ok.codeOnlyRedeploy)
+        assertEquals("gw_existing", ok.registration.gatewayId)
+        assertEquals("ck_existing", ok.registration.controlKeyId)
+        assertEquals(100L, ok.registration.registeredAtEpochMs)
+        assertEquals(1, cfClient.migrationCalls)
+        assertEquals(1, cfClient.uploadCalls)
+        assertTrue("Secrets must never be overwritten on code-only redeploy", cfClient.uploadedSecrets.isEmpty())
+        assertEquals(0, gwClient.registerCalls)
+    }
+
+    @Test
+    fun `Issue 2 - recovers when registerGateway response is lost using saved control key`() = runTest {
+        val credStore = FakeCredentialStore()
+        val cfId = seedCloudflareToken(credStore)
+        val regStore = FakeRegistrationStore()
+        val generated = InstallationSecretsGenerator.generate()
+        val gwClient = FakeGatewayClient().apply {
+            failRegisterOnce = true
+            // Server actually persisted registration before network dropped
+            lastRegisteredGatewayId = generated.gatewayId
+            lastRegisteredKeyId = generated.controlKeyId
+        }
+        val orchestrator = InstallationOrchestrator(
+            credentialStore = credStore,
+            registrationStore = regStore,
+            cloudflareClient = FakeCloudflareClient(),
+            gatewayClient = gwClient,
+            bundleLoader = FakeBundleLoader(),
+            secretsProvider = { generated },
+        )
+        val ok = orchestrator.install(
+            InstallationConfig(cfId, "Lost201", "rorg-lost201"),
+        ) as InstallationOutcome.Succeeded
+        assertEquals(generated.gatewayId, ok.registration.gatewayId)
+        assertTrue(generated.ephemeralCleared)
+    }
+
+    @Test
+    fun `Issue 4 - step 7 runs optional PAT provisioning and keeps gateway succeeded when blocked by RIR-006`() = runTest {
+        val credStore = FakeCredentialStore()
+        val cfId = seedCloudflareToken(credStore)
+        credStore.metas["cred_pat_1"] = CredentialMetadata(
+            id = "cred_pat_1",
+            kind = CredentialKind.GITHUB_FINE_GRAINED_PAT,
+            label = "Repo PAT",
+            repoId = "acme/repo",
+            canonicalRepoId = "github:acme/repo",
+            status = CredentialStatus.ACTIVE,
+            probeStatus = ProbeStatus.PARTIAL,
+            rir006Accepted = false,
+            rir006ProbesVerified = false,
+            createdAtEpochMs = 1_766_700_000_000L,
+        )
+        credStore.secrets["cred_pat_1"] = "github_pat_" + "A".repeat(40)
+        val regStore = FakeRegistrationStore()
+        val provService = CredentialProvisioningService(credStore, regStore)
+        val orchestrator = InstallationOrchestrator(
+            credentialStore = credStore,
+            registrationStore = regStore,
+            cloudflareClient = FakeCloudflareClient(),
+            gatewayClient = FakeGatewayClient(),
+            bundleLoader = FakeBundleLoader(),
+            provisioningService = provService,
+        )
+        val ok = orchestrator.install(
+            InstallationConfig(
+                cloudflareCredentialId = cfId,
+                displayName = "With PAT",
+                workerName = "rorg-with-pat",
+                selectedPatCredentialIds = listOf("cred_pat_1"),
+                confirmedPatRepos = mapOf("cred_pat_1" to "github:acme/repo"),
+            ),
+        ) as InstallationOutcome.Succeeded
+        assertEquals(1, ok.patProvisionOutcomes.size)
+        assertEquals("BLOCKED_RIR006", ok.patProvisionOutcomes.first().status)
+        assertTrue(ok.patProvisionSkippedReason.contains("1 blocked"))
+    }
+
+    @Test
+    fun `Issue 10 - retry before upload respects edited worker and D1 names`() = runTest {
+        val credStore = FakeCredentialStore()
+        val cfId = seedCloudflareToken(credStore)
+        val cfClient = FakeCloudflareClient().apply { workerAlreadyExists = true }
+        val orchestrator = InstallationOrchestrator(
+            credentialStore = credStore,
+            registrationStore = FakeRegistrationStore(),
+            cloudflareClient = cfClient,
+            gatewayClient = FakeGatewayClient(),
+            bundleLoader = FakeBundleLoader(),
+        )
+        val failed = orchestrator.install(
+            InstallationConfig(cfId, "Edit Test", "rorg-taken", d1DatabaseName = "old-db"),
+        ) as InstallationOutcome.Failed
+        assertEquals(InstallationErrorKind.WORKER_NAME_TAKEN, failed.error.kind)
+
+        cfClient.workerAlreadyExists = false
+        val ok = orchestrator.install(
+            config = InstallationConfig(cfId, "Edit Test", "rorg-renamed", d1DatabaseName = "new-db"),
+            resumeAttempt = failed.attempt,
+        ) as InstallationOutcome.Succeeded
+        assertEquals("rorg-renamed", ok.registration.workerName)
+        assertEquals("new-db", ok.registration.d1DatabaseName)
+        assertEquals("https://rorg-renamed.demo-sub.workers.dev", ok.registration.baseUrl)
+        assertEquals(listOf("rorg-renamed"), cfClient.lastUploadedWorkerNames)
+        assertEquals(listOf("new-db"), cfClient.lastD1Names)
+    }
+
+    @Test
+    fun `Issue 12 - fails verification when Cloudflare deployment metadata lacks D1 binding`() = runTest {
+        val credStore = FakeCredentialStore()
+        val cfId = seedCloudflareToken(credStore)
+        val cfClient = FakeCloudflareClient().apply { hasD1Binding = false }
+        val orchestrator = InstallationOrchestrator(
+            credentialStore = credStore,
+            registrationStore = FakeRegistrationStore(),
+            cloudflareClient = cfClient,
+            gatewayClient = FakeGatewayClient(),
+            bundleLoader = FakeBundleLoader(),
+        )
+        val failed = orchestrator.install(
+            InstallationConfig(cfId, "No D1", "rorg-nod1"),
+        ) as InstallationOutcome.Failed
+        assertEquals(InstallationStep.VERIFY_INSTALLATION, failed.error.step)
+        assertEquals(InstallationErrorKind.OWNERSHIP_MISMATCH, failed.error.kind)
     }
 }

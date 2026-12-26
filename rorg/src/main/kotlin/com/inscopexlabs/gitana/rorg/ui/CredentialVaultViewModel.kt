@@ -7,7 +7,9 @@ import com.inscopexlabs.gitana.rorg.model.CredentialMetadata
 import com.inscopexlabs.gitana.rorg.model.FormatErrorReason
 import com.inscopexlabs.gitana.rorg.model.RemoteErrorKind
 import com.inscopexlabs.gitana.rorg.model.ValidationResult
+import com.inscopexlabs.gitana.rorg.provision.CredentialProvisioningService
 import com.inscopexlabs.gitana.rorg.repo.CredentialRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,13 +53,16 @@ sealed class UiBanner {
     data object Replaced : UiBanner()
     data object Revalidated : UiBanner()
     data object Deleted : UiBanner()
+    data class DeletedWithGateways(val revokedCount: Int, val pendingCount: Int) : UiBanner()
     data object RevokedLocal : UiBanner()
+    data class RevokedLocalWithGateways(val revokedCount: Int, val pendingCount: Int) : UiBanner()
     data class ValidationPassed(val rir006Gap: Boolean) : UiBanner()
     data object ValidationFailed : UiBanner()
 }
 
 class CredentialVaultViewModel(
     private val repo: CredentialRepository,
+    private val provisioningService: CredentialProvisioningService? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(VaultUiState())
@@ -221,15 +226,45 @@ class CredentialVaultViewModel(
 
     fun revokeLocal(id: String) {
         viewModelScope.launch {
-            repo.revokeLocal(id)
-            _state.update { it.copy(banner = UiBanner.RevokedLocal, credentials = repo.list()) }
+            try {
+                val summary = provisioningService?.revokeCredentialAcrossGateways(id)
+                repo.revokeLocal(id)
+                val banner = if (summary != null && summary.attemptedGateways > 0) {
+                    UiBanner.RevokedLocalWithGateways(
+                        revokedCount = summary.revokedCount,
+                        pendingCount = summary.pendingSyncCount + summary.failedCount,
+                    )
+                } else {
+                    UiBanner.RevokedLocal
+                }
+                _state.update { it.copy(banner = banner, credentials = repo.list()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(activeError = UiError.Remote(RemoteErrorKind.UNEXPECTED, null)) }
+            }
         }
     }
 
     fun delete(id: String) {
         viewModelScope.launch {
-            repo.delete(id)
-            _state.update { it.copy(banner = UiBanner.Deleted, credentials = repo.list()) }
+            try {
+                val summary = provisioningService?.revokeCredentialAcrossGateways(id)
+                repo.delete(id)
+                val banner = if (summary != null && summary.attemptedGateways > 0) {
+                    UiBanner.DeletedWithGateways(
+                        revokedCount = summary.revokedCount,
+                        pendingCount = summary.pendingSyncCount + summary.failedCount,
+                    )
+                } else {
+                    UiBanner.Deleted
+                }
+                _state.update { it.copy(banner = banner, credentials = repo.list()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(activeError = UiError.Remote(RemoteErrorKind.UNEXPECTED, null)) }
+            }
         }
     }
 

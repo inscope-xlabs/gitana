@@ -12,6 +12,8 @@ import com.inscopexlabs.gitana.rorg.model.CredentialMetadata
 import com.inscopexlabs.gitana.rorg.model.TransferGateDecision
 import com.inscopexlabs.gitana.rorg.provision.client.GatewayProvisioningClient
 import com.inscopexlabs.gitana.rorg.provision.client.ProvisioningClientResult
+import com.inscopexlabs.gitana.rorg.provision.model.CrossGatewayRevocationSummary
+import com.inscopexlabs.gitana.rorg.provision.model.DecommissionOutcome
 import com.inscopexlabs.gitana.rorg.provision.model.GatewayCredentialAssociation
 import com.inscopexlabs.gitana.rorg.provision.model.GatewayCredentialStatus
 import com.inscopexlabs.gitana.rorg.provision.model.OwnershipVerificationOutcome
@@ -483,6 +485,86 @@ class CredentialProvisioningService(
         val pending = registrationStore.listAssociations(gatewayId)
             .filter { it.status == GatewayCredentialStatus.REVOCATION_PENDING_SYNC }
         return pending.map { revokeCredential(gatewayId, it.credentialId) }
+    }
+
+    /** Retries pending revocations across all registered gateways (`Issue 11`). */
+    suspend fun retryAllPendingRevocations(): List<ProvisioningOutcome> =
+        registrationStore.listRegistrations().flatMap { reg -> retryPendingRevocations(reg.gatewayId) }
+
+    /**
+     * Revokes [credentialId] on every registered gateway that holds a non-revoked association
+     * before a Vault local-revoke or delete completes (`Issue 6`).
+     */
+    suspend fun revokeCredentialAcrossGateways(credentialId: String): CrossGatewayRevocationSummary {
+        var attempted = 0
+        var revoked = 0
+        var pending = 0
+        var failed = 0
+        for (reg in registrationStore.listRegistrations()) {
+            val assoc = registrationStore.getAssociation(reg.gatewayId, credentialId) ?: continue
+            if (assoc.status == GatewayCredentialStatus.REVOKED) continue
+            attempted++
+            when (revokeCredential(reg.gatewayId, credentialId)) {
+                is ProvisioningOutcome.Succeeded -> revoked++
+                is ProvisioningOutcome.PendingOfflineSync -> pending++
+                else -> failed++
+            }
+        }
+        return CrossGatewayRevocationSummary(
+            attemptedGateways = attempted,
+            revokedCount = revoked,
+            pendingSyncCount = pending,
+            failedCount = failed,
+        )
+    }
+
+    /**
+     * Revoke-first local gateway removal (`Issue 7`).
+     *
+     * Attempts to revoke every non-`REVOKED` credential on [gatewayId] before deleting
+     * its HMAC control key and registration record. If any revocation fails/stays offline
+     * and [forceLocalRemoval] is `false`, preserves local records so the owner can retry
+     * or explicitly force local removal after reviewing the warning.
+     */
+    suspend fun decommissionGateway(
+        gatewayId: String,
+        forceLocalRemoval: Boolean = false,
+    ): DecommissionOutcome {
+        val reg = registrationStore.getRegistration(gatewayId) ?: return DecommissionOutcome.NotFound
+        val activeAssocs = registrationStore.listAssociations(gatewayId)
+            .filter { it.status != GatewayCredentialStatus.REVOKED }
+
+        var revokedCount = 0
+        var pendingCount = 0
+        var failedCount = 0
+        for (assoc in activeAssocs) {
+            when (revokeCredential(gatewayId, assoc.credentialId)) {
+                is ProvisioningOutcome.Succeeded -> revokedCount++
+                is ProvisioningOutcome.PendingOfflineSync -> pendingCount++
+                else -> failedCount++
+            }
+        }
+
+        if ((pendingCount > 0 || failedCount > 0) && !forceLocalRemoval) {
+            return DecommissionOutcome.PendingRevocations(
+                gatewayId = reg.gatewayId,
+                workerName = reg.workerName,
+                d1DatabaseName = reg.d1DatabaseName,
+                revokedCount = revokedCount,
+                pendingCount = pendingCount,
+                failedCount = failedCount,
+            )
+        }
+
+        registrationStore.deleteRegistration(reg.gatewayId)
+        return DecommissionOutcome.Removed(
+            gatewayId = reg.gatewayId,
+            workerName = reg.workerName,
+            d1DatabaseName = reg.d1DatabaseName,
+            revokedCount = revokedCount,
+            pendingCount = pendingCount + failedCount,
+            forcedLocalRemoval = forceLocalRemoval && (pendingCount > 0 || failedCount > 0),
+        )
     }
 
     /**

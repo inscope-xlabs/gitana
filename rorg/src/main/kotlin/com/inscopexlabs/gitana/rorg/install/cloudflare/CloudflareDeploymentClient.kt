@@ -259,6 +259,71 @@ open class CloudflareDeploymentClient(
         executeEnvelope(request) { Unit }
     }
 
+    /**
+     * Reads deployed Worker settings and `workers.dev` route state (`P1.4` §4.2, `Issue 12`)
+     * to verify the deployed script is bound to the expected account, D1 binding, and hostname.
+     */
+    open suspend fun getWorkerDeploymentMetadata(
+        apiToken: String,
+        accountId: String,
+        scriptName: String,
+        expectedWorkersSubdomain: String? = null,
+    ): CloudflareResult<WorkerDeploymentMetadata> = withContext(Dispatchers.IO) {
+        val settingsUrl = "$apiBaseUrl/accounts/$accountId/workers/scripts/$scriptName/settings"
+        val settingsReq = authedRequest(settingsUrl, apiToken).get().build()
+        val settingsRes = executeEnvelope(settingsReq) { envelope ->
+            val result = envelope.optJSONObject("result") ?: JSONObject()
+            val bindings = result.optJSONArray("bindings") ?: JSONArray()
+            var hasD1Binding = false
+            var boundD1DatabaseId: String? = null
+            for (i in 0 until bindings.length()) {
+                val b = bindings.optJSONObject(i) ?: continue
+                if (b.optString("name") == D1_BINDING_NAME && b.optString("type").startsWith("d1")) {
+                    hasD1Binding = true
+                    boundD1DatabaseId = b.optString("id").takeIf { it.isNotBlank() }
+                }
+            }
+            Triple(hasD1Binding, boundD1DatabaseId, result.optString("compatibility_date").takeIf { it.isNotBlank() })
+        }
+        if (settingsRes is CloudflareResult.Failure) {
+            return@withContext CloudflareResult.Failure(
+                kind = settingsRes.kind,
+                message = settingsRes.message,
+                httpCode = settingsRes.httpCode,
+                retryable = settingsRes.retryable,
+            )
+        }
+        val (hasD1Binding, boundD1DatabaseId, compatDate) = (settingsRes as CloudflareResult.Success).value
+
+        val subdomainUrl = "$apiBaseUrl/accounts/$accountId/workers/scripts/$scriptName/subdomain"
+        val subdomainReq = authedRequest(subdomainUrl, apiToken).get().build()
+        val subdomainRes = executeEnvelope(subdomainReq) { envelope ->
+            envelope.optJSONObject("result")?.optBoolean("enabled", false) ?: false
+        }
+        if (subdomainRes is CloudflareResult.Failure) {
+            return@withContext CloudflareResult.Failure(
+                kind = subdomainRes.kind,
+                message = subdomainRes.message,
+                httpCode = subdomainRes.httpCode,
+                retryable = subdomainRes.retryable,
+            )
+        }
+        val workersDevEnabled = (subdomainRes as CloudflareResult.Success).value
+        val expectedUrl = expectedWorkersSubdomain?.takeIf { it.isNotBlank() }?.let {
+            buildWorkersDevUrl(scriptName, it)
+        }
+        CloudflareResult.Success(
+            WorkerDeploymentMetadata(
+                scriptName = scriptName,
+                hasD1Binding = hasD1Binding,
+                d1DatabaseId = boundD1DatabaseId,
+                compatibilityDate = compatDate,
+                workersDevEnabled = workersDevEnabled,
+                expectedWorkersDevUrl = expectedUrl,
+            ),
+        )
+    }
+
     open fun buildWorkersDevUrl(scriptName: String, subdomain: String): String =
         "https://$scriptName.$subdomain.workers.dev"
 
@@ -339,6 +404,15 @@ open class CloudflareDeploymentClient(
         }
     }
 }
+
+data class WorkerDeploymentMetadata(
+    val scriptName: String,
+    val hasD1Binding: Boolean,
+    val d1DatabaseId: String?,
+    val compatibilityDate: String?,
+    val workersDevEnabled: Boolean,
+    val expectedWorkersDevUrl: String?,
+)
 
 sealed class CloudflareResult<out T> {
     data class Success<T>(val value: T) : CloudflareResult<T>()

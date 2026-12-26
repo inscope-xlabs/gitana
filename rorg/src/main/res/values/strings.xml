@@ -212,4 +212,18 @@
     <string name="rorg_prov_banner_validated">Remote credential validation passed.</string>
     <string name="rorg_prov_banner_retried_revocations">Processed %1$d pending revocation(s).</string>
 
+    <!-- M2 Closure: cross-gateway revocation, multi-PAT install picker, revoke-first removal -->
+    <string name="rorg_banner_revoked_local_with_gateways">Revoked locally. Gateways revoked: %1$d, pending/failed: %2$d.</string>
+    <string name="rorg_banner_deleted_with_gateways">Deleted from vault. Gateways revoked: %1$d, pending/failed: %2$d.</string>
+    <string name="rorg_install_pat_picker_title">Optional: GitHub fine-grained PATs (%1$d selected)</string>
+    <string name="rorg_install_pat_picker_hint">Selected PATs are checked against the fail-closed RIR-006 gate in Step 7. Public repos work without any PAT.</string>
+    <string name="rorg_install_pat_picker_empty">No usable GitHub PATs in Credential Vault.</string>
+    <string name="rorg_install_update_existing_label">Update existing registered gateway (code-only redeploy)</string>
+    <string name="rorg_install_remove_cf_steps">To delete cloud resources in Cloudflare Dashboard:\n1. Workers &amp; Pages → %1$s → Delete\n2. Storage &amp; Databases → D1 → %2$s → Delete</string>
+    <string name="rorg_install_remove_pending_warning">Warning: %1$d gateway credential revocation(s) could not be completed while offline/failed. Local records were kept so you can retry, or force local removal below.</string>
+    <string name="rorg_install_action_force_remove">Force remove locally</string>
+    <string name="rorg_install_banner_removed_counts">Gateway removed locally (revoked: %1$d, pending: %2$d). Delete %3$s and D1 %4$s in Cloudflare Dashboard if no longer needed.</string>
+    <string name="rorg_install_banner_auto_retried_revocations">Back online — retried %1$d pending revocation(s).</string>
+    <string name="rorg_install_action_retry_verify">Retry Verification</string>
+
 </resources>

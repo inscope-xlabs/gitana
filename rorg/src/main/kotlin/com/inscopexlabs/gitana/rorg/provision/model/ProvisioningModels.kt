@@ -142,3 +142,32 @@ sealed class OwnershipVerificationOutcome {
         val error: ProvisioningError,
     ) : OwnershipVerificationOutcome()
 }
+
+data class CrossGatewayRevocationSummary(
+    val attemptedGateways: Int,
+    val revokedCount: Int,
+    val pendingSyncCount: Int,
+    val failedCount: Int,
+)
+
+sealed class DecommissionOutcome {
+    data class Removed(
+        val gatewayId: String,
+        val workerName: String,
+        val d1DatabaseName: String,
+        val revokedCount: Int,
+        val pendingCount: Int,
+        val forcedLocalRemoval: Boolean,
+    ) : DecommissionOutcome()
+
+    data class PendingRevocations(
+        val gatewayId: String,
+        val workerName: String,
+        val d1DatabaseName: String,
+        val revokedCount: Int,
+        val pendingCount: Int,
+        val failedCount: Int,
+    ) : DecommissionOutcome()
+
+    data object NotFound : DecommissionOutcome()
+}

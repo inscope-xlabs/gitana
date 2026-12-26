@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,11 +41,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.inscopexlabs.gitana.rorg.R
 import com.inscopexlabs.gitana.rorg.install.model.GatewayRegistration
 import com.inscopexlabs.gitana.rorg.install.model.GatewayStatus
 import com.inscopexlabs.gitana.rorg.install.model.InstallationStep
+import com.inscopexlabs.gitana.rorg.model.TransferGateDecision
 import com.inscopexlabs.gitana.rorg.provision.model.GatewayCredentialAssociation
 
 /**
@@ -58,6 +63,16 @@ fun RorgInstallScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refresh()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -211,7 +226,13 @@ fun RorgInstallScreen(
                                                 .heightIn(min = 48.dp)
                                                 .testTag("rorg_install_retry_button"),
                                         ) {
-                                            Text(stringResource(R.string.rorg_install_action_retry))
+                                            Text(
+                                                if (attempt.registered) {
+                                                    stringResource(R.string.rorg_install_action_retry_verify)
+                                                } else {
+                                                    stringResource(R.string.rorg_install_action_retry)
+                                                },
+                                            )
                                         }
                                     }
                                     if (attempt.secretsUploaded && !attempt.registered) {
@@ -382,9 +403,82 @@ fun RorgInstallScreen(
                                         modifier = Modifier.testTag("rorg_install_allow_update_checkbox"),
                                     )
                                     Text(
-                                        text = stringResource(R.string.rorg_install_allow_update_worker),
+                                        text = stringResource(R.string.rorg_install_update_existing_label),
                                         style = MaterialTheme.typography.bodySmall,
                                     )
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text(
+                                    text = stringResource(
+                                        R.string.rorg_install_pat_picker_title,
+                                        state.selectedInstallPatIds.size,
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                Text(
+                                    text = stringResource(R.string.rorg_install_pat_picker_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (state.githubCredentials.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.rorg_install_pat_picker_empty),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        state.githubCredentials.forEach { pat ->
+                                            val checked = pat.id in state.selectedInstallPatIds
+                                            val gate = pat.transferGateDecision()
+                                            val repo = pat.canonicalRepoId.orEmpty()
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Checkbox(
+                                                    checked = checked,
+                                                    onCheckedChange = { viewModel.toggleInstallPatSelection(pat.id) },
+                                                    enabled = !state.isDeploying,
+                                                    modifier = Modifier.testTag("rorg_install_pat_checkbox_${pat.id}"),
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "${pat.label} ($repo)",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.Medium,
+                                                    )
+                                                    if (gate != TransferGateDecision.ELIGIBLE) {
+                                                        Text(
+                                                            text = stringResource(R.string.rorg_prov_rir006_blocked_note),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.error,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (checked && repo.isNotBlank()) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 32.dp),
+                                                ) {
+                                                    Checkbox(
+                                                        checked = pat.id in state.confirmedInstallPatRepos,
+                                                        onCheckedChange = { viewModel.toggleInstallPatRepoConfirmed(pat.id) },
+                                                        enabled = !state.isDeploying,
+                                                        modifier = Modifier.testTag("rorg_install_pat_confirm_${pat.id}"),
+                                                    )
+                                                    Text(
+                                                        text = stringResource(R.string.rorg_prov_confirm_repo_label, repo),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
                                 Button(
@@ -458,18 +552,56 @@ fun RorgInstallScreen(
     }
 
     state.removeConfirmGateway?.let { gateway ->
+        val pendingWarning = state.removePendingWarning
         AlertDialog(
             onDismissRequest = viewModel::dismissRemoveDialog,
             title = { Text(stringResource(R.string.rorg_install_remove_dialog_title)) },
-            text = { Text(stringResource(R.string.rorg_install_remove_dialog_body)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.rorg_install_remove_dialog_body))
+                    Text(
+                        text = stringResource(
+                            R.string.rorg_install_remove_cf_steps,
+                            gateway.workerName,
+                            gateway.d1DatabaseName,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (pendingWarning != null) {
+                        Text(
+                            text = stringResource(
+                                R.string.rorg_install_remove_pending_warning,
+                                pendingWarning.pendingCount + pendingWarning.failedCount,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
             confirmButton = {
-                TextButton(
-                    onClick = viewModel::confirmRemoveGateway,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("rorg_install_confirm_remove_button"),
-                ) {
-                    Text(stringResource(R.string.rorg_install_action_remove_local))
+                if (pendingWarning != null) {
+                    TextButton(
+                        onClick = { viewModel.confirmRemoveGateway(forceLocalRemoval = true) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("rorg_install_force_remove_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.rorg_install_action_force_remove),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                } else {
+                    TextButton(
+                        onClick = { viewModel.confirmRemoveGateway(forceLocalRemoval = false) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("rorg_install_confirm_remove_button"),
+                    ) {
+                        Text(stringResource(R.string.rorg_install_action_remove_local))
+                    }
                 }
             },
             dismissButton = {

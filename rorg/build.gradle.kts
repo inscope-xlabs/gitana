@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
   alias(libs.plugins.android.library)
   alias(libs.plugins.kotlin.compose)
@@ -48,14 +50,37 @@ abstract class SyncRorgGatewayAssetsTask : DefaultTask() {
       "src/types.mjs",
       "src/adapters/cloudflare-d1-store.mjs",
       "migrations/0001_init.sql",
-    )
+    ).sorted()
+    val fileChecksums = linkedMapOf<String, String>()
     for (rel in allowedRelativePaths) {
       val srcFile = root.resolve(rel)
       require(srcFile.isFile) { "Missing required RORG gateway asset: ${srcFile.path}" }
+      val bytes = srcFile.readBytes()
+      val hash = MessageDigest.getInstance("SHA-256")
+        .digest(bytes)
+        .joinToString("") { "%02x".format(it) }
+      fileChecksums[rel] = hash
       val dstFile = out.resolve(rel)
       dstFile.parentFile?.mkdirs()
       srcFile.copyTo(dstFile, overwrite = true)
     }
+    val aggregateInput = fileChecksums.entries.joinToString("\n") { "${it.key}:${it.value}" }
+    val aggregateHash = MessageDigest.getInstance("SHA-256")
+      .digest(aggregateInput.toByteArray(Charsets.UTF_8))
+      .joinToString("") { "%02x".format(it) }
+    val filesJson = fileChecksums.entries.joinToString(",\n") { "    \"${it.key}\": \"${it.value}\"" }
+    val manifestJson = """
+      |{
+      |  "bundleVersion": "1.0.0",
+      |  "mainModule": "worker.mjs",
+      |  "compatibilityDate": "2026-12-01",
+      |  "checksumSha256": "$aggregateHash",
+      |  "files": {
+      |$filesJson
+      |  }
+      |}
+    """.trimMargin() + "\n"
+    out.resolve("bundle-manifest.json").writeText(manifestJson, Charsets.UTF_8)
   }
 }
 
