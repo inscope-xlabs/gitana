@@ -111,6 +111,27 @@ export function createGitHubReadOnlyAdapter({
       .join('/');
   }
 
+  /**
+   * GitHub's contents API follows a symlink to a normal file and returns the
+   * target, which may sit outside the grant's `allowedPaths`. The parent
+   * directory listing shows the tree entry itself, so require that entry to be
+   * a plain file whose blob ID equals the one served. Fails closed, including
+   * when the entry is missing from a listing truncated at 1,000 entries.
+   */
+  async function assertNotSymlink(repo, filePath, blobSha, baseSha, pat) {
+    const parent = filePath.split('/').slice(0, -1).join('/');
+    const encoded = parent ? `/${encodeRepoPath(parent)}` : '';
+    const resp = await githubGet(
+      `/repos/${repo.owner}/${repo.repo}/contents${encoded}?ref=${encodeURIComponent(baseSha)}`,
+      { pat },
+    );
+    const listing = await resp.json();
+    const entry = Array.isArray(listing) ? listing.find((e) => e.path === filePath) : undefined;
+    if (!entry || entry.type !== 'file' || !blobSha || entry.sha !== blobSha) {
+      throw new ProviderError(403, ERROR_CODES.PATH_FORBIDDEN, 'Path is a symlink or cannot be verified as a regular file.');
+    }
+  }
+
   return {
     /** GET /repos/{owner}/{repo} */
     async getRepo(repo, { pat = null } = {}) {
@@ -180,6 +201,10 @@ export function createGitHubReadOnlyAdapter({
       if (!Array.isArray(data)) {
         throw new ProviderError(400, ERROR_CODES.INVALID_REQUEST, 'Requested path is not a directory.');
       }
+      const prefix = dirPath ? `${dirPath}/` : '';
+      if (data.some((entry) => entry.path !== `${prefix}${entry.name}`)) {
+        throw new ProviderError(403, ERROR_CODES.PATH_FORBIDDEN, 'Directory resolves to a different path.');
+      }
       return data
         .map((entry) => ({
           name: entry.name,
@@ -203,6 +228,7 @@ export function createGitHubReadOnlyAdapter({
       if (Array.isArray(meta) || meta.type !== 'file') {
         throw new ProviderError(400, ERROR_CODES.INVALID_REQUEST, 'Requested path is not a file.');
       }
+      await assertNotSymlink(repo, filePath, meta.sha, baseSha, pat);
       const sizeBytes = typeof meta.size === 'number' ? meta.size : 0;
       if (sizeBytes > LIMITS.MAX_FILE_JSON_BYTES) {
         throw new ProviderError(
@@ -230,7 +256,18 @@ export function createGitHubReadOnlyAdapter({
         rawBytes = new Uint8Array(buf);
       }
 
-      const content = new TextDecoder('utf-8', { fatal: false }).decode(rawBytes);
+      // Binary files are returned as bytes, never decoded as text (P1.2 §4.3).
+      let content = null;
+      if (!rawBytes.includes(0)) {
+        try {
+          content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(rawBytes);
+        } catch {
+          content = null;
+        }
+      }
+      if (content === null) {
+        return { binary: true, bytes: rawBytes, blobSha: meta.sha };
+      }
       const hash = await sha256Hex(rawBytes);
       return {
         canonicalRepoId: repo.canonicalId,
@@ -259,6 +296,7 @@ export function createGitHubReadOnlyAdapter({
       if (Array.isArray(meta) || meta.type !== 'file' || !meta.sha) {
         throw new ProviderError(400, ERROR_CODES.INVALID_REQUEST, 'Requested path is not a file.');
       }
+      await assertNotSymlink(repo, filePath, meta.sha, baseSha, pat);
       if (typeof meta.size === 'number' && meta.size > LIMITS.MAX_FILE_RAW_BYTES) {
         throw new ProviderError(
           413,

@@ -1,8 +1,10 @@
 package com.inscopexlabs.gitana.rorg.store
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
 import com.inscopexlabs.gitana.rorg.model.CredentialKind
 import com.inscopexlabs.gitana.rorg.model.CredentialMetadata
 import com.inscopexlabs.gitana.rorg.model.CredentialStatus
@@ -392,6 +394,18 @@ open class CredentialStore private constructor(
         if (keyStore.containsAlias(KEY_ALIAS)) {
             throw IOException("RORG Keystore key exists but cannot be accessed.")
         }
+        // Prefer StrongBox where the device has it, otherwise the default hardware keystore.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                return generateMasterKey(strongBox = true)
+            } catch (_: StrongBoxUnavailableException) {
+                // Fall through to the TEE-backed key.
+            }
+        }
+        return generateMasterKey(strongBox = false)
+    }
+
+    private fun generateMasterKey(strongBox: Boolean): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(
@@ -402,6 +416,11 @@ open class CredentialStore private constructor(
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(KEY_SIZE_BITS)
                 .setRandomizedEncryptionRequired(true)
+                .apply {
+                    if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        setIsStrongBoxBacked(true)
+                    }
+                }
                 .build(),
         )
         return generator.generateKey()

@@ -374,7 +374,8 @@ private fun GitHubPatForm(
     submitting: Boolean,
     onSubmit: (token: String, repoId: String, label: String) -> Unit,
 ) {
-    var token by rememberSaveable { mutableStateOf("") }
+    // Never rememberSaveable: saved instance state would hold the plaintext token.
+    var token by remember { mutableStateOf("") }
     var repoId by rememberSaveable { mutableStateOf("") }
     var label by rememberSaveable { mutableStateOf("") }
 
@@ -448,7 +449,8 @@ private fun CloudflareTokenForm(
     submitting: Boolean,
     onSubmit: (token: String, label: String) -> Unit,
 ) {
-    var token by rememberSaveable { mutableStateOf("") }
+    // Never rememberSaveable: saved instance state would hold the plaintext token.
+    var token by remember { mutableStateOf("") }
     var label by rememberSaveable { mutableStateOf("") }
 
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {

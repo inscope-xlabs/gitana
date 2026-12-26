@@ -7,6 +7,7 @@ import com.inscopexlabs.gitana.rorg.model.CredentialSelectionResult
 import com.inscopexlabs.gitana.rorg.model.CredentialStatus
 import com.inscopexlabs.gitana.rorg.model.FormatErrorReason
 import com.inscopexlabs.gitana.rorg.model.ProbeStatus
+import com.inscopexlabs.gitana.rorg.model.RemoteErrorKind
 import com.inscopexlabs.gitana.rorg.model.TransferGateDecision
 import com.inscopexlabs.gitana.rorg.model.ValidationResult
 import com.inscopexlabs.gitana.rorg.store.CredentialStore
@@ -305,6 +306,9 @@ class CredentialRepository(
                 cloudflareProbe.probe(secret)
         }
 
+        // A failed check that says nothing about the token leaves the record as it was.
+        if (result is ValidationResult.RemoteError && result.isTransient()) return result
+
         val now = clock()
         val updated = when (result) {
             is ValidationResult.Valid -> meta.copy(
@@ -324,6 +328,11 @@ class CredentialRepository(
         store.updateMetadata(updated)
         return result
     }
+
+    private fun ValidationResult.RemoteError.isTransient(): Boolean =
+        kind == RemoteErrorKind.NETWORK ||
+            kind == RemoteErrorKind.RATE_LIMITED ||
+            (httpCode ?: 0) >= 500
 
     /**
      * Record owner attestation of the `RIR-006` read-only probe gap.

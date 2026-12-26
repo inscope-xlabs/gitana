@@ -288,8 +288,10 @@ export async function handleControlPlane({
   };
 
   // --- Helper: decrypt stored PAT transiently ---
-  const decryptStoredPat = async (credRecord) => {
-    if (!credRecord || credRecord.status !== CREDENTIAL_STATUS.ACTIVE || !credRecord.patCiphertext) {
+  const decryptStoredPat = async (credRecord, { allowFailed = false } = {}) => {
+    const usable = credRecord?.status === CREDENTIAL_STATUS.ACTIVE
+      || (allowFailed && credRecord?.status === CREDENTIAL_STATUS.VALIDATION_FAILED);
+    if (!usable || !credRecord.patCiphertext) {
       return null;
     }
     return decryptPatEnvelope({
@@ -383,14 +385,29 @@ export async function handleControlPlane({
       if (record.status === CREDENTIAL_STATUS.REVOKED) {
         return errorResponse({ status: 403, code: ERROR_CODES.GRANT_REVOKED, message: 'Credential is revoked.', requestId });
       }
-      const pat = await decryptStoredPat(record);
+      const pat = await decryptStoredPat(record, { allowFailed: true });
       if (!pat) {
         return errorResponse({ status: 403, code: ERROR_CODES.PAT_VALIDATION_FAILED, message: 'Credential material unavailable.', requestId });
       }
       const repo = parseCanonicalRepo(record.canonicalRepoId);
       await provider.getRepo(repo, { pat });
+      // Re-run the same fail-closed gate used at provisioning (P1.2 §3.2, D-RORG-10).
+      const verification = await patTransferVerifier({ patValue: pat, repo });
+      if (!verification?.ok) {
+        await store.saveCredential({
+          ...record,
+          status: CREDENTIAL_STATUS.VALIDATION_FAILED,
+          probeStatus: verification?.probeStatus ?? 'AMBIGUOUS_REFUSED',
+          lastValidatedAt: new Date(nowMs).toISOString(),
+          updatedAt: new Date(nowMs).toISOString(),
+        });
+        await store.revokeGrantsByCredential(credentialId);
+        await audit({ eventType: 'credential.validation_failed', outcome: 'deny', httpStatus: 403, credentialId, canonicalRepoId: record.canonicalRepoId, errorCode: ERROR_CODES.PAT_VALIDATION_FAILED });
+        return errorResponse({ status: 403, code: ERROR_CODES.PAT_VALIDATION_FAILED, message: verification?.reason ?? 'PAT failed fail-closed validation gate.', requestId });
+      }
       const updated = {
         ...record,
+        probeStatus: verification.probeStatus ?? 'PASSED_PROBES',
         status: CREDENTIAL_STATUS.ACTIVE,
         lastValidatedAt: new Date(nowMs).toISOString(),
         updatedAt: new Date(nowMs).toISOString(),

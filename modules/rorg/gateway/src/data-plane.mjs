@@ -168,6 +168,10 @@ export async function handleDataPlane({
       await audit({ eventType: 'data.cred_revoked', outcome: 'deny', httpStatus: 403, taskId: grant.taskId, grantId: grant.grantId, credentialId: grant.credentialId, canonicalRepoId: grant.canonicalRepoId, errorCode: ERROR_CODES.GRANT_REVOKED });
       return errorResponse({ status: 403, code: ERROR_CODES.GRANT_REVOKED, message: 'Underlying repository credential is revoked or inactive.', requestId });
     }
+    if (cred.expiresAt && nowMs >= Date.parse(cred.expiresAt)) {
+      await audit({ eventType: 'data.cred_expired', outcome: 'deny', httpStatus: 403, taskId: grant.taskId, grantId: grant.grantId, credentialId: cred.credentialId, canonicalRepoId: grant.canonicalRepoId, errorCode: ERROR_CODES.GRANT_REVOKED });
+      return errorResponse({ status: 403, code: ERROR_CODES.GRANT_REVOKED, message: 'Underlying repository credential has expired.', requestId });
+    }
     if (cred.canonicalRepoId !== grant.canonicalRepoId) {
       return errorResponse({ status: 403, code: ERROR_CODES.REPO_MISMATCH, message: 'Credential does not match granted repository.', requestId });
     }
@@ -340,17 +344,14 @@ export async function handleDataPlane({
       if (format === 'raw') {
         const streamed = await provider.getFileRawStream(repo, norm.path, grant.baseSha, { pat });
         await audit({ eventType: 'data.file.read', outcome: 'allow', httpStatus: 200, taskId: grant.taskId, grantId: grant.grantId, credentialId: grant.credentialId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha, path: norm.path });
-        const headers = baseSecurityHeaders(requestId, { untrustedContent: true });
-        headers.set('Content-Type', 'application/octet-stream');
-        headers.set('Content-Disposition', 'attachment');
-        headers.set('X-RORG-Base-SHA', grant.baseSha);
-        headers.set('X-RORG-Blob-SHA', streamed.blobSha);
-        if (streamed.sizeBytes !== null) headers.set('Content-Length', String(streamed.sizeBytes));
-        return new Response(method === 'HEAD' ? null : streamed.body, { status: 200, headers });
+        return bytesResponse(method, requestId, grant.baseSha, streamed.blobSha, streamed.body, streamed.sizeBytes);
       }
 
       const fileJson = await provider.getFileJson(repo, norm.path, grant.baseSha, { pat });
       await audit({ eventType: 'data.file.read', outcome: 'allow', httpStatus: 200, taskId: grant.taskId, grantId: grant.grantId, credentialId: grant.credentialId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha, path: norm.path });
+      if (fileJson.binary) {
+        return bytesResponse(method, requestId, grant.baseSha, fileJson.blobSha, fileJson.bytes, fileJson.bytes.byteLength);
+      }
       return maybeHead(method, jsonResponse(fileJson, { requestId, untrustedContent: true }).response);
     }
 
@@ -368,6 +369,16 @@ export async function handleDataPlane({
     }
     return errorResponse({ status: 502, code: ERROR_CODES.UPSTREAM_ERROR, message: 'Upstream repository error.', requestId });
   }
+}
+
+function bytesResponse(method, requestId, baseSha, blobSha, body, sizeBytes) {
+  const headers = baseSecurityHeaders(requestId, { untrustedContent: true });
+  headers.set('Content-Type', 'application/octet-stream');
+  headers.set('Content-Disposition', 'attachment');
+  headers.set('X-RORG-Base-SHA', baseSha);
+  headers.set('X-RORG-Blob-SHA', blobSha);
+  if (sizeBytes !== null) headers.set('Content-Length', String(sizeBytes));
+  return new Response(method === 'HEAD' ? null : body, { status: 200, headers });
 }
 
 function maybeHead(method, response) {

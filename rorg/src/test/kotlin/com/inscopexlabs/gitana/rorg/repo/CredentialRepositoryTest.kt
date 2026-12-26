@@ -400,4 +400,32 @@ class CredentialRepositoryTest {
         assertNull(store.readSecret(first.id))
         assertEquals("cf-new-token", store.readSecret(replaced.newMetadata.id))
     }
+
+    @Test
+    fun `transient revalidation failures leave the credential unchanged`() = runTest {
+        val store = InMemoryCredentialStore()
+        val ghProbe = FakeGitHubProbe(validGitHubResult())
+        val repo = CredentialRepository(
+            store,
+            ghProbe,
+            FakeCloudflareProbe(ValidationResult.Valid(ProbeStatus.PASSED)),
+            clock = { baseTime },
+        )
+        val stored = (repo.saveGitHubPat(validPat1, "owner/repo")
+            as CredentialRepository.SaveOutcome.Stored).metadata
+
+        listOf(
+            ValidationResult.RemoteError(RemoteErrorKind.NETWORK),
+            ValidationResult.RemoteError(RemoteErrorKind.RATE_LIMITED, 429),
+            ValidationResult.RemoteError(RemoteErrorKind.UNEXPECTED, 503),
+        ).forEach { failure ->
+            ghProbe.result = failure
+            assertEquals(failure, repo.revalidate(stored.id))
+            assertEquals(stored, store.getMetadata(stored.id))
+        }
+
+        ghProbe.result = ValidationResult.RemoteError(RemoteErrorKind.UNAUTHORIZED, 401)
+        repo.revalidate(stored.id)
+        assertEquals(CredentialStatus.INVALID, store.getMetadata(stored.id)!!.status)
+    }
 }
