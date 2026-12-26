@@ -25,7 +25,7 @@ Deficiencies, ambiguities, severity, implications and resolution status for the 
 | RIR-009 | Gateway holds PATs before grants exist | High | Risk | Open |
 | RIR-010 | Phase 7 needs retrieval methods defined in Phase 8 | Medium | Ambiguity | Accepted |
 | RIR-011 | Minimum Cloudflare token and meaning of "revoke" undefined | Medium | Gap | Accepted |
-| RIR-012 | Dependency map in §4 has lost its layout | Low | Defect | Open |
+| RIR-012 | Dependency map in §4 has lost its layout | Low | Defect | Closed |
 | RIR-013 | Anonymous GitHub rate limit may block public-repository access | Medium | Risk | Open |
 
 ## Entries
@@ -150,6 +150,8 @@ The §4 diagram reads as a flat list. A formatting correction is permitted by th
 
 **Update 2026-12-25 (Phase 1 closeout):** Restored §4 diagram is present in `rorg-v1.md` v1.0.0; kept `Open` until PR merge reference is recorded.
 
+**Closed 2026-12-25:** merged in [#158](https://github.com/inscope-xlabs/gitana/pull/158).
+
 ### RIR-013: Anonymous GitHub rate limit
 
 The plan reads public repositories without authentication. GitHub limits unauthenticated REST requests to [60 per hour per IP address](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). Workers send requests from shared addresses, so the allowance may be used up by other traffic.
@@ -169,3 +171,4 @@ The plan reads public repositories without authentication. GitHub limits unauthe
 | 2026-12-25 | Owner accepted RIR-001 and 002; chose directions for RIR-006, 011 and 012; updated RIR-005, 007 and 008. |
 | 2026-12-25 | Added RIR-013; updated RIR-006 after review of the Phase 1 drafts. |
 | 2026-12-25 | Phase 1 closeout: marked contract-only items RIR-005, RIR-007, RIR-010 and RIR-011 `Accepted` (PR refs pending). Updated RIR-003, RIR-004 and RIR-012. High-severity RIR-006 and RIR-009, plus RIR-003, RIR-004, RIR-008, RIR-012 and RIR-013, remain `Open`. |
+| 2026-12-25 | Closed RIR-012 (#158 merged). |

@@ -15,8 +15,8 @@ The only place where status is recorded for the RORG implementation plan. Work i
 | Phase | Title | Status | Evidence |
 |---|---|---|---|
 | 1 | Architecture and Contract Definition | Done | Owner accepted 2026-12-25; P1.1–P1.5 v1.0.0 baselines (PR ref pending) |
-| 2 | GitHub Credential Vault | In review | `:rorg` implemented; 41 JVM unit tests passing (`./gradlew :rorg:testDebugUnitTest`), awaiting owner review & PR merge (`RIR-006` stays Open) |
-| 3 | RORG Gateway Core | In review | `modules/rorg/gateway/` implemented; 9/9 test cases passing (`node --test`), awaiting owner review, PR merge, and live Cloudflare deployment checks (`RIR-006`/`008`/`009`/`013` remain Open) |
+| 2 | GitHub Credential Vault | Done | Owner closed out 2026-12-25; [#160](https://github.com/inscope-xlabs/gitana/pull/160); `:rorg:testDebugUnitTest` passed in [CI run 51872108453](https://github.com/inscope-xlabs/gitana/actions/runs/51872108453). See M1 limits below |
+| 3 | RORG Gateway Core | Done | Owner closed out 2026-12-25; [#160](https://github.com/inscope-xlabs/gitana/pull/160); 12/12 gateway tests passed in [CI run 51872108547](https://github.com/inscope-xlabs/gitana/actions/runs/51872108547). See M1 limits below |
 | 4 | RORG Installation Module | Not started | — |
 | 5 | Credential Provisioning and Gateway Registration | Not started | — |
 | 6 | Task-Scoped Authorization | Not started | — |
@@ -24,37 +24,49 @@ The only place where status is recorded for the RORG implementation plan. Work i
 | 8 | Agent Access and Delivery Mechanisms | Not started | — |
 | 9 | Security, Integration and Release Validation | Not started | — |
 
+## M1 limits (Phases 1–3)
+
+M1 is closed. These were **not** verified or delivered, and carry forward:
+
+| Limit | Effect | Tracked by |
+|---|---|---|
+| Read-only scope of a PAT cannot be shown; write probes not run with real tokens | The gateway's default verifier refuses every PAT, so a real deployment cannot yet read private repositories. Private reads are tested only with a test verifier and mocked GitHub. The Phase 2 criterion on insufficiently scoped tokens is only partly met | RIR-006 |
+| No live Cloudflare deployment | Worker, D1 adapter, migrations and free-tier limits are untested in Cloudflare | RIR-008, RIR-009, RIR-013; Gate A |
+| No on-device test | Keystore storage, StrongBox fallback and the vault screen are untested on a device | Gate B |
+| Android holds tokens as `String` while in use | P1.3 §2.2 buffer clearing is only partly met | Gate C |
+| Snapshots | Deferred; `/v1/repo/snapshot` returns `501` | D-RORG-03 |
+
 ## Phases
 
 ### Phase 1 — Architecture and Contract Definition
 
 | ID | Deliverable | Status | Pull request | Evidence |
 |---|---|---|---|---|
-| P1.1 | RORG Architecture Specification v1 | Done | — (PR ref pending) | Owner accepted 2026-12-25; [`rorg-architecture-v1.md`](rorg-architecture-v1.md) v1.0.0 |
-| P1.2 | RORG API Contract v1 | Done | — (PR ref pending) | Owner accepted 2026-12-25; [`rorg-api-contract-v1.md`](rorg-api-contract-v1.md) v1.0.0 |
-| P1.3 | RORG Credential and Authorization Model v1 | Done | — (PR ref pending) | Owner accepted 2026-12-25; [`rorg-credential-and-authorization-model-v1.md`](rorg-credential-and-authorization-model-v1.md) v1.0.0 |
-| P1.4 | RORG Installation and Provisioning Contract v1 | Done | — (PR ref pending) | Owner accepted 2026-12-25; [`rorg-installation-and-provisioning-contract-v1.md`](rorg-installation-and-provisioning-contract-v1.md) v1.0.0 |
-| P1.5 | Threat Model and Trust Boundary Specification | Done | — (PR ref pending) | Owner accepted 2026-12-25; [`rorg-threat-model-v1.md`](rorg-threat-model-v1.md) v1.0.0 |
+| P1.1 | RORG Architecture Specification v1 | Done | `b816599`, `6a261bb` (direct to `main`) | Owner accepted 2026-12-25; [`rorg-architecture-v1.md`](rorg-architecture-v1.md) v1.0.0 |
+| P1.2 | RORG API Contract v1 | Done | `b816599`, `6a261bb` (direct to `main`), [#159](https://github.com/inscope-xlabs/gitana/pull/159) | Owner accepted 2026-12-25; [`rorg-api-contract-v1.md`](rorg-api-contract-v1.md) v1.0.0 |
+| P1.3 | RORG Credential and Authorization Model v1 | Done | `b816599`, `6a261bb` (direct to `main`) | Owner accepted 2026-12-25; [`rorg-credential-and-authorization-model-v1.md`](rorg-credential-and-authorization-model-v1.md) v1.0.0 |
+| P1.4 | RORG Installation and Provisioning Contract v1 | Done | `b816599`, `6a261bb` (direct to `main`) | Owner accepted 2026-12-25; [`rorg-installation-and-provisioning-contract-v1.md`](rorg-installation-and-provisioning-contract-v1.md) v1.0.0 |
+| P1.5 | Threat Model and Trust Boundary Specification | Done | `b816599`, `6a261bb` (direct to `main`) | Owner accepted 2026-12-25; [`rorg-threat-model-v1.md`](rorg-threat-model-v1.md) v1.0.0 |
 
 ### Phase 2 — GitHub Credential Vault
 
 | ID | Deliverable | Status | Pull request | Evidence |
 |---|---|---|---|---|
-| P2.1 | GitHub Credential Vault component | In review | — (PR ref pending) | `CredentialRepository`, `CredentialVaultViewModel`, `CredentialVaultScreen`, `RorgVaultEntry` (unwired in `BridgeNavHost.kt` until integration) |
-| P2.2 | Credential data model and repository association | In review | — (PR ref pending) | `CanonicalRepoId`, `CredentialMetadata`, `ValidationResult`, `TransferGateDecision`, `CredentialSelectionResult`; verified by `CanonicalRepoIdTest` |
-| P2.3 | PAT validation service | In review | — (PR ref pending) | `PatFormatValidator`, `GitHubRemoteProbe`, `CloudflareRemoteProbe`, `WriteProbeEvaluator` (candidate P1.3 §4.2 probes not auto-run); verified by `PatFormatValidatorTest`, `GitHubRemoteProbeTest`, `WriteProbeEvaluatorTest` |
-| P2.4 | Secure storage implementation | In review | — (PR ref pending) | `CredentialStore` (Android Keystore AES-256-GCM + `noBackupFilesDir/rorg_vault` + P1.3 §2.2 AAD + immutable `canonicalRepoId` + atomic rotation) and `CredentialIndexCodec`; verified by `CredentialIndexCodecTest` (on-device Keystore test pending) |
-| P2.5 | Credential lifecycle tests | In review | — (PR ref pending) | `./gradlew :rorg:testDebugUnitTest` (41 tests passing): `CanonicalRepoIdTest`, `CredentialIndexCodecTest`, `PatFormatValidatorTest`, `GitHubRemoteProbeTest`, `WriteProbeEvaluatorTest`, `CredentialRepositoryTest` |
+| P2.1 | GitHub Credential Vault component | Done | [#160](https://github.com/inscope-xlabs/gitana/pull/160) (code first committed in `8efd3bb`) | `CredentialRepository`, `CredentialVaultViewModel`, `CredentialVaultScreen`, `RorgVaultEntry`; opened from Setup in `BridgeNavHost.kt`. Owner closed out 2026-12-25; [CI run 51872108453](https://github.com/inscope-xlabs/gitana/actions/runs/51872108453) |
+| P2.2 | Credential data model and repository association | Done | [#160](https://github.com/inscope-xlabs/gitana/pull/160) (code first committed in `8efd3bb`) | `CanonicalRepoId`, `CredentialMetadata`, `ValidationResult`, `TransferGateDecision`, `CredentialSelectionResult`; verified by `CanonicalRepoIdTest`. Owner closed out 2026-12-25; [CI run 51872108453](https://github.com/inscope-xlabs/gitana/actions/runs/51872108453) |
+| P2.3 | PAT validation service | Done | [#160](https://github.com/inscope-xlabs/gitana/pull/160) (code first committed in `8efd3bb`) | `PatFormatValidator`, `GitHubRemoteProbe`, `CloudflareRemoteProbe`, `WriteProbeEvaluator` (candidate P1.3 §4.2 probes not auto-run); verified by `PatFormatValidatorTest`, `GitHubRemoteProbeTest`, `WriteProbeEvaluatorTest`. Owner closed out 2026-12-25; [CI run 51872108453](https://github.com/inscope-xlabs/gitana/actions/runs/51872108453) |
+| P2.4 | Secure storage implementation | Done | [#160](https://github.com/inscope-xlabs/gitana/pull/160) (code first committed in `8efd3bb`) | `CredentialStore` (Android Keystore AES-256-GCM + `noBackupFilesDir/rorg_vault` + P1.3 §2.2 AAD + immutable `canonicalRepoId` + atomic rotation) and `CredentialIndexCodec`; verified by `CredentialIndexCodecTest` (on-device Keystore test pending). Owner closed out 2026-12-25; [CI run 51872108453](https://github.com/inscope-xlabs/gitana/actions/runs/51872108453) |
+| P2.5 | Credential lifecycle tests | Done | [#160](https://github.com/inscope-xlabs/gitana/pull/160) (code first committed in `8efd3bb`) | `./gradlew :rorg:testDebugUnitTest` (42 tests; task passed): `CanonicalRepoIdTest`, `CredentialIndexCodecTest`, `PatFormatValidatorTest`, `GitHubRemoteProbeTest`, `WriteProbeEvaluatorTest`, `CredentialRepositoryTest`. Owner closed out 2026-12-25; [CI run 51872108453](https://github.com/inscope-xlabs/gitana/actions/runs/51872108453) |
 
 ### Phase 3 — RORG Gateway Core
 
 | ID | Deliverable | Status | Pull request | Evidence |
 |---|---|---|---|---|
-| P3.1 | RORG Gateway v1 | In review | — (PR ref pending) | `modules/rorg/gateway/src/{gateway,control-plane,data-plane,crypto,validation,response,types}.mjs` (hosting-independent router, P1.2/P1.3 aligned, `501 SNAPSHOT_DEFERRED`, default-deny `RIR-009`) |
-| P3.2 | GitHub repository provider adapter | In review | — (PR ref pending) | `modules/rorg/gateway/src/github-adapter.mjs` (GET-only P1.2 §7 allowlist, 10 s timeout, anonymous public reads, streamed raw downloads with `X-RORG-Blob-SHA`) |
-| P3.3 | Cloudflare deployment package | In review | — (PR ref pending) | `modules/rorg/gateway/src/worker.mjs`, `src/adapters/cloudflare-d1-store.mjs`, `migrations/0001_init.sql`, `wrangler.toml` (free-tier D1 + Worker Secret bindings; live deploy pending) |
-| P3.4 | Gateway configuration specification | In review | — (PR ref pending) | `modules/rorg/gateway/README.md` |
-| P3.5 | Automated API and security tests | In review | — (PR ref pending) | `modules/rorg/gateway/test/gateway.test.mjs` — 9/9 passing via `node --test modules/rorg/gateway/test/gateway.test.mjs` |
+| P3.1 | RORG Gateway v1 | Done | [#160](https://github.com/inscope-xlabs/gitana/pull/160) (code first committed in `8efd3bb`) | `modules/rorg/gateway/src/{gateway,control-plane,data-plane,crypto,validation,response,types}.mjs` (hosting-independent router, P1.2/P1.3 aligned, `501 SNAPSHOT_DEFERRED`, default-deny `RIR-009`). Owner closed out 2026-12-25; [CI run 51872108547](https://github.com/inscope-xlabs/gitana/actions/runs/51872108547) |
+| P3.2 | GitHub repository provider adapter | Done | [#160](https://github.com/inscope-xlabs/gitana/pull/160) (code first committed in `8efd3bb`) | `modules/rorg/gateway/src/github-adapter.mjs` (GET-only P1.2 §7 allowlist, 10 s timeout, anonymous public reads, streamed raw downloads with `X-RORG-Blob-SHA`). Owner closed out 2026-12-25; [CI run 51872108547](https://github.com/inscope-xlabs/gitana/actions/runs/51872108547) |
+| P3.3 | Cloudflare deployment package | Done | [#160](https://github.com/inscope-xlabs/gitana/pull/160) (code first committed in `8efd3bb`) | `modules/rorg/gateway/src/worker.mjs`, `src/adapters/cloudflare-d1-store.mjs`, `migrations/0001_init.sql`, `wrangler.toml` (free-tier D1 + Worker Secret bindings; live deploy pending). Owner closed out 2026-12-25; [CI run 51872108547](https://github.com/inscope-xlabs/gitana/actions/runs/51872108547) |
+| P3.4 | Gateway configuration specification | Done | [#160](https://github.com/inscope-xlabs/gitana/pull/160) (code first committed in `8efd3bb`) | `modules/rorg/gateway/README.md`. Owner closed out 2026-12-25; [CI run 51872108547](https://github.com/inscope-xlabs/gitana/actions/runs/51872108547) |
+| P3.5 | Automated API and security tests | Done | [#160](https://github.com/inscope-xlabs/gitana/pull/160) (code first committed in `8efd3bb`) | `modules/rorg/gateway/test/gateway.test.mjs` — 12/12 passing via `node --test modules/rorg/gateway/test/gateway.test.mjs`. Owner closed out 2026-12-25; [CI run 51872108547](https://github.com/inscope-xlabs/gitana/actions/runs/51872108547) |
 
 ### Phase 4 — RORG Installation Module
 
@@ -132,3 +144,4 @@ The only place where status is recorded for the RORG implementation plan. Work i
 | 2026-12-25 | Owner closed out Phase 1. P1.1–P1.5 promoted to v1.0.0 and marked `Done` (PR refs pending; no implementation/test evidence claimed). Phases 2 and 3 are unblocked under D-RORG-01 (A); live PAT transfer stays blocked until RIR-006 closes. |
 | 2026-12-25 | Executed Phase 2 in `:rorg` (`P2.1`–`P2.5` marked `In review`, PR refs pending). 41/41 JVM unit tests pass via `./gradlew :rorg:testDebugUnitTest`; full build verified via `compile_applet`. `RIR-006` remains `Open` and live PAT transfer stays fail-closed. |
 | 2026-12-25 | Executed Phase 3 in `modules/rorg/gateway/` (`P3.1`–`P3.5` marked `In review`, PR refs pending). Zero-dependency Web-Standard Cloudflare Workers package + D1 schema + GitHub GET-only adapter + automated test suite passing via `node --test`. `RIR-006`, `RIR-008`, `RIR-009` (live provisioned integration test), and `RIR-013` remain `Open`. |
+| 2026-12-25 | Owner instructed close-out of M1. A review of `8efd3bb` (committed straight to `main`) found defects, fixed in #160. Phases 2 and 3 (`P2.1`–`P3.5`) marked `Done` with the limits listed above; Phase 1 commit references filled in. |
