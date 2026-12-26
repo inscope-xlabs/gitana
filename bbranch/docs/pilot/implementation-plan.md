@@ -13,8 +13,8 @@ Status is tracked only in the [completion register](plan-completion-register.md)
 
 - **Paths:** `bb:` means `bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/`. Tests mirror it under
   `bbranch/src/test/kotlin/`. Paths marked *(new)* are proposals.
-- **Coding Standards:** S1 = Standard 1 (stages 1 to 3), S2 = Standard 2 (stages 4 and 5). One stage per pass. New
-  files start at Standard 1. Persistence, journal, transition and recovery code reaches S2 before Phase 7.
+- **Coding Standards:** S1 = Standard 1 (stages 1 to 3), S2 = Standard 2 (stages 4 and 5). Complete all stages of the
+  target standard unless the instruction is scoped or a required stop applies. New files start at Standard 1. Persistence, journal, transition and recovery code reaches S2 before Phase 7.
 - **One work package, one pull request.** Each leaves the app buildable and existing flows usable.
 - **Done** means: exit check met, tests green in CI, registers updated, owner review where stated.
 - Where an addendum is `Proposed`, the work package says so. It must be decided before that package starts.
@@ -41,7 +41,7 @@ P1 depends only on authorisation and can run while P0 is in progress.
 
 ## 4. Phase 1: contain current hazards
 
-No new dependency. No schema change. Standard: keep each touched file at its current standard or advance one stage.
+No new dependency. No schema change. Standard: complete all stages of each touched file's current standard; never regress.
 
 ### P1.1 Explicit repository per operation (PIR-005, PIR-006)
 
@@ -174,7 +174,8 @@ Replace `<ID>` and give this to the implementing agent:
 Execute work package <ID> of the Build Branch unified pilot in inscope-xlabs/gitana.
 First read bbranch/docs/pilot/AGENTS.md and follow it. Confirm that <ID> is Authorised in
 plan-completion-register.md and that its dependencies and decisions are complete; if not, stop and say why.
-Implement only <ID> as described in implementation-plan.md, to the stated Coding Standards stage.
+Implement only <ID> as described in implementation-plan.md, completing all stages of the stated Coding Standard
+unless this instruction is scoped or a required stop applies.
 Add the listed tests. Update the registers in the same pull request. Report what you ran, what you
 could not run, and what remains.
 ```
