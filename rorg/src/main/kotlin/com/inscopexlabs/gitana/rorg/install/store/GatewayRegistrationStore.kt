@@ -1,0 +1,338 @@
+package com.inscopexlabs.gitana.rorg.install.store
+
+import android.content.Context
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
+import com.inscopexlabs.gitana.rorg.install.model.GatewayRegistration
+import com.inscopexlabs.gitana.rorg.install.model.InstallationAttempt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
+import java.security.KeyStore
+import java.security.ProviderException
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Android Keystore-backed encrypted store for RORG gateway registrations,
+ * resumable installation attempts, and isolated per-gateway HMAC control keys.
+ *
+ * Uses a dedicated Keystore alias (`rorg_gateway_store_master`) and directory
+ * (`noBackupFilesDir/rorg_gateways`) completely isolated from the Phase 2
+ * Credential Vault (`rorg_vault`). Never persists `kek_v1` or `bootstrapToken`.
+ */
+open class GatewayRegistrationStore private constructor(
+    private val appContext: Context?,
+    @Suppress("UNUSED_PARAMETER") testFake: Boolean,
+) {
+    constructor(context: Context) : this(context.applicationContext, false)
+
+    /** Subclass constructor for pure-JVM unit-test fakes that do not touch Android storage. */
+    protected constructor() : this(null, true)
+
+    private companion object {
+        const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        const val KEY_ALIAS = "rorg_gateway_store_master"
+        const val KEY_SIZE_BITS = 256
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val IV_LENGTH_BYTES = 12
+        const val TAG_LENGTH_BITS = 128
+        const val BLOB_SUFFIX = ".bin"
+        val MAGIC = byteArrayOf(0x52, 0x47, 0x57, 0x31) // "RGW1"
+        val SAFE_ALIAS_REGEX = Regex("[A-Za-z0-9._-]+")
+    }
+
+    private val ioLock = Any()
+
+    private val storeDir: File by lazy {
+        val ctx = checkNotNull(appContext) {
+            "GatewayRegistrationStore was constructed without a Context; override methods in fakes."
+        }
+        val dir = File(ctx.noBackupFilesDir, GatewayRegistrationCodec.STORE_DIR)
+        if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory) {
+            throw IOException("RORG gateway store directory could not be created.")
+        }
+        dir.setReadable(true, true)
+        dir.setWritable(true, true)
+        dir.setExecutable(true, true)
+        dir
+    }
+
+    open suspend fun listRegistrations(): List<GatewayRegistration> = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            loadRegistrationsLocked().sortedByDescending { it.registeredAtEpochMs }
+        }
+    }
+
+    open suspend fun getRegistration(gatewayId: String): GatewayRegistration? =
+        withContext(Dispatchers.IO) {
+            synchronized(ioLock) {
+                loadRegistrationsLocked().firstOrNull { it.gatewayId == gatewayId }
+            }
+        }
+
+    open suspend fun saveRegistration(registration: GatewayRegistration): GatewayRegistration =
+        withContext(Dispatchers.IO) {
+            synchronized(ioLock) {
+                val list = loadRegistrationsLocked().toMutableList()
+                list.removeAll { it.gatewayId == registration.gatewayId }
+                list.add(registration)
+                writeEncryptedLocked(
+                    alias = GatewayRegistrationCodec.ALIAS_REGISTRATIONS,
+                    plaintext = GatewayRegistrationCodec.encodeRegistrations(list)
+                        .toByteArray(StandardCharsets.UTF_8),
+                    aad = GatewayRegistrationCodec.aadForRegistrations(),
+                )
+                registration
+            }
+        }
+
+    open suspend fun deleteRegistration(gatewayId: String): Boolean = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            val list = loadRegistrationsLocked().toMutableList()
+            val existing = list.firstOrNull { it.gatewayId == gatewayId }
+            val removed = list.removeAll { it.gatewayId == gatewayId }
+            if (existing != null) {
+                deleteBlobLocked(controlKeyAlias(existing.gatewayId, existing.controlKeyId))
+            }
+            writeEncryptedLocked(
+                alias = GatewayRegistrationCodec.ALIAS_REGISTRATIONS,
+                plaintext = GatewayRegistrationCodec.encodeRegistrations(list)
+                    .toByteArray(StandardCharsets.UTF_8),
+                aad = GatewayRegistrationCodec.aadForRegistrations(),
+            )
+            removed
+        }
+    }
+
+    open suspend fun saveAttempt(attempt: InstallationAttempt): InstallationAttempt =
+        withContext(Dispatchers.IO) {
+            synchronized(ioLock) {
+                val list = loadAttemptsLocked().toMutableList()
+                list.removeAll { it.installationAttemptId == attempt.installationAttemptId }
+                list.add(attempt)
+                writeEncryptedLocked(
+                    alias = GatewayRegistrationCodec.ALIAS_ATTEMPTS,
+                    plaintext = GatewayRegistrationCodec.encodeAttempts(list)
+                        .toByteArray(StandardCharsets.UTF_8),
+                    aad = GatewayRegistrationCodec.aadForAttempts(),
+                )
+                attempt
+            }
+        }
+
+    open suspend fun listAttempts(): List<InstallationAttempt> = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            loadAttemptsLocked().sortedByDescending { it.updatedAtEpochMs }
+        }
+    }
+
+    open suspend fun getAttempt(attemptId: String): InstallationAttempt? =
+        withContext(Dispatchers.IO) {
+            synchronized(ioLock) {
+                loadAttemptsLocked().firstOrNull { it.installationAttemptId == attemptId }
+            }
+        }
+
+    open suspend fun deleteAttempt(attemptId: String): Boolean = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            val list = loadAttemptsLocked().toMutableList()
+            val removed = list.removeAll { it.installationAttemptId == attemptId }
+            writeEncryptedLocked(
+                alias = GatewayRegistrationCodec.ALIAS_ATTEMPTS,
+                plaintext = GatewayRegistrationCodec.encodeAttempts(list)
+                    .toByteArray(StandardCharsets.UTF_8),
+                aad = GatewayRegistrationCodec.aadForAttempts(),
+            )
+            removed
+        }
+    }
+
+    /** Persists a gateway's 256-bit HMAC control key under AAD binding `gatewayId|controlKeyId`. */
+    open suspend fun saveControlKey(
+        gatewayId: String,
+        controlKeyId: String,
+        controlKeyBytes: ByteArray,
+    ) = withContext(Dispatchers.IO) {
+        require(controlKeyBytes.size == 32) { "Control key must be exactly 256 bits (32 bytes)." }
+        synchronized(ioLock) {
+            writeEncryptedLocked(
+                alias = controlKeyAlias(gatewayId, controlKeyId),
+                plaintext = controlKeyBytes.copyOf(),
+                aad = GatewayRegistrationCodec.aadForControlKey(gatewayId, controlKeyId),
+            )
+        }
+    }
+
+    /** Returns a copy of the decrypted HMAC control key bytes. Callers should zero it after use. */
+    open suspend fun readControlKey(
+        gatewayId: String,
+        controlKeyId: String,
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            readEncryptedLocked(
+                alias = controlKeyAlias(gatewayId, controlKeyId),
+                aad = GatewayRegistrationCodec.aadForControlKey(gatewayId, controlKeyId),
+            )
+        }
+    }
+
+    open suspend fun deleteControlKey(gatewayId: String, controlKeyId: String) =
+        withContext(Dispatchers.IO) {
+            synchronized(ioLock) {
+                deleteBlobLocked(controlKeyAlias(gatewayId, controlKeyId))
+            }
+        }
+
+    private fun loadRegistrationsLocked(): List<GatewayRegistration> {
+        val raw = readEncryptedLocked(
+            alias = GatewayRegistrationCodec.ALIAS_REGISTRATIONS,
+            aad = GatewayRegistrationCodec.aadForRegistrations(),
+        ) ?: return emptyList()
+        return try {
+            GatewayRegistrationCodec.decodeRegistrations(String(raw, StandardCharsets.UTF_8))
+        } finally {
+            raw.fill(0)
+        }
+    }
+
+    private fun loadAttemptsLocked(): List<InstallationAttempt> {
+        val raw = readEncryptedLocked(
+            alias = GatewayRegistrationCodec.ALIAS_ATTEMPTS,
+            aad = GatewayRegistrationCodec.aadForAttempts(),
+        ) ?: return emptyList()
+        return try {
+            GatewayRegistrationCodec.decodeAttempts(String(raw, StandardCharsets.UTF_8))
+        } finally {
+            raw.fill(0)
+        }
+    }
+
+    private fun controlKeyAlias(gatewayId: String, controlKeyId: String): String {
+        val alias = "${GatewayRegistrationCodec.ALIAS_CONTROL_KEY_PREFIX}${gatewayId}_$controlKeyId"
+        require(SAFE_ALIAS_REGEX.matches(alias)) {
+            "Gateway or control key identifier contains unsupported characters."
+        }
+        return alias
+    }
+
+    private fun blobFile(alias: String): File = File(storeDir, alias + BLOB_SUFFIX)
+
+    private fun deleteBlobLocked(alias: String) {
+        val target = blobFile(alias)
+        if (target.exists()) target.delete()
+    }
+
+    private fun writeEncryptedLocked(alias: String, plaintext: ByteArray, aad: ByteArray) {
+        val key = getOrCreateMasterKey()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        val iv: ByteArray
+        val ciphertext = try {
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            cipher.updateAAD(aad)
+            iv = cipher.iv ?: throw IOException("Cipher returned no IV.")
+            if (iv.size != IV_LENGTH_BYTES) {
+                throw IOException("Cipher returned an unexpected IV length.")
+            }
+            cipher.doFinal(plaintext)
+        } finally {
+            plaintext.fill(0)
+        }
+
+        val blob = MAGIC + iv + ciphertext
+        val target = blobFile(alias)
+        val temp = File(storeDir, target.name + ".tmp")
+        try {
+            temp.writeBytes(blob)
+            temp.setReadable(true, true)
+            temp.setWritable(true, true)
+            if (!temp.renameTo(target)) {
+                target.delete()
+                if (!temp.renameTo(target)) {
+                    throw IOException("Could not finalize encrypted gateway store write.")
+                }
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+            blob.fill(0)
+        }
+    }
+
+    private fun readEncryptedLocked(alias: String, aad: ByteArray): ByteArray? {
+        val target = blobFile(alias)
+        if (!target.isFile) return null
+        val blob = try {
+            target.readBytes()
+        } catch (_: IOException) {
+            target.delete()
+            return null
+        }
+        if (blob.size <= MAGIC.size + IV_LENGTH_BYTES ||
+            !blob.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)
+        ) {
+            target.delete()
+            return null
+        }
+        val iv = blob.copyOfRange(MAGIC.size, MAGIC.size + IV_LENGTH_BYTES)
+        val ciphertext = blob.copyOfRange(MAGIC.size + IV_LENGTH_BYTES, blob.size)
+        return try {
+            val key = getOrCreateMasterKey()
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_LENGTH_BITS, iv))
+            cipher.updateAAD(aad)
+            cipher.doFinal(ciphertext)
+        } catch (_: GeneralSecurityException) {
+            // Fail closed: remove tampered or unauthenticated ciphertext.
+            target.delete()
+            null
+        } catch (_: ProviderException) {
+            null
+        } finally {
+            blob.fill(0)
+        }
+    }
+
+    private fun getOrCreateMasterKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        if (keyStore.containsAlias(KEY_ALIAS)) {
+            throw IOException("RORG gateway Keystore key exists but cannot be accessed.")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                return generateMasterKey(strongBox = true)
+            } catch (_: StrongBoxUnavailableException) {
+                // Fall through to TEE-backed key.
+            }
+        }
+        return generateMasterKey(strongBox = false)
+    }
+
+    private fun generateMasterKey(strongBox: Boolean): SecretKey {
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(KEY_SIZE_BITS)
+                .setRandomizedEncryptionRequired(true)
+                .apply {
+                    if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        setIsStrongBoxBacked(true)
+                    }
+                }
+                .build(),
+        )
+        return generator.generateKey()
+    }
+}

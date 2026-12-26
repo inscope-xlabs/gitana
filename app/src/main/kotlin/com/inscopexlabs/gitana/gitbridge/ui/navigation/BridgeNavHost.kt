@@ -72,6 +72,7 @@ import com.inscopexlabs.gitana.gitbridge.ui.setup.SetupViewModel
 import com.inscopexlabs.gitana.gitbridge.ui.status.ServiceControl
 import com.inscopexlabs.gitana.gitbridge.ui.status.StatusScreen
 import com.inscopexlabs.gitana.gitbridge.ui.status.StatusViewModel
+import com.inscopexlabs.gitana.rorg.RorgInstallEntry
 import com.inscopexlabs.gitana.rorg.RorgVaultEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -90,6 +91,7 @@ private enum class BridgeDestination {
     BBRANCH_TASK_LEDGER,
     BBRANCH_OPERATOR,
     RORG_VAULT,
+    RORG_INSTALL,
 }
 
 /**
@@ -194,7 +196,8 @@ fun BridgeNavHost(
             BridgeDestination.BBRANCH_OPERATOR -> {
                 destination = BridgeDestination.BBRANCH
             }
-            BridgeDestination.RORG_VAULT -> {
+            BridgeDestination.RORG_VAULT,
+            BridgeDestination.RORG_INSTALL -> {
                 destination = BridgeDestination.SETUP
             }
             else -> {
@@ -265,7 +268,8 @@ fun BridgeNavHost(
                 )
                 NavigationBarItem(
                     selected = destination == BridgeDestination.SETUP ||
-                        destination == BridgeDestination.RORG_VAULT,
+                        destination == BridgeDestination.RORG_VAULT ||
+                        destination == BridgeDestination.RORG_INSTALL,
                     onClick = { destination = BridgeDestination.SETUP },
                     icon = {
                         Icon(
@@ -338,6 +342,17 @@ fun BridgeNavHost(
                     ) {
                         Text(stringResource(R.string.setup_open_rorg_vault))
                     }
+                    OutlinedButton(
+                        onClick = { destination = BridgeDestination.RORG_INSTALL },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 8.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("open_rorg_install_button"),
+                    ) {
+                        Text(stringResource(R.string.setup_open_rorg_install))
+                    }
                     Box(modifier = Modifier.weight(1f)) {
                         SetupScreen(
                             viewModel = setupViewModel,
@@ -348,6 +363,11 @@ fun BridgeNavHost(
                 // The app Scaffold has already applied these insets.
                 BridgeDestination.RORG_VAULT -> Box(Modifier.consumeWindowInsets(innerPadding)) {
                     RorgVaultEntry()
+                }
+                BridgeDestination.RORG_INSTALL -> Box(Modifier.consumeWindowInsets(innerPadding)) {
+                    RorgInstallEntry(
+                        onOpenVault = { destination = BridgeDestination.RORG_VAULT },
+                    )
                 }
                 BridgeDestination.BBRANCH -> {
                     val buildBranchViewModel: BuildBranchViewModel = viewModel(

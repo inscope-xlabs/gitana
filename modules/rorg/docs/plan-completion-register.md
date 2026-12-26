@@ -17,7 +17,7 @@ The only place where status is recorded for the RORG implementation plan. Work i
 | 1 | Architecture and Contract Definition | Done | Owner accepted 2026-12-25; P1.1–P1.5 v1.0.0 baselines (PR ref pending) |
 | 2 | GitHub Credential Vault | Done | Owner closed out 2026-12-25; [#160](https://github.com/inscope-xlabs/gitana/pull/160); `:rorg:testDebugUnitTest` passed in [CI run 51872108453](https://github.com/inscope-xlabs/gitana/actions/runs/51872108453). See M1 limits below |
 | 3 | RORG Gateway Core | Done | Owner closed out 2026-12-25; [#160](https://github.com/inscope-xlabs/gitana/pull/160); 12/12 gateway tests passed in [CI run 51872108547](https://github.com/inscope-xlabs/gitana/actions/runs/51872108547). See M1 limits below |
-| 4 | RORG Installation Module | Not started | — |
+| 4 | RORG Installation Module | In review | Implemented in `:rorg` (`RorgInstallEntry`, `InstallationOrchestrator`, `CloudflareDeploymentClient`, `GatewayBootstrapClient`, `GatewayRegistrationStore`, `RorgInstallScreen`, generated Worker bundle assets) and wired into Setup in `BridgeNavHost.kt`. `:rorg:testDebugUnitTest` passed (63/63 tests; 21 new Phase 4 tests) and `compile_applet` succeeded. PR ref pending; live CF deploy & on-device Keystore test pending |
 | 5 | Credential Provisioning and Gateway Registration | Not started | — |
 | 6 | Task-Scoped Authorization | Not started | — |
 | 7 | Build Branch and GitBridge Integration | Not started | — |
@@ -72,11 +72,11 @@ M1 is closed. These were **not** verified or delivered, and carry forward:
 
 | ID | Deliverable | Status | Pull request | Evidence |
 |---|---|---|---|---|
-| P4.1 | RORG Installation Android module | Not started | — | — |
-| P4.2 | Hosting account connection flow | Not started | — | — |
-| P4.3 | Deployment orchestration | Not started | — | — |
-| P4.4 | Installation configuration model | Not started | — | — |
-| P4.5 | Installation status and validation screens | Not started | — | — |
+| P4.1 | RORG Installation Android module | In review | Pending | `:rorg` (`com.inscopexlabs.gitana.rorg.install.*`), `RorgInstallEntry`, wired under Setup (`BridgeDestination.RORG_INSTALL`) in `BridgeNavHost.kt`; `syncRorgGatewayAssets` packages `modules/rorg/gateway/` ES modules + `0001_init.sql` (no `memory-store.mjs` or `test/`). `compile_applet` succeeded |
+| P4.2 | Hosting account connection flow | In review | Pending | `CloudflareDeploymentClient` (accounts, `workers.dev` subdomain, Worker existence check, D1 find-or-create, migration query, multipart ES-module upload, Worker Secrets, `workers.dev` enable) with least-privilege scope card; verified by `CloudflareDeploymentClientTest` (5/5 tests) |
+| P4.3 | Deployment orchestration | In review | Pending | `InstallationOrchestrator` (8-step idempotent state machine, transient Vault CF token read, KEK zeroed after secret upload, bootstrap token zeroed after registration, same-session retry & `rotateBootstrapToken`, `RIR-006` safe PAT skip), `InstallationSecretsGenerator`, `GatewayBootstrapClient`; verified by `InstallationOrchestratorTest` (5/5), `InstallationSecretsGeneratorTest` (4/4), `GatewayBootstrapClientTest` (4/4) |
+| P4.4 | Installation configuration model | In review | Pending | `InstallationModels.kt`, `GatewayRegistrationCodec.kt` (zero ephemeral secrets serialized, distinct AADs), `GatewayRegistrationStore.kt` (isolated `rorg_gateway_store_master` Android Keystore AES-256-GCM under `noBackupFilesDir/rorg_gateways`); verified by `GatewayRegistrationCodecTest` (3/3; on-device Keystore test pending) |
+| P4.5 | Installation status and validation screens | In review | Pending | `RorgInstallViewModel`, `RorgInstallScreen` (M3 wizard, minimum CF scope + excluded scopes warning, 8-step tracker, retry/rotate/discard actions, registered gateways list with re-verify & local remove dialog); `compile_applet` succeeded (on-device UI check pending) |
 
 ### Phase 5 — Credential Provisioning and Gateway Registration
 
@@ -145,3 +145,4 @@ M1 is closed. These were **not** verified or delivered, and carry forward:
 | 2026-12-25 | Executed Phase 2 in `:rorg` (`P2.1`–`P2.5` marked `In review`, PR refs pending). 41/41 JVM unit tests pass via `./gradlew :rorg:testDebugUnitTest`; full build verified via `compile_applet`. `RIR-006` remains `Open` and live PAT transfer stays fail-closed. |
 | 2026-12-25 | Executed Phase 3 in `modules/rorg/gateway/` (`P3.1`–`P3.5` marked `In review`, PR refs pending). Zero-dependency Web-Standard Cloudflare Workers package + D1 schema + GitHub GET-only adapter + automated test suite passing via `node --test`. `RIR-006`, `RIR-008`, `RIR-009` (live provisioned integration test), and `RIR-013` remain `Open`. |
 | 2026-12-25 | Owner instructed close-out of M1. A review of `8efd3bb` (committed straight to `main`) found defects, fixed in #160. Phases 2 and 3 (`P2.1`–`P3.5`) marked `Done` with the limits listed above; Phase 1 commit references filled in. |
+| 2026-12-25 | Executed Phase 4 in `:rorg` (`P4.1`–`P4.5` marked `In review`, PR ref pending). Packaged `modules/rorg/gateway/` runtime assets via AGP 9.1 `syncRorgGatewayAssets`, added encrypted `GatewayRegistrationStore` (isolated Keystore alias), `CloudflareDeploymentClient`, HTTPS-only `GatewayBootstrapClient`, 8-step idempotent `InstallationOrchestrator`, `RorgInstallScreen` / `RorgInstallEntry` wired into `BridgeNavHost.kt`. `:rorg:testDebugUnitTest` passed (63/63 tests; 21 new Phase 4 tests) and `compile_applet` passed. Live Cloudflare deploy, on-device Keystore test, and `RIR-006`/`008`/`009`/`013` remain open. |
