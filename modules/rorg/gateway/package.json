@@ -1,0 +1,13 @@
+{
+  "name": "gitana-rorg-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "User-owned, read-only RORG Gateway Core v1 for Cloudflare Workers",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/gateway.test.mjs"
+  }
+}

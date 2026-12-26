@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- App / screen titles -->
+    <string name="rorg_vault_title">Credential Vault</string>
+    <string name="rorg_vault_subtitle">Manage GitHub and Cloudflare credentials for RORG</string>
+
+    <!-- Section headers -->
+    <string name="rorg_section_github_pat">GitHub Fine-Grained PAT</string>
+    <string name="rorg_section_cloudflare_token">Cloudflare API Token</string>
+    <string name="rorg_section_saved_credentials">Saved Credentials (%1$d)</string>
+
+    <!-- Filter chips -->
+    <string name="rorg_filter_all">All</string>
+    <string name="rorg_filter_github">GitHub</string>
+    <string name="rorg_filter_cloudflare">Cloudflare</string>
+
+    <!-- Empty / loading states -->
+    <string name="rorg_empty_credentials">No credentials saved yet.</string>
+    <string name="rorg_empty_filtered">No credentials match this filter.</string>
+    <string name="rorg_loading">Loading credentials…</string>
+
+    <!-- Generic actions -->
+    <string name="rorg_action_save">Save</string>
+    <string name="rorg_action_cancel">Cancel</string>
+    <string name="rorg_action_delete">Delete</string>
+    <string name="rorg_action_revoke">Revoke</string>
+    <string name="rorg_action_revoke_local">Revoke locally</string>
+    <string name="rorg_action_replace">Replace</string>
+    <string name="rorg_action_revalidate">Revalidate</string>
+    <string name="rorg_action_retry">Retry</string>
+    <string name="rorg_action_close">Close</string>
+    <string name="rorg_action_dismiss">Dismiss</string>
+    <string name="rorg_action_add_github">+ Add GitHub PAT</string>
+    <string name="rorg_action_add_cloudflare">+ Add Cloudflare token</string>
+
+    <!-- GitHub PAT form -->
+    <string name="rorg_pat_label">Fine-grained personal access token</string>
+    <string name="rorg_pat_hint">github_pat_…</string>
+    <string name="rorg_pat_masked">••••••••••••••••</string>
+    <string name="rorg_pat_guidance">Create a single-repository, expiring fine-grained PAT with Contents: Read-only permission.</string>
+    <string name="rorg_repo_label">Repository</string>
+    <string name="rorg_repo_hint">owner/repo</string>
+    <string name="rorg_display_name_label">Display name (optional)</string>
+    <string name="rorg_display_name_hint">e.g. Gitana read-only PAT</string>
+
+    <!-- Replace / rotate dialog -->
+    <string name="rorg_replace_dialog_title">Replace credential</string>
+    <string name="rorg_replace_dialog_body_github">Enter a new fine-grained PAT for %1$s. The old record will be kept as REPLACED and its stored secret removed only after the new token validates.</string>
+    <string name="rorg_replace_dialog_body_cf">Enter a new scoped Cloudflare API token. The old record will be kept as REPLACED and its stored secret removed only after the new token validates.</string>
+    <string name="rorg_delete_dialog_title">Delete credential?</string>
+    <string name="rorg_delete_dialog_body">This permanently removes the record and its encrypted secret from this device. It does not revoke the token at the provider.</string>
+
+    <!-- Validation errors: format -->
+    <string name="rorg_error_pat_empty">Enter a personal access token.</string>
+    <string name="rorg_error_pat_classic_rejected">Classic PATs (ghp_, gho_, ghu_, ghs_, ghr_) are not accepted. Create a fine-grained PAT starting with github_pat_.</string>
+    <string name="rorg_error_pat_format_invalid">The token does not look like a GitHub fine-grained PAT.</string>
+    <string name="rorg_error_repo_id_invalid">Repository ID must be in the form owner/repo (or github:owner/repo).</string>
+    <string name="rorg_error_display_name_too_long">Display name must be 64 characters or fewer.</string>
+    <string name="rorg_error_repo_mismatch_immutable">A credential cannot be reassigned to a different repository or provider.</string>
+
+    <!-- Validation errors: network / upstream -->
+    <string name="rorg_error_network">Could not reach the provider. Check your connection and try again.</string>
+    <string name="rorg_error_unauthorized">Provider rejected the token (401). Check that the token is valid and not expired.</string>
+    <string name="rorg_error_forbidden">Provider refused access (403). The token may lack the required read-only repository permission.</string>
+    <string name="rorg_error_not_found">Repository not found, or the token cannot see it.</string>
+    <string name="rorg_error_rate_limited">Provider rate limit reached. Wait and try again.</string>
+    <string name="rorg_error_repo_mismatch">GitHub returned a different repository name than requested. Token refused (fail-closed).</string>
+    <string name="rorg_error_write_capable">Write capability was detected by a probe. Only read-only tokens are allowed.</string>
+    <string name="rorg_error_ambiguous_probe">Probe response was ambiguous and could not confirm read-only access (fail-closed).</string>
+    <string name="rorg_error_unexpected">Something went wrong. Please try again.</string>
+
+    <!-- RIR-006: read-only probe limitation / attestation -->
+    <string name="rorg_rir006_probe_limit_title">Read-only access cannot be proven automatically</string>
+    <string name="rorg_rir006_probe_limit_body">GitHub does not let a token query its own permissions. Reachability and branch-read checks passed, but automatic read-only verification is incomplete (RIR-006).</string>
+    <string name="rorg_rir006_attestation_label">Acknowledge RIR-006 limit (token kept read-only in GitHub)</string>
+    <string name="rorg_rir006_transfer_blocked">Transfers remain blocked until real-token write probes and repo-scope checks pass (RIR-006).</string>
+    <string name="rorg_rir006_attested_still_blocked">Owner acknowledgement recorded. Live transfers stay blocked until RIR-006 probe verification closes.</string>
+    <string name="rorg_rir006_status_pending">Probe status: pending owner acceptance of RIR-006.</string>
+
+    <!-- Credential list / metadata -->
+    <string name="rorg_credential_status_active">Active</string>
+    <string name="rorg_credential_status_pending">Pending validation</string>
+    <string name="rorg_credential_status_expiring_soon">Expiring soon</string>
+    <string name="rorg_credential_status_expired">Expired</string>
+    <string name="rorg_credential_status_replaced">Replaced</string>
+    <string name="rorg_credential_status_revoked">Revoked</string>
+    <string name="rorg_credential_status_revoked_local">Revoked locally</string>
+    <string name="rorg_credential_status_invalid">Invalid</string>
+    <string name="rorg_credential_kind_github">GitHub PAT</string>
+    <string name="rorg_credential_kind_cloudflare">Cloudflare</string>
+    <string name="rorg_credential_repo_prefix">Repo: %1$s</string>
+    <string name="rorg_credential_account_prefix">GitHub account: %1$s</string>
+    <string name="rorg_credential_scope_prefix">Scope: %1$s</string>
+    <string name="rorg_credential_created">Created: %1$s</string>
+    <string name="rorg_credential_last_validated">Last validated: %1$s</string>
+    <string name="rorg_credential_expires">Expires: %1$s</string>
+    <string name="rorg_credential_never_validated">Never validated</string>
+    <string name="rorg_credential_replaced_by">Replaced by: %1$s</string>
+    <string name="rorg_credential_replaces">Replaces: %1$s</string>
+    <string name="rorg_credential_probe_prefix">Probe: %1$s</string>
+
+    <!-- Cloudflare token rules & local revoke (RIR-011) -->
+    <string name="rorg_cf_token_label">Cloudflare API token</string>
+    <string name="rorg_cf_token_hint">Paste a scoped Cloudflare API token</string>
+    <string name="rorg_cf_scope_warning">Use a least-privilege token. Do not grant Billing, DNS, or API-Token-Edit permissions.</string>
+    <string name="rorg_cf_revoke_local_title">Revoke Cloudflare token locally?</string>
+    <string name="rorg_cf_revoke_local_body">This deletes the encrypted token from this device and marks it as revoked locally. It does not revoke the token in Cloudflare.</string>
+    <string name="rorg_cf_revoke_dashboard_guidance">To fully revoke this token, open the Cloudflare dashboard → My Profile → API Tokens and delete the token there. Local revocation alone does not invalidate the token on Cloudflare’s side (RIR-011).</string>
+    <string name="rorg_cf_revoke_dashboard_button">Open Cloudflare dashboard</string>
+
+    <!-- Feedback banners -->
+    <string name="rorg_banner_saved">Credential saved.</string>
+    <string name="rorg_banner_replaced">Credential rotated. Old record kept as REPLACED and its secret removed.</string>
+    <string name="rorg_banner_revalidated">Credential revalidated.</string>
+    <string name="rorg_banner_deleted">Credential deleted.</string>
+    <string name="rorg_banner_revoked_local">Credential revoked locally.</string>
+    <string name="rorg_banner_validation_passed">Token format, repository identity, and read checks passed. Live transfer stays blocked until RIR-006 closes.</string>
+    <string name="rorg_banner_validation_failed">Validation failed. Review the error and try again.</string>
+
+    <!-- Accessibility -->
+    <string name="rorg_cd_show_pat">Show personal access token</string>
+    <string name="rorg_cd_hide_pat">Hide personal access token</string>
+    <string name="rorg_cd_delete_credential">Delete credential</string>
+    <string name="rorg_cd_replace_credential">Replace credential</string>
+
+</resources>

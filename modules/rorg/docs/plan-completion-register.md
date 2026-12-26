@@ -15,8 +15,8 @@ The only place where status is recorded for the RORG implementation plan. Work i
 | Phase | Title | Status | Evidence |
 |---|---|---|---|
 | 1 | Architecture and Contract Definition | Done | Owner accepted 2026-12-25; P1.1–P1.5 v1.0.0 baselines (PR ref pending) |
-| 2 | GitHub Credential Vault | Not started | — |
-| 3 | RORG Gateway Core | Not started | — |
+| 2 | GitHub Credential Vault | In review | `:rorg` implemented; 41 JVM unit tests passing (`./gradlew :rorg:testDebugUnitTest`), awaiting owner review & PR merge (`RIR-006` stays Open) |
+| 3 | RORG Gateway Core | In review | `modules/rorg/gateway/` implemented; 9/9 test cases passing (`node --test`), awaiting owner review, PR merge, and live Cloudflare deployment checks (`RIR-006`/`008`/`009`/`013` remain Open) |
 | 4 | RORG Installation Module | Not started | — |
 | 5 | Credential Provisioning and Gateway Registration | Not started | — |
 | 6 | Task-Scoped Authorization | Not started | — |
@@ -40,21 +40,21 @@ The only place where status is recorded for the RORG implementation plan. Work i
 
 | ID | Deliverable | Status | Pull request | Evidence |
 |---|---|---|---|---|
-| P2.1 | GitHub Credential Vault component | Not started | — | — |
-| P2.2 | Credential data model and repository association | Not started | — | — |
-| P2.3 | PAT validation service | Not started | — | — |
-| P2.4 | Secure storage implementation | Not started | — | — |
-| P2.5 | Credential lifecycle tests | Not started | — | — |
+| P2.1 | GitHub Credential Vault component | In review | — (PR ref pending) | `CredentialRepository`, `CredentialVaultViewModel`, `CredentialVaultScreen`, `RorgVaultEntry` (unwired in `BridgeNavHost.kt` until integration) |
+| P2.2 | Credential data model and repository association | In review | — (PR ref pending) | `CanonicalRepoId`, `CredentialMetadata`, `ValidationResult`, `TransferGateDecision`, `CredentialSelectionResult`; verified by `CanonicalRepoIdTest` |
+| P2.3 | PAT validation service | In review | — (PR ref pending) | `PatFormatValidator`, `GitHubRemoteProbe`, `CloudflareRemoteProbe`, `WriteProbeEvaluator` (candidate P1.3 §4.2 probes not auto-run); verified by `PatFormatValidatorTest`, `GitHubRemoteProbeTest`, `WriteProbeEvaluatorTest` |
+| P2.4 | Secure storage implementation | In review | — (PR ref pending) | `CredentialStore` (Android Keystore AES-256-GCM + `noBackupFilesDir/rorg_vault` + P1.3 §2.2 AAD + immutable `canonicalRepoId` + atomic rotation) and `CredentialIndexCodec`; verified by `CredentialIndexCodecTest` (on-device Keystore test pending) |
+| P2.5 | Credential lifecycle tests | In review | — (PR ref pending) | `./gradlew :rorg:testDebugUnitTest` (41 tests passing): `CanonicalRepoIdTest`, `CredentialIndexCodecTest`, `PatFormatValidatorTest`, `GitHubRemoteProbeTest`, `WriteProbeEvaluatorTest`, `CredentialRepositoryTest` |
 
 ### Phase 3 — RORG Gateway Core
 
 | ID | Deliverable | Status | Pull request | Evidence |
 |---|---|---|---|---|
-| P3.1 | RORG Gateway v1 | Not started | — | — |
-| P3.2 | GitHub repository provider adapter | Not started | — | — |
-| P3.3 | Cloudflare deployment package | Not started | — | — |
-| P3.4 | Gateway configuration specification | Not started | — | — |
-| P3.5 | Automated API and security tests | Not started | — | — |
+| P3.1 | RORG Gateway v1 | In review | — (PR ref pending) | `modules/rorg/gateway/src/{gateway,control-plane,data-plane,crypto,validation,response,types}.mjs` (hosting-independent router, P1.2/P1.3 aligned, `501 SNAPSHOT_DEFERRED`, default-deny `RIR-009`) |
+| P3.2 | GitHub repository provider adapter | In review | — (PR ref pending) | `modules/rorg/gateway/src/github-adapter.mjs` (GET-only P1.2 §7 allowlist, 10 s timeout, anonymous public reads, streamed raw downloads with `X-RORG-Blob-SHA`) |
+| P3.3 | Cloudflare deployment package | In review | — (PR ref pending) | `modules/rorg/gateway/src/worker.mjs`, `src/adapters/cloudflare-d1-store.mjs`, `migrations/0001_init.sql`, `wrangler.toml` (free-tier D1 + Worker Secret bindings; live deploy pending) |
+| P3.4 | Gateway configuration specification | In review | — (PR ref pending) | `modules/rorg/gateway/README.md` |
+| P3.5 | Automated API and security tests | In review | — (PR ref pending) | `modules/rorg/gateway/test/gateway.test.mjs` — 9/9 passing via `node --test modules/rorg/gateway/test/gateway.test.mjs` |
 
 ### Phase 4 — RORG Installation Module
 
@@ -130,3 +130,5 @@ The only place where status is recorded for the RORG implementation plan. Work i
 | 2026-12-25 | Register established by plan review. No phases started. Authoritative plan remains unchanged. |
 | 2026-12-25 | Drafted P1.1–P1.5 Phase 1 specification documents aligned with D-RORG-01–12 and ADD-RORG-001/002. Marked `In review` awaiting owner acceptance; nothing marked `Done`. |
 | 2026-12-25 | Owner closed out Phase 1. P1.1–P1.5 promoted to v1.0.0 and marked `Done` (PR refs pending; no implementation/test evidence claimed). Phases 2 and 3 are unblocked under D-RORG-01 (A); live PAT transfer stays blocked until RIR-006 closes. |
+| 2026-12-25 | Executed Phase 2 in `:rorg` (`P2.1`–`P2.5` marked `In review`, PR refs pending). 41/41 JVM unit tests pass via `./gradlew :rorg:testDebugUnitTest`; full build verified via `compile_applet`. `RIR-006` remains `Open` and live PAT transfer stays fail-closed. |
+| 2026-12-25 | Executed Phase 3 in `modules/rorg/gateway/` (`P3.1`–`P3.5` marked `In review`, PR refs pending). Zero-dependency Web-Standard Cloudflare Workers package + D1 schema + GitHub GET-only adapter + automated test suite passing via `node --test`. `RIR-006`, `RIR-008`, `RIR-009` (live provisioned integration test), and `RIR-013` remain `Open`. |

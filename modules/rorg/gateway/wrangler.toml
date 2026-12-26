@@ -1,0 +1,15 @@
+# RORG Gateway Core v1 — Cloudflare Workers Free-Tier Template (P3.3)
+# Never commit real secret values or account IDs to this file.
+# Upload secrets exclusively via Cloudflare Worker Secrets (`wrangler secret put`
+# or the RORG Installation Module in Phase 4).
+
+name = "rorg-gateway"
+main = "src/worker.mjs"
+compatibility_date = "2026-12-01"
+
+# Free-tier D1 database binding (strongly consistent; preferred over KV per P1.3 §3.1)
+[[d1_databases]]
+binding = "RORG_DB"
+database_name = "rorg-state"
+database_id = "<REPLACE_WITH_USER_D1_DATABASE_ID>"
+migrations_dir = "migrations"

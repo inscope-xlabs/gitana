@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        Library theme. Host applications may override these attributes.
+        Kept minimal so the RORG UI composes cleanly inside any host theme.
+    -->
+    <style name="Theme.Rorg" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/rorg_accent</item>
+        <item name="android:windowBackground">@color/rorg_surface</item>
+        <item name="android:textColorPrimary">@color/rorg_on_surface</item>
+        <item name="android:textColorSecondary">@color/rorg_on_surface_variant</item>
+        <item name="android:statusBarColor">@color/rorg_surface</item>
+        <item name="android:navigationBarColor">@color/rorg_surface</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="m">true</item>
+    </style>
+
+    <!-- Card / section container style -->
+    <style name="Rorg.Card" parent="">
+        <item name="android:background">@color/rorg_card</item>
+        <item name="android:padding">16dp</item>
+        <item name="android:layout_marginBottom">12dp</item>
+        <item name="android:elevation">1dp</item>
+    </style>
+
+    <!-- Section header text -->
+    <style name="Rorg.SectionHeader" parent="">
+        <item name="android:textColor">@color/rorg_on_surface</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- Body text -->
+    <style name="Rorg.Body" parent="">
+        <item name="android:textColor">@color/rorg_on_surface_variant</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
+    </style>
+
+    <!-- Warning / RIR notice text -->
+    <style name="Rorg.Warning" parent="">
+        <item name="android:textColor">@color/rorg_warning</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+    <!-- Error text -->
+    <style name="Rorg.Error" parent="">
+        <item name="android:textColor">@color/rorg_error</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+</resources>

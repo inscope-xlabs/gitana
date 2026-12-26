@@ -1,0 +1,90 @@
+/**
+ * RORG Gateway Core v1 — shared constants, limits, and error codes.
+ *
+ * Authoritative contracts:
+ *  - P1.1 Architecture (`modules/rorg/docs/rorg-architecture-v1.md`)
+ *  - P1.2 API Contract (`modules/rorg/docs/rorg-api-contract-v1.md`)
+ *  - P1.3 Credential & Auth Model (`modules/rorg/docs/rorg-credential-and-authorization-model-v1.md`)
+ */
+
+export const API_VERSION = 'v1';
+export const GATEWAY_VERSION = '1.0.0';
+
+export const LIMITS = Object.freeze({
+  MAX_CONTROL_BODY_BYTES: 64 * 1024, // 64 KiB
+  MAX_PATH_BYTES: 1024,
+  MAX_PATH_SEGMENTS: 32,
+  TREE_DEFAULT_LIMIT: 50,
+  TREE_MAX_LIMIT: 100,
+  MAX_FILE_JSON_BYTES: 1024 * 1024, // 1 MiB
+  MAX_FILE_RAW_BYTES: 5 * 1024 * 1024, // 5 MiB
+  UPSTREAM_TIMEOUT_MS: 10_000, // 10 s
+  ADMIN_RATE_LIMIT_PER_MIN: 30,
+  GRANT_RATE_LIMIT_PER_MIN: 60,
+  RATE_WINDOW_MS: 60_000,
+  CONTROL_SKEW_SECONDS: 300, // ±5 min
+  CONTROL_NONCE_WINDOW_MS: 10 * 60_000, // 10 min replay window
+  DIRECT_TTL_MIN_SECONDS: 1,
+  DIRECT_TTL_MAX_SECONDS: 86_400, // 24 h
+  DIRECT_TTL_DEFAULT_SECONDS: 3_600, // 1 h
+  LINK_TTL_MIN_SECONDS: 1,
+  LINK_TTL_MAX_SECONDS: 900, // 15 min (D-RORG-12, ADD-RORG-002)
+  LINK_TTL_DEFAULT_SECONDS: 900,
+});
+
+export const ERROR_CODES = Object.freeze({
+  INVALID_REQUEST: 'INVALID_REQUEST',
+  WRITE_NOT_PERMITTED: 'WRITE_NOT_PERMITTED',
+  CLASSIC_PAT_REJECTED: 'CLASSIC_PAT_REJECTED',
+  AUTH_MISSING: 'AUTH_MISSING',
+  AUTH_INVALID: 'AUTH_INVALID',
+  GRANT_MISSING: 'GRANT_MISSING',
+  GRANT_INVALID: 'GRANT_INVALID',
+  GRANT_EXPIRED: 'GRANT_EXPIRED',
+  GRANT_REVOKED: 'GRANT_REVOKED',
+  GRANT_SUSPENDED: 'GRANT_SUSPENDED',
+  ROUTE_MISMATCH: 'ROUTE_MISMATCH',
+  PATH_FORBIDDEN: 'PATH_FORBIDDEN',
+  SHA_MISMATCH: 'SHA_MISMATCH',
+  REPO_MISMATCH: 'REPO_MISMATCH',
+  PAT_VALIDATION_FAILED: 'PAT_VALIDATION_FAILED',
+  NOT_FOUND: 'NOT_FOUND',
+  METHOD_NOT_ALLOWED: 'METHOD_NOT_ALLOWED',
+  CREDENTIAL_AMBIGUOUS: 'CREDENTIAL_AMBIGUOUS',
+  CREDENTIAL_EXISTS: 'CREDENTIAL_EXISTS',
+  ALREADY_REGISTERED: 'ALREADY_REGISTERED',
+  PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
+  RATE_LIMITED: 'RATE_LIMITED',
+  SNAPSHOT_DEFERRED: 'SNAPSHOT_DEFERRED',
+  UPSTREAM_ERROR: 'UPSTREAM_ERROR',
+  UPSTREAM_TIMEOUT: 'UPSTREAM_TIMEOUT',
+});
+
+export const GRANT_STATUS = Object.freeze({
+  ACTIVE: 'ACTIVE',
+  SUSPENDED: 'SUSPENDED',
+  REVOKED: 'REVOKED',
+  EXPIRED: 'EXPIRED',
+});
+
+export const CREDENTIAL_STATUS = Object.freeze({
+  ACTIVE: 'ACTIVE',
+  VALIDATION_FAILED: 'VALIDATION_FAILED',
+  REVOKED: 'REVOKED',
+});
+
+export const PROHIBITED_AUDIT_KEYS = new Set([
+  'pat',
+  'patValue',
+  'token',
+  'grantToken',
+  'linkToken',
+  'authorization',
+  'cookie',
+  'wrappedDek',
+  'kek',
+  'cloudflareToken',
+  'controlKeyMaterial',
+  'bootstrapToken',
+  'content',
+]);

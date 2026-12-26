@@ -43,3 +43,6 @@ include(":bbranch")
 
 // Typed git client (GitHub Git Data API + optional JGit local backend).
 include(":gitclient")
+
+// RORG (Repository Operations Gateway) module.
+include(":rorg")

@@ -101,6 +101,7 @@ dependencies {
   implementation(project(":bridge:relay"))
   implementation(project(":task:contract"))
   implementation(project(":bbranch"))
+  implementation(project(":rorg"))
 
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
