@@ -69,6 +69,12 @@ export function createMemoryStore() {
         .filter((g) => (!taskId || g.taskId === taskId) && (!status || g.status === status))
         .map((g) => structuredClone(g));
     },
+    async transitionGrantStatus(grantId, fromStatus, toStatus) {
+      const g = grants.get(grantId);
+      if (!g || g.status !== fromStatus) return false;
+      grants.set(grantId, { ...g, status: toStatus });
+      return true;
+    },
     async saveGrant(record) {
       grants.set(record.grantId, structuredClone(record));
       grantTokenIndex.set(record.tokenHash, record.grantId);

@@ -217,6 +217,15 @@ export function createD1Store(db) {
       return (results ?? []).map(rowToGrant);
     },
 
+    // Compare-and-set, so a slower suspend/resume can never overwrite a revocation.
+    async transitionGrantStatus(grantId, fromStatus, toStatus) {
+      const res = await db
+        .prepare('UPDATE grants SET status = ? WHERE grant_id = ? AND status = ?')
+        .bind(toStatus, grantId, fromStatus)
+        .run();
+      return (res.meta?.changes ?? 0) > 0;
+    },
+
     async saveGrant(g) {
       await db
         .prepare(

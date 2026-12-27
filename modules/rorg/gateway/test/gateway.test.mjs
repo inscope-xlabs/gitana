@@ -910,5 +910,40 @@ describe('RORG Gateway Core v1 — Phase 6 task-scoped authorization', () => {
     assert.equal(validateRes.status, 200);
     assert.equal((await validateRes.json()).valid, false);
   });
-});
 
+  it('never lets a concurrent resume undo a revoke, and filters lists on effective status', async () => {
+    const h = await createTestHarness();
+    await h.register();
+    const gRes = await h.signedAdmin('POST', '/v1/admin/grants', {
+      taskId: 'task_race',
+      repository: { provider: 'github', owner: 'octocat', repo: 'hello-world' },
+      visibility: 'public',
+      credentialSelection: { mode: 'none' },
+      baseSha: BASE_SHA,
+      allowedPaths: ['README.md'],
+      routeMode: 'direct',
+    });
+    const { grantId } = await gRes.json();
+    await h.signedAdmin('POST', `/v1/admin/grants/${grantId}/suspend`);
+
+    // Revoke lands between the resume's read and its write.
+    const original = h.store.transitionGrantStatus.bind(h.store);
+    h.store.transitionGrantStatus = async (...args) => {
+      const g = await h.store.getGrantById(grantId);
+      await h.store.saveGrant({ ...g, status: 'REVOKED' });
+      return original(...args);
+    };
+    const resumed = await h.signedAdmin('POST', `/v1/admin/grants/${grantId}/resume`);
+    assert.equal(resumed.status, 403);
+    assert.equal((await h.store.getGrantById(grantId)).status, 'REVOKED');
+
+    const listed = await (await h.signedAdmin('GET', '/v1/admin/grants?status=revoked')).json();
+    assert.equal(listed.grants.length, 1);
+    const g = await h.store.getGrantById(grantId);
+    await h.store.saveGrant({ ...g, status: 'ACTIVE', expiresAt: '2000-01-01T00:00:00Z' });
+    const active = await (await h.signedAdmin('GET', '/v1/admin/grants?status=active')).json();
+    assert.equal(active.grants.length, 0);
+    const expired = await (await h.signedAdmin('GET', '/v1/admin/grants?status=expired')).json();
+    assert.equal(expired.grants.length, 1);
+  });
+});
