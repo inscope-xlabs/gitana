@@ -4,8 +4,8 @@
 **Date:** 2026-12-25  
 **Target module:** `:rorg` (`rorg/`, Android library module mirroring `:bbranch`)  
 **Package root:** `com.inscopexlabs.gitana.rorg`  
-**Target standard:** **Standard 1 — Functional Correctness** (Stages 1 → 2 → 3, **one stage per pass**) per [`docs/Coding Standards.md`](../../../docs/Coding%20Standards.md)  
-**Agent class / route:** Class C (Text-only) via `RORG-PASTE` ([`docs/agent-classes-and-routes.md`](../../../docs/agent-classes-and-routes.md))
+**Target standard:** **Standard 1 — Functional Correctness** (Stages 1 → 2 → 3, **all in one pass**) per [`docs/Coding Standards.md`](../../../docs/Coding%20Standards.md)  
+**Agent class / mode / route:** Class C (Text-only), **Author** mode, via `RORG-PASTE` ([`docs/agent-classes-and-routes.md`](../../../docs/agent-classes-and-routes.md))
 
 ---
 
@@ -36,7 +36,7 @@ In [`rorg-v1.md`](../rorg-v1.md) §6, **Milestone 1 (Foundation)** spans Phases 
 
 | Reference | Repository Path | GitHub URL (`main` — pin `<COMMIT_SHA>` for handoff) | Why Required |
 |---|---|---|---|
-| Coding Standards | `docs/Coding Standards.md` | https://github.com/inscope-xlabs/gitana/blob/main/docs/Coding%20Standards.md | Defines Standard 1 Stages 1–3 and stage-gate rules |
+| Coding Standards | `docs/Coding Standards.md` | https://github.com/inscope-xlabs/gitana/blob/main/docs/Coding%20Standards.md | Defines Standard 1 Stages 1–3, modes and stage-gate rules |
 | RORG Plan (v1.0.0) | `modules/rorg/rorg-v1.md` | https://github.com/inscope-xlabs/gitana/blob/main/modules/rorg/rorg-v1.md | Phase 2 tasks, security requirements, scope exclusions |
 | P1.1 Architecture (v1.0.0) | `modules/rorg/docs/rorg-architecture-v1.md` | https://github.com/inscope-xlabs/gitana/blob/main/modules/rorg/docs/rorg-architecture-v1.md | Canonical repo ID, SHA pinning, path normalization, `RIR-013` |
 | P1.2 API Contract (v1.0.0) | `modules/rorg/docs/rorg-api-contract-v1.md` | https://github.com/inscope-xlabs/gitana/blob/main/modules/rorg/docs/rorg-api-contract-v1.md | Standardized error codes, headers, GitHub GET allowlist |
@@ -145,11 +145,11 @@ You are a Class C (text-only) Android Kotlin agent scaffolding Milestone 1 (Phas
 - If a required reference file listed below was NOT pasted/attached and you need an exact detail from it, STOP and ask the operator for that excerpt instead of guessing.
 - Follow `docs/Coding Standards.md` strictly:
   - Target: **Standard 1 — Functional Correctness** (Stages 1, 2, 3).
-  - **ONE STAGE PER PASS.** Do NOT combine Stage 1, 2, and 3 in a single pass.
-  - First output your **Classification Table** (listing all 21 files, current status = `Not created`, target = `Standard 1, Stage 1`).
-  - Complete **Standard 1, Stage 1 (Happy-Path Logic)** in this pass ONLY, then re-classify every file and stop for operator review before Stage 2.
-  - Never claim Stage 2, Stage 3, Standard 2, Standard 3, compilation, or passing tests.
-  - Note: For **Standard 1 Stage 1**, core happy-path behavior is implemented with minimal wiring (`TODO()` allowed only for not-yet-reached subtasks). Do NOT skip ahead to Stage 2/3 or invent fake security passes.
+  - Work in **Author** mode. **Complete Stages 1, 2 and 3 in order in this pass.** Do not stop between stages unless a required stop applies.
+  - First output your **Classification Table** (listing all 21 files, current status = `Not created`, target = `Standard 1, Stages 1–3`), then continue without waiting.
+  - Re-classify every file after each stage and carry on.
+  - You cannot execute: report each stage as **authored, unverified**. Never claim compilation, passing tests, a met stage, Standard 2 or Standard 3.
+  - `TODO()` is allowed only for subtasks outside Standard 1 or blocked by a required stop. Never invent fake security passes.
 
 ### Architecture & Tech Stack (Must Match Repo Exactly)
 - Module path: `rorg/` (Gradle `:rorg`, Android library — NO `Application`, NO `Activity`, NO launcher entry).
@@ -159,7 +159,7 @@ You are a Class C (text-only) Android Kotlin agent scaffolding Milestone 1 (Phas
 - Do NOT depend on `:bridge:vault`, `:bbranch`, or Trusted Relay modules. Mirror `SecretBuffer`/`CipherBlobStore`/`KeystoreKeyProvider` patterns independently inside `:rorg`.
 - Use `RorgKeyProvider` + `AadEncryptedBlobStore` under `noBackupFilesDir` **with `cipher.updateAAD(...)`** binding `namespace|credentialId|canonicalRepoId` (`P1.3` §2.2).
 
-### Non-Negotiable RORG Security Rules (Never Violate Even in Stage 1)
+### Non-Negotiable RORG Security Rules (Never Violate at Any Stage)
 1. **Fine-grained PATs only (`D-RORG-02`):** Reject `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`; require `github_pat_`.
 2. **Fail-closed transfer gate (`D-RORG-10`, `ADD-RORG-001` §4, `RIR-006`):** Keep `transferGateApproved = false` by default. Never fake a passing read-only/scope probe or mark `probeStatus = PASSED_PROBES` from dummy data.
 3. **No snapshots (`D-RORG-03` B, `ADD-RORG-002`):** Do not add snapshot models or builders.
@@ -193,9 +193,9 @@ Output every file in exact manifest order with a heading showing its repo-relati
 21. `rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/di/RorgVaultGraph.kt`
 
 ### Required Output Structure
-1. **Stage Classification (Before Code):** Table listing each file's current standard/stage (`New` / `Standard 1, Stage 1 target`).
+1. **Stage Classification (Before Code):** Table listing each file's current standard/stage (`New` / `Standard 1, Stages 1–3 target`).
 2. **File Blocks:** Complete file contents in fenced code blocks (`kotlin`, `xml`, or `kotlin` for `.gradle.kts`) preceded by `### FILE: <exact/relative/path>`. Do not emit ellipses (`...`) or skip imports.
-3. **Post-Pass Re-Classification:** Table confirming each file's resulting stage, explicit list of `TODO()` items deferred to Stage 2/3, and confirmation that no secrets, snapshots, classic PAT bypasses, or Hilt/Koin imports were introduced.
+3. **Post-Pass Re-Classification:** Table confirming each file's resulting stage (authored, unverified, or blocked), explicit list of remaining `TODO()` items with reasons, and confirmation that no secrets, snapshots, classic PAT bypasses, or Hilt/Koin imports were introduced.
 4. **Handoff Notes:** List exact unresolved prerequisites (`RIR-006` real-token probe & repo-scope tests, `settings.gradle.kts` / `app/build.gradle.kts` integration held for the integrating agent).
 
 Do NOT edit or emit diffs for `settings.gradle.kts`, `app/build.gradle.kts`, `BridgeGraph.kt`, or `BridgeNavHost.kt`.

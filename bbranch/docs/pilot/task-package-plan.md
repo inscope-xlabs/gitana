@@ -11,8 +11,12 @@ A user can get an AI agent to write a task definition, import it as a draft, and
 
 ## Rules for every stage
 
-- One stage per commit series. Stop after each until the owner confirms the build and the device check.
-- The owner dispatches **Build Debug APK**. Do not report a stage done without a passing run on its commit.
+Stages here are delivery stages of this plan, not Coding Standards stages.
+
+- Do all requested stages in order, one commit series per stage. Do not stop between stages unless the instruction
+  is scoped or a required stop applies ([Coding Standards](../../../docs/Coding%20Standards.md)).
+- The owner dispatches **Build Debug APK**. Do not report a stage done without a passing run on its commit; report it
+  as unverified and continue.
 - Do not change the contract format, delivery checks, path policy or v3.1.
 - A package is untrusted input. Importing only creates drafts. It never provisions, calls GitHub or changes a task.
 - Delete no test without naming its replacement.
@@ -126,6 +130,6 @@ exporting changes no task.
 Moving progress, history or delivery results; bulk provisioning; scheduling or running several tasks at once;
 importing from a URL.
 
-## Report after each stage
+## Final report
 
-Commit SHA, build run number, what changed, tests added, and anything not done.
+For each stage: commit SHA, build run number, what changed, tests added, and anything not done.

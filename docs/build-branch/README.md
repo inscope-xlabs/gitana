@@ -156,7 +156,7 @@ Inputs inputs Attachments supported
 
 6. Coding standards (Android Kotlin)
 
-The Coding Standards define three standards and seven stages. A file is classified against the standards and advanced exactly one stage per pass. A standard is not met until every stage inside it is complete. Do not skip standards. Never regress a standard.
+The Coding Standards define three standards and seven stages. A file is classified against the standards and completes all stages of the requested standard, unless the instruction is scoped or a required stop applies. A standard is not met until every stage inside it is complete. Do not skip standards. Never regress a standard.
 
 Standard 1 — Functional Correctness
 
@@ -174,7 +174,7 @@ Standard 3 — Maintainability and Hardening
 · Stage 6 — Polish: KDoc on public classes/functions; lint/ktlint clean; no debug code; conventions followed.
 · Stage 7 — Hardening (per Coding Standards): observability, safe‑to‑ship checks, and any remaining hardening requirements defined in the standards document.
 
-[AGENT] When acting on a Kotlin file, classify the current standard and stage before writing code. Complete exactly one stage per pass, then re‑classify. Cite the requirement (e.g., “Standard 1, Stage 3: retry on network error”) in commit messages or review comments.
+[AGENT] When acting on a Kotlin file, classify the current standard and stage before writing code. Complete all stages of the requested standard unless the instruction is scoped or a required stop applies, re‑classifying after each stage. Cite the requirement (e.g., “Standard 1, Stage 3: retry on network error”) in commit messages or review comments.
 
 ---
 
@@ -256,7 +256,7 @@ Outputs‑only delivery POC base delivery mode; addendum extends with envelope u
 · Keep every change traceable to a v3 requirement or an explicit POC/addendum scope item.
 · Update §4 (development process) when a POC stage or addendum item closes.
 · Update §7 (roadmap) exit criteria when a phase closes.
-· Classify Kotlin files against the Coding Standards before writing code; advance exactly one stage per pass.
+· Classify Kotlin files against the Coding Standards before writing code; complete all stages of the requested standard unless scoped or a required stop applies.
 · Do not add files or expand scope without registering the change against a v3 area or a documented POC/addendum decision.
 
-[AGENT] When contributing, state the v3 requirement or POC/addendum scope item that the change satisfies, and the Coding Standard stage you are advancing. Do not reference POC execution results as design inputs; treat the addendum strictly as a plan reconciled with v3.
+[AGENT] When contributing, state the v3 requirement or POC/addendum scope item that the change satisfies, and the Coding Standard and stages you are completing. Do not reference POC execution results as design inputs; treat the addendum strictly as a plan reconciled with v3.
