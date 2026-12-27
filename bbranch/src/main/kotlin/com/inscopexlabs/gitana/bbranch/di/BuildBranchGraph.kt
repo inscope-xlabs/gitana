@@ -314,6 +314,31 @@ class BuildBranchGraph(
         transitionBoundary = transitionBoundary,
     )
 
+    /** What an agent reading a task through RORG needs to know. */
+    data class TaskAccessInfo(val repository: String, val branch: String, val readPaths: List<String>)
+
+    suspend fun branchHead(repository: String, branch: String): String? = gitHub.readBranchHead(
+        com.inscopexlabs.gitana.bbranch.model.RepositoryRef(
+            repository.substringBefore('/'),
+            repository.substringAfter('/'),
+        ),
+        branch,
+    )
+
+    suspend fun taskAccessInfo(taskId: String): TaskAccessInfo? {
+        val task = provisionedTaskRepository.load(taskId)?.provisioned ?: return null
+        val paths = task.writtenPaths.map { if ('/' in it) it.substringBeforeLast('/') else it }.distinct()
+        return TaskAccessInfo(task.repository, task.branch, paths)
+    }
+
+    /** True once the task can no longer need repository access: finished, removed or branch deleted. */
+    suspend fun isTaskEnded(taskId: String): Boolean {
+        val snapshot = transitionBoundary.getSnapshot(taskId)
+            ?: return provisionedTaskRepository.load(taskId) == null
+        return snapshot.phase.isTerminal || snapshot.archived ||
+            snapshot.branch?.state?.name?.contains("DELETED") == true
+    }
+
     /**
      * Builds the ViewModel the screen uses.
      *

@@ -1,5 +1,6 @@
 package com.inscopexlabs.gitana.bbranch.ui
 
+import com.inscopexlabs.gitana.bbranch.model.BuildBranchTask
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -79,6 +80,7 @@ fun BuildBranchScreen(
     onOpenDraft: (String) -> Unit = {},
     onOpenTask: (String) -> Unit = {},
     onOpenOperator: (taskId: String, repositoryOwner: String, repositoryName: String) -> Unit = { _, _, _ -> },
+    taskExtras: @Composable (BuildBranchTask) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val token by viewModel.token.collectAsStateWithLifecycle()
@@ -187,7 +189,9 @@ fun BuildBranchScreen(
                         onRetry = viewModel::retry,
                     )
 
-                    is BuildBranchUiState.Success -> BuildBranchTaskSection(
+                    is BuildBranchUiState.Success -> {
+                        taskExtras(current.view.task)
+                        BuildBranchTaskSection(
                         view = current.view,
                         onCopyInstructions = viewModel::copyAgentInstructions,
                         onRefresh = viewModel::refreshTask,
@@ -200,6 +204,7 @@ fun BuildBranchScreen(
                             onOpenOperator(t.taskId, t.repository.owner, t.repository.name)
                         },
                     )
+                    }
                 }
 
                 LegacyTokenCard(
