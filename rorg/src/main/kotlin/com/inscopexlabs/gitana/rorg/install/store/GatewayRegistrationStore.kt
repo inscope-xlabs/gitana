@@ -384,7 +384,8 @@ open class GatewayRegistrationStore private constructor(
             for (i in list.indices) {
                 val g = list[i]
                 val versionMatch = onlyBelowVersion == null || (g.credentialVersion ?: 0) < onlyBelowVersion
-                val activeOrSuspended = g.status == GrantStatus.ACTIVE || g.status == GrantStatus.SUSPENDED
+                val activeOrSuspended = g.status == GrantStatus.ACTIVE || g.status == GrantStatus.SUSPENDED ||
+                    g.revocationPendingSync
                 if (g.gatewayId == gatewayId && g.credentialId == credentialId && versionMatch && activeOrSuspended) {
                     list[i] = g.copy(status = GrantStatus.REVOKED, revocationPendingSync = false)
                     count++
@@ -400,6 +401,24 @@ open class GatewayRegistrationStore private constructor(
             }
             count
         }
+    }
+
+    /** Queues revocation of the grants of a credential whose own revocation is not yet confirmed. */
+    open suspend fun markGrantsPendingForCredential(gatewayId: String, credentialId: String) {
+        listGrants(gatewayId = gatewayId)
+            .filter {
+                it.credentialId == credentialId &&
+                    (it.status == GrantStatus.ACTIVE || it.status == GrantStatus.SUSPENDED)
+            }
+            .forEach {
+                saveGrant(
+                    it.copy(
+                        status = GrantStatus.REVOKED,
+                        revocationPendingSync = true,
+                        suspensionPendingSync = false,
+                    ),
+                )
+            }
     }
 
     private fun loadGrantsLocked(): List<TaskGrantRecord> {

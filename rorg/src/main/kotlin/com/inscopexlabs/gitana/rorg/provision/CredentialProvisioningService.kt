@@ -1,5 +1,6 @@
 package com.inscopexlabs.gitana.rorg.provision
 
+import com.inscopexlabs.gitana.rorg.auth.TaskAuthorizationService
 import com.inscopexlabs.gitana.rorg.install.client.GatewayBootstrapClient
 import com.inscopexlabs.gitana.rorg.install.client.GatewayClientResult
 import com.inscopexlabs.gitana.rorg.install.crypto.InstallationSecretsGenerator
@@ -46,6 +47,10 @@ class CredentialProvisioningService(
     private val bootstrapClient: GatewayBootstrapClient = GatewayBootstrapClient(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val transferIdProvider: () -> String = { "tx_${UUID.randomUUID().toString().replace("-", "")}" },
+    /** Revokes a gateway's task grants and returns how many could not be confirmed. */
+    private val revokeGatewayGrants: suspend (String) -> Int = { gatewayId ->
+        TaskAuthorizationService(registrationStore).revokeGatewayGrants(gatewayId)
+    },
 ) {
     /** Return only `ACTIVE` associations matching [canonicalRepoId] (usable by Phase 6). */
     suspend fun listEligibleAssociationsForRepo(
@@ -553,7 +558,8 @@ class CredentialProvisioningService(
             .filter { it.status != GatewayCredentialStatus.REVOKED }
 
         var revokedCount = 0
-        var pendingCount = 0
+        // Grants first: public-repository grants have no credential whose revocation would end them.
+        var pendingCount = revokeGatewayGrants(gatewayId)
         var failedCount = 0
         for (assoc in activeAssocs) {
             when (revokeCredential(gatewayId, assoc.credentialId)) {
@@ -765,6 +771,7 @@ class CredentialProvisioningService(
             lastError = error.message,
         )
         registrationStore.saveAssociation(updated)
+        registrationStore.markGrantsPendingForCredential(assoc.gatewayId, assoc.credentialId)
         refreshGatewayCredentialSummary(assoc.gatewayId)
         return ProvisioningOutcome.PendingOfflineSync(updated, error)
     }

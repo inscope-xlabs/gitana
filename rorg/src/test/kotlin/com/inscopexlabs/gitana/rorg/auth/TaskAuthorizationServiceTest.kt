@@ -39,6 +39,67 @@ class TaskAuthorizationServiceTest {
     private val nowMs = 1_766_700_000_000L
     private val baseSha = "b".repeat(40)
 
+    private suspend fun issue(service: TaskAuthorizationService, taskId: String): String =
+        (
+            service.authorizeTask(
+                TaskGrantRequest(
+                    taskId = taskId,
+                    canonicalRepoId = "github:inscopexlabs/gitana",
+                    visibility = GrantVisibility.PUBLIC,
+                    baseSha = "a".repeat(40),
+                    allowedPaths = listOf("README.md"),
+                    routeMode = GrantRouteMode.DIRECT,
+                ),
+            ) as TaskAuthOutcome.Succeeded
+            ).value.record.grantId
+
+    @Test
+    fun `queued revocation blocks suspend and resume`() = runTest {
+        val store = FakeRegStore()
+        seedGateway(store)
+        val client = FakeGrantClient()
+        val service = TaskAuthorizationService(store, client, clockEpochMs = { nowMs })
+        val id = issue(service, "task-q")
+        service.suspendGrant(id)
+        client.failNetwork = true
+        service.revokeGrant(id)
+        client.failNetwork = false
+
+        assertTrue(service.resumeGrant(id) is TaskAuthOutcome.Failed)
+        assertTrue(store.grants[id]!!.revocationPendingSync)
+        assertEquals(GrantStatus.REVOKED, store.grants[id]!!.status)
+    }
+
+    @Test
+    fun `offline pause is queued and delivered by the retry`() = runTest {
+        val store = FakeRegStore()
+        seedGateway(store)
+        val client = FakeGrantClient()
+        val service = TaskAuthorizationService(store, client, clockEpochMs = { nowMs })
+        val id = issue(service, "task-p")
+        client.failNetwork = true
+        assertTrue(service.suspendGrant(id) is TaskAuthOutcome.PendingOfflineSync)
+        assertTrue(store.grants[id]!!.suspensionPendingSync)
+
+        client.failNetwork = false
+        service.retryPendingGrantRevocations()
+        assertEquals(GrantStatus.SUSPENDED, client.remote[id]!!.status)
+        assertEquals(false, store.grants[id]!!.suspensionPendingSync)
+    }
+
+    @Test
+    fun `gateway grants that cannot be revoked are reported`() = runTest {
+        val store = FakeRegStore()
+        seedGateway(store)
+        val client = FakeGrantClient()
+        val service = TaskAuthorizationService(store, client, clockEpochMs = { nowMs })
+        issue(service, "task-d")
+        client.failNetwork = true
+        assertEquals(1, service.revokeGatewayGrants("gw_1"))
+        client.failNetwork = false
+        assertEquals(0, service.revokeGatewayGrants("gw_1"))
+    }
+
     private class FakeRegStore : GatewayRegistrationStore() {
         val regs = linkedMapOf<String, GatewayRegistration>()
         val keys = linkedMapOf<String, ByteArray>()
@@ -168,6 +229,11 @@ class TaskAuthorizationServiceTest {
             controlKeyBytes: ByteArray,
             grantId: String,
         ): GrantClientResult<TaskGrantRecord> {
+            if (failNetwork) {
+                return GrantClientResult.Failure(
+                    TaskAuthError(TaskAuthErrorKind.NETWORK_ERROR, "Offline", retryable = true),
+                )
+            }
             val g = remote[grantId]!!
             val updated = g.copy(status = GrantStatus.SUSPENDED)
             remote[grantId] = updated

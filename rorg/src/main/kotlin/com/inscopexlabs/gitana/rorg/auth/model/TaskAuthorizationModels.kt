@@ -121,6 +121,8 @@ data class TaskGrantRecord(
     val createdAtIso: String,
     val expiresAtIso: String,
     val revocationPendingSync: Boolean = false,
+    /** A pause the gateway has not confirmed; the grant may still work remotely. */
+    val suspensionPendingSync: Boolean = false,
     val lastError: String? = null,
 ) {
     fun isEffectivelyExpired(nowIsoEpochMs: Long, expiresAtEpochMs: Long?): Boolean =
