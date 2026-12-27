@@ -33,6 +33,20 @@ data class AccessForm(
     val credentialId: String? = null,
     val linkMode: Boolean = false,
     val extraPaths: String = "",
+    /** For agents without network access: fetch the listed files and hand over their text. */
+    val pasteMode: Boolean = false,
+)
+
+/** One paste delivery: the files to fetch and the access needed to fetch them. */
+data class PasteRequest(
+    val taskKey: String,
+    val gatewayId: String?,
+    val canonicalRepoId: String,
+    val visibility: String,
+    val credentialSelection: String,
+    val baseSha: String,
+    val ref: String,
+    val files: List<String>,
 )
 
 sealed class AccessIssue {
@@ -60,12 +74,19 @@ class RorgTaskAccess(
     private val suspendGrants: suspend (taskKey: String) -> Unit,
     private val resumeGrants: suspend (taskKey: String) -> Unit,
     private val retryPending: suspend () -> Unit,
+    private val pasteBundle: suspend (PasteRequest) -> AccessIssue,
 ) {
     suspend fun grant(target: AccessTarget, form: AccessForm): AccessIssue {
         val branch = form.branch.trim()
         val extra = form.extraPaths.split(',').map { it.trim().trim('/') }.filter { it.isNotEmpty() }
-        val paths = (target.defaultPaths.map { it.trim('/') } + extra).filter { it.isNotEmpty() }.distinct()
-        if (paths.isEmpty()) return AccessIssue.Refused("Enter at least one path the agent may read.")
+        // A paste carries only the files named; default task folders are not expanded.
+        val defaults = if (form.pasteMode) emptyList() else target.defaultPaths.map { it.trim('/') }
+        val paths = (defaults + extra).filter { it.isNotEmpty() }.distinct()
+        if (paths.isEmpty()) {
+            return AccessIssue.Refused(
+                if (form.pasteMode) "Enter at least one file to paste." else "Enter at least one path the agent may read.",
+            )
+        }
         return try {
             val head = branchHead(target.repository, branch)
                 ?: return AccessIssue.Refused("The branch '$branch' could not be read.")
@@ -77,7 +98,11 @@ class RorgTaskAccess(
             val visibility = if (form.privateRepository) "private" else "public"
             val routeMode = if (form.linkMode) "link" else "direct"
             val repoId = "github:${target.repository}"
-            if (target.bridgeSession) {
+            if (form.pasteMode) {
+                pasteBundle(
+                    PasteRequest(target.taskKey, form.gatewayId, repoId, visibility, selection, head, branch, paths),
+                )
+            } else if (target.bridgeSession) {
                 sessionGrant(
                     BridgeRorgReadRequest(
                         taskId = target.taskKey,

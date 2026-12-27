@@ -75,6 +75,10 @@ class RorgTaskAccessTest {
         suspendGrants = { calls += "suspend:$it" },
         resumeGrants = { calls += "resume:$it" },
         retryPending = {},
+        pasteBundle = {
+            calls += "paste:${it.files.joinToString()}"
+            AccessIssue.Issued("files", null)
+        },
     )
 
     private val target = AccessTarget("t1", "o/r", "bbranch/t1", listOf("tasks/t1/"))
@@ -93,6 +97,15 @@ class RorgTaskAccessTest {
         access(listOf(LiveGrant("gb.s1", false))).reconcile { TaskAccessState.PAUSED }
         access(listOf(LiveGrant("gb.s1", true))).reconcile { TaskAccessState.ACTIVE }
         assertEquals(listOf("revoke:t1", "suspend:gb.s1", "resume:gb.s1"), calls)
+    }
+
+    @Test
+    fun pasteModeFetchesOnlyTheNamedFiles() = runTest {
+        val form = AccessForm("gw_1", "bbranch/t1", extraPaths = "README.md", pasteMode = true)
+        val issue = access().grant(target, form) as AccessIssue.Issued
+        assertEquals(null, issue.token)
+        assertEquals(listOf("paste:README.md"), calls)
+        assertTrue(access().grant(target, form.copy(extraPaths = "")) is AccessIssue.Refused)
     }
 
     @Test

@@ -80,7 +80,15 @@ fun RorgAccessDialog(
                 OutlinedTextField(
                     value = form.extraPaths,
                     onValueChange = { form = form.copy(extraPaths = it) },
-                    label = { Text(if (target.defaultPaths.isEmpty()) "Paths (comma separated)" else "Extra paths") },
+                    label = {
+                        Text(
+                            when {
+                                form.pasteMode -> "Files to paste (comma separated)"
+                                target.defaultPaths.isEmpty() -> "Paths (comma separated)"
+                                else -> "Extra paths"
+                            },
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Toggle("Private repository", form.privateRepository) {
@@ -97,7 +105,12 @@ fun RorgAccessDialog(
                     }
                 }
                 Toggle("Link mode (agent cannot send headers, 15 minutes)", form.linkMode) {
-                    form = form.copy(linkMode = it)
+                    form = form.copy(linkMode = it, pasteMode = false)
+                    issue = null
+                }
+                Toggle("Paste mode (agent has no network access)", form.pasteMode) {
+                    form = form.copy(pasteMode = it, linkMode = false)
+                    issue = null
                 }
                 Button(
                     enabled = !busy && form.gatewayId != null,
@@ -109,13 +122,13 @@ fun RorgAccessDialog(
                             busy = false
                         }
                     },
-                ) { Text("Grant access") }
+                ) { Text(if (form.pasteMode) "Fetch files" else "Grant access") }
                 when (val current = issue) {
                     is AccessIssue.Issued -> {
                         TextButton(onClick = {
                             val copied = clipboardCopier.copySensitive("RORG instructions", current.instructions)
                             status = if (copied) "Instructions copied." else "Copy failed."
-                        }) { Text("Copy instructions") }
+                        }) { Text(if (form.pasteMode) "Copy file contents" else "Copy instructions") }
                         val token = current.token
                         if (token != null) {
                             TextButton(onClick = {
