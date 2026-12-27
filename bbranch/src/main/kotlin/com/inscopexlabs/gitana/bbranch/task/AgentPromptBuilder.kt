@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.task
 
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchTask
+import com.inscopexlabs.gitana.bbranch.rorg.BbranchAccessInstructions
 
 /**
  * Builds the handoff prompt that the operator copies and gives to an external agent.
@@ -8,18 +9,20 @@ import com.inscopexlabs.gitana.bbranch.model.BuildBranchTask
  * The prompt is an instruction, not an enforcement boundary. The prompt never contains the
  * GitHub token of the app, and the app independently validates the paths the agent used
  * (POC plan, section 3).
+ *
+ * Phase 7: when [rorgAccess] is supplied, a dedicated RORG read section is appended. The
+ * short-lived grant token / link URL is included only in that section so the operator can
+ * deliver it through a protected channel. Existing write / patch delivery stays independent.
  */
 class AgentPromptBuilder {
 
     /**
      * Returns the complete handoff prompt for [task].
      *
-     * The prompt states the repository, the exact branch, the exact task file path, the
-     * objective, the permitted output directory, the expected file name, the instruction to
-     * commit and push, and the instruction not to merge, delete the branch, alter the base
-     * branch or write outside the output directory.
+     * @param rorgAccess optional Phase 7 RORG access instructions. When null, the prompt
+     *   behaves exactly as before Phase 7.
      */
-    fun build(task: BuildBranchTask): String {
+    fun build(task: BuildBranchTask, rorgAccess: BbranchAccessInstructions? = null): String {
         val builder = StringBuilder()
         builder.appendLine("# Build Branch task")
         builder.appendLine()
@@ -28,6 +31,7 @@ class AgentPromptBuilder {
         builder.appendLine("## Where the task lives")
         builder.appendLine("- Repository: " + task.repository.fullName)
         builder.appendLine("- Branch: " + task.branch)
+        builder.appendLine("- Base commit SHA: " + task.baseCommitSha)
         builder.appendLine("- Task contract: " + task.contractPath)
         builder.appendLine("- Task instructions: " + task.instructionPath)
         builder.appendLine()
@@ -38,16 +42,64 @@ class AgentPromptBuilder {
         builder.appendLine("- Write exactly one file: " + task.outputPath)
         builder.appendLine("- Write nothing else, and write nowhere else.")
         builder.appendLine()
+        if (rorgAccess != null) {
+            appendRorgSection(builder, rorgAccess)
+        }
         builder.appendLine("## Rules")
         builder.appendLine("- Commit and push the output file to the branch " + task.branch + ".")
         builder.appendLine("- Do not merge, do not delete the branch, do not change the base branch.")
         builder.appendLine("- Do not modify " + task.contractPath + " or " + task.instructionPath + ".")
         builder.appendLine("- Do not merge, rebase or force push any other branch.")
-        builder.appendLine("- Use your own GitHub credentials. Never ask for the credentials of the app.")
+        if (rorgAccess != null) {
+            builder.appendLine("- Use RORG for repository **reads**. Do not request a GitHub PAT from the operator.")
+            builder.appendLine("- Use your own credentials only for the **write** (commit and push) step, if required.")
+        } else {
+            builder.appendLine("- Use your own GitHub credentials. Never ask for the credentials of the app.")
+        }
         builder.appendLine()
         builder.appendLine("## When you are done")
         builder.appendLine("- Leave the output file committed on the branch. The app collects it from there.")
         return builder.toString()
+    }
+
+    fun formatRorgAccessBlock(access: BbranchAccessInstructions): String {
+        val builder = StringBuilder()
+        appendRorgSection(builder, access)
+        return builder.toString().trimEnd()
+    }
+
+    private fun appendRorgSection(builder: StringBuilder, access: BbranchAccessInstructions) {
+        builder.appendLine("## Repository read access (RORG)")
+        builder.appendLine("- Gateway: " + access.gatewayBaseUrl)
+        builder.appendLine("- Gateway ID: " + access.gatewayId)
+        builder.appendLine("- Grant ID: " + access.grantId)
+        builder.appendLine("- Canonical repository: " + access.canonicalRepoId)
+        builder.appendLine("- Repository URL: " + access.repositoryUrl)
+        builder.appendLine("- Base commit SHA (immutable): " + access.baseSha)
+        builder.appendLine("- Permitted paths: " + access.allowedPaths.joinToString(", "))
+        builder.appendLine("- Route mode: " + access.routeMode)
+        builder.appendLine("- Grant expires at: " + access.expiresAtIso)
+        builder.appendLine()
+        builder.appendLine("### Retrieval")
+        for (line in access.retrievalGuidance.lines()) {
+            builder.appendLine(line)
+        }
+        builder.appendLine()
+        builder.appendLine("### Primary endpoints")
+        for (endpoint in access.primaryEndpoints) {
+            builder.appendLine("- " + endpoint)
+        }
+        if (access.routeMode == "direct" && !access.grantToken.isNullOrBlank()) {
+            builder.appendLine()
+            builder.appendLine("### Grant token (sensitive — do not log or share)")
+            builder.appendLine(access.grantToken)
+        }
+        if (access.routeMode == "link" && !access.linkBaseUrl.isNullOrBlank()) {
+            builder.appendLine()
+            builder.appendLine("### Link base URL (sensitive — do not log or share)")
+            builder.appendLine(access.linkBaseUrl)
+        }
+        builder.appendLine()
     }
 
     /**
