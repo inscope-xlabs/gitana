@@ -14,6 +14,7 @@ Proposed changes to approved scope, architecture or requirements of the RORG imp
 |---|---|---|---|
 | CR-RORG-001 | Owner changes to scope and requirements | Approved | §2, Phases 2 to 6, 8 |
 | CR-RORG-002 | Class B link delivery and snapshot deferral | Approved | §5, Phases 1, 3, 8, 9 |
+| CR-RORG-003 | Pre-authentication rate limit and revoked-credential `PUT` refusal | Proposed | API contract |
 
 ## Entries
 
@@ -25,6 +26,10 @@ Approved by the owner, 2026-12-25 (D-RORG-05 to 10). Reflected in [ADD-RORG-001]
 
 Approved by the owner, 2026-12-25 (D-RORG-03 and 12): "Yes I accept the default; but defer the snapshots for now. I confirm the D-RORG-12 exception, do as recommended." Reflected in [ADD-RORG-002](addendum-register.md). The plan file is unchanged by this request.
 
+### CR-RORG-003: Pre-authentication rate limit and revoked-credential `PUT` refusal
+
+Proposed 2026-12-26. Commit `98f3940` added a per-IP limit of 20 requests per minute for unauthenticated admin requests, and made `PUT` on a revoked credential return `403`. Neither is in the accepted API contract. The code is on `main`; approval would add both to the contract.
+
 ## History
 
 | Date | Change |
@@ -32,3 +37,4 @@ Approved by the owner, 2026-12-25 (D-RORG-03 and 12): "Yes I accept the default;
 | 2026-12-25 | Register established empty. |
 | 2026-12-25 | CR-RORG-001 recorded as approved. |
 | 2026-12-25 | CR-RORG-002 recorded as approved. |
+| 2026-12-26 | CR-RORG-003 recorded as proposed. |
