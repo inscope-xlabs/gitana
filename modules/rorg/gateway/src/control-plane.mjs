@@ -1000,13 +1000,15 @@ async function handleCreateGrant({ body, requestId, store, gatewayId, gatewayOri
       return errorResponse({ status: 400, code: ERROR_CODES.INVALID_REQUEST, message: 'Public repos use credentialSelection.mode = "none".', requestId });
     }
   } else {
+    const isCredActiveAndUnexpired = (c) =>
+      c && c.status === CREDENTIAL_STATUS.ACTIVE && (!c.expiresAt || nowMs < Date.parse(c.expiresAt));
     if (sel.mode === 'explicit') {
       if (!isSafeId(sel.credentialId)) {
         return errorResponse({ status: 400, code: ERROR_CODES.INVALID_REQUEST, message: 'credentialId required for explicit mode.', requestId });
       }
       const cred = await store.getCredential(sel.credentialId);
-      if (!cred || cred.status !== CREDENTIAL_STATUS.ACTIVE) {
-        return errorResponse({ status: 403, code: ERROR_CODES.PAT_VALIDATION_FAILED, message: 'Selected credential is unavailable or revoked.', requestId });
+      if (!isCredActiveAndUnexpired(cred)) {
+        return errorResponse({ status: 403, code: ERROR_CODES.PAT_VALIDATION_FAILED, message: 'Selected credential is unavailable, expired, or revoked.', requestId });
       }
       if (cred.canonicalRepoId !== repo.canonicalId) {
         return errorResponse({ status: 403, code: ERROR_CODES.REPO_MISMATCH, message: 'Selected credential belongs to a different repository.', requestId });
@@ -1015,10 +1017,10 @@ async function handleCreateGrant({ body, requestId, store, gatewayId, gatewayOri
       boundCredentialVersion = cred.credentialVersion;
     } else if (sel.mode === 'inherit') {
       const matching = (await store.listCredentials()).filter(
-        (c) => c.canonicalRepoId === repo.canonicalId && c.status === CREDENTIAL_STATUS.ACTIVE,
+        (c) => c.canonicalRepoId === repo.canonicalId && isCredActiveAndUnexpired(c),
       );
       if (matching.length === 0) {
-        return errorResponse({ status: 403, code: ERROR_CODES.PAT_VALIDATION_FAILED, message: 'No active credential provisioned for this repository.', requestId });
+        return errorResponse({ status: 403, code: ERROR_CODES.PAT_VALIDATION_FAILED, message: 'No active unexpired credential provisioned for this repository.', requestId });
       }
       if (matching.length > 1) {
         return errorResponse({ status: 409, code: ERROR_CODES.CREDENTIAL_AMBIGUOUS, message: 'Multiple active credentials match this repository; specify credentialId explicitly.', requestId });
@@ -1118,8 +1120,9 @@ async function handleGrantAction({ grantId, action, requestId, store, nowMs, aud
   }
   if (grant.visibility === 'private') {
     const cred = await store.getCredential(grant.credentialId);
-    if (!cred || cred.status !== CREDENTIAL_STATUS.ACTIVE || cred.credentialVersion !== grant.credentialVersion) {
-      return errorResponse({ status: 403, code: ERROR_CODES.GRANT_REVOKED, message: 'Bound credential is no longer active at the grant version.', requestId });
+    const credExpired = cred?.expiresAt && nowMs >= Date.parse(cred.expiresAt);
+    if (!cred || cred.status !== CREDENTIAL_STATUS.ACTIVE || credExpired || cred.credentialVersion !== grant.credentialVersion) {
+      return errorResponse({ status: 403, code: ERROR_CODES.GRANT_REVOKED, message: 'Bound credential is no longer active and unexpired at the grant version.', requestId });
     }
   }
   const updated = { ...grant, status: GRANT_STATUS.ACTIVE };

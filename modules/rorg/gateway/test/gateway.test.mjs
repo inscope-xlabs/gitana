@@ -768,3 +768,147 @@ describe('RORG Gateway Core v1 — M1 close-out regressions', () => {
     assert.equal(ownerRes.status, 200);
   });
 });
+
+describe('RORG Gateway Core v1 — Phase 6 task-scoped authorization', () => {
+  const pass = async () => ({ ok: true, probeStatus: 'PASSED_PROBES' });
+
+  it('rejects expired credentials on grant creation (explicit & inherit) and resume', async () => {
+    const h = await createTestHarness({ patTransferVerifier: pass });
+    await h.register();
+
+    const soonExpiry = new Date(1_760_000_000_000 + 60_000).toISOString();
+    const prov = await h.signedAdmin('POST', '/v1/admin/credentials', {
+      credentialId: 'cred_exp',
+      canonicalRepoId: 'github:inscopexlabs/gitana',
+      tokenType: 'fine_grained_pat',
+      patValue: PAT_1,
+      expiresAt: soonExpiry,
+      transferId: 'tx_exp',
+    });
+    assert.equal(prov.status, 201);
+
+    const gRes = await h.signedAdmin('POST', '/v1/admin/grants', {
+      taskId: 'task_exp',
+      repository: { provider: 'github', owner: 'inscopexlabs', repo: 'gitana' },
+      visibility: 'private',
+      credentialSelection: { mode: 'explicit', credentialId: 'cred_exp' },
+      baseSha: BASE_SHA,
+      allowedPaths: ['src'],
+      routeMode: 'direct',
+      ttlSeconds: 3600,
+    });
+    assert.equal(gRes.status, 201);
+    const grant = await gRes.json();
+    assert.equal((await h.signedAdmin('POST', `/v1/admin/grants/${grant.grantId}/suspend`)).status, 200);
+
+    // Advance past credential expiry (61 s), grant itself still has ~3539 s left.
+    h.advanceSeconds(61);
+
+    const resumeRes = await h.signedAdmin('POST', `/v1/admin/grants/${grant.grantId}/resume`);
+    assert.equal(resumeRes.status, 403);
+    assert.equal((await resumeRes.json()).error.code, 'GRANT_REVOKED');
+
+    for (const sel of [{ mode: 'explicit', credentialId: 'cred_exp' }, { mode: 'inherit' }]) {
+      const denied = await h.signedAdmin('POST', '/v1/admin/grants', {
+        taskId: 'task_exp_2',
+        repository: { provider: 'github', owner: 'inscopexlabs', repo: 'gitana' },
+        visibility: 'private',
+        credentialSelection: sel,
+        baseSha: BASE_SHA,
+        allowedPaths: ['src'],
+        routeMode: 'direct',
+      });
+      assert.equal(denied.status, 403);
+      assert.equal((await denied.json()).error.code, 'PAT_VALIDATION_FAILED');
+    }
+  });
+
+  it('enforces D-RORG-07 (no agentIdentity), D-RORG-12 (<=900s link), and taskId list filtering', async () => {
+    const h = await createTestHarness();
+    await h.register();
+
+    const withAgent = await h.signedAdmin('POST', '/v1/admin/grants', {
+      taskId: 'task_a',
+      agentIdentity: 'agent-123',
+      repository: { provider: 'github', owner: 'octocat', repo: 'hello-world' },
+      visibility: 'public',
+      credentialSelection: { mode: 'none' },
+      baseSha: BASE_SHA,
+      allowedPaths: ['README.md'],
+      routeMode: 'direct',
+    });
+    assert.equal(withAgent.status, 400);
+
+    const badLinkTtl = await h.signedAdmin('POST', '/v1/admin/grants', {
+      taskId: 'task_a',
+      repository: { provider: 'github', owner: 'octocat', repo: 'hello-world' },
+      visibility: 'public',
+      credentialSelection: { mode: 'none' },
+      baseSha: BASE_SHA,
+      allowedPaths: ['README.md'],
+      routeMode: 'link',
+      ttlSeconds: 901,
+    });
+    assert.equal(badLinkTtl.status, 400);
+
+    const g1 = await h.signedAdmin('POST', '/v1/admin/grants', {
+      taskId: 'task_alpha',
+      repository: { provider: 'github', owner: 'octocat', repo: 'hello-world' },
+      visibility: 'public',
+      credentialSelection: { mode: 'none' },
+      baseSha: BASE_SHA,
+      allowedPaths: ['README.md'],
+      routeMode: 'direct',
+    });
+    assert.equal(g1.status, 201);
+    const g2 = await h.signedAdmin('POST', '/v1/admin/grants', {
+      taskId: 'task_beta',
+      repository: { provider: 'github', owner: 'octocat', repo: 'hello-world' },
+      visibility: 'public',
+      credentialSelection: { mode: 'none' },
+      baseSha: BASE_SHA,
+      allowedPaths: ['README.md'],
+      routeMode: 'link',
+      ttlSeconds: 300,
+    });
+    assert.equal(g2.status, 201);
+
+    const alphaOnly = await h.signedAdmin('GET', '/v1/admin/grants?taskId=task_alpha');
+    assert.equal(alphaOnly.status, 200);
+    const grants = (await alphaOnly.json()).grants;
+    assert.equal(grants.length, 1);
+    assert.equal(grants[0].taskId, 'task_alpha');
+    assert.equal(grants[0].grantToken, undefined);
+  });
+
+  it('idempotently revokes grants and blocks resume after revoke', async () => {
+    const h = await createTestHarness();
+    await h.register();
+
+    const gRes = await h.signedAdmin('POST', '/v1/admin/grants', {
+      taskId: 'task_rev',
+      repository: { provider: 'github', owner: 'octocat', repo: 'hello-world' },
+      visibility: 'public',
+      credentialSelection: { mode: 'none' },
+      baseSha: BASE_SHA,
+      allowedPaths: ['README.md'],
+      routeMode: 'direct',
+    });
+    assert.equal(gRes.status, 201);
+    const grant = await gRes.json();
+
+    assert.equal((await h.signedAdmin('POST', `/v1/admin/grants/${grant.grantId}/revoke`)).status, 200);
+    const secondRevoke = await h.signedAdmin('POST', `/v1/admin/grants/${grant.grantId}/revoke`);
+    assert.equal(secondRevoke.status, 200);
+    assert.equal((await secondRevoke.json()).status, 'revoked');
+
+    const resumeRes = await h.signedAdmin('POST', `/v1/admin/grants/${grant.grantId}/resume`);
+    assert.equal(resumeRes.status, 403);
+    assert.equal((await resumeRes.json()).error.code, 'GRANT_REVOKED');
+
+    const validateRes = await h.signedAdmin('POST', `/v1/admin/grants/${grant.grantId}/validate`);
+    assert.equal(validateRes.status, 200);
+    assert.equal((await validateRes.json()).valid, false);
+  });
+});
+

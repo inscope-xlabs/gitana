@@ -77,6 +77,8 @@ Phase 1 tasks include “Define authentication between Gitana and RORG” and th
 
 **Update 2026-12-25:** Mechanism specified in accepted Phase 1 contracts (`P1.2` §2, `P1.3` §5). Still `Open` until Phase 6–8 acceptance tests exist.
 
+**Update 2026-12-26 (Phase 6):** Phase 6 Task Grant API, `TaskAuthorizationService`, and grant lifecycle implemented in `:rorg` (`com.inscopexlabs.gitana.rorg.auth.*`) with 11 new JVM tests (`:rorg:testDebugUnitTest` 114/114) and 3 new gateway tests (`node --test` 26/26). Still `Open` until Phase 7–8 acceptance tests exist.
+
 ### RIR-004: PAT transfer protocol
 
 Phase 2 notes that Android Keystore does not secure transfer, and Phase 5 requires “secure credential transfer”. The concrete protocol (envelope encryption, one-time provisioning token, etc.) is left to Phase 1 / 5 design.
@@ -138,6 +140,8 @@ The free plan allows [10 ms CPU and 50 subrequests per request](https://develope
 PATs are provisioned in Phase 5; grants arrive in Phase 6. **Proposed path:** from Phase 3, refuse all private access without a valid grant.
 
 **Closes when:** a test shows a provisioned gateway refuses ungranted private access.
+
+**Update 2026-12-26 (Phase 6):** Default-deny and expired-credential rejection verified in mocked gateway tests (`gateway.test.mjs` 26/26) and `:rorg:testDebugUnitTest` (114/114). Still `Open` pending live provisioned Cloudflare deployment test.
 
 ### RIR-010: Phase order
 
@@ -309,3 +313,4 @@ Audit against `docs/Coding Standards.md` Standard 1 (Stages 1–3) found remaini
 | 2026-12-25 | Closed RIR-012 (#158 merged). |
 | 2026-12-25 | Phase 5 note added to RIR-004 (Android client transfer, association codec, `PUT` `transferId` idempotency, and tests implemented). RIR-004, RIR-006, RIR-008, RIR-009, and RIR-013 remain `Open` pending PR merge, live testing, and owner review. |
 | 2026-12-26 | M2 closure pass: added RIR-014 through RIR-028 (Issues 1–15). Verified `node --test modules/rorg/gateway/test/*.test.mjs` (23/23), `./gradlew :rorg:testDebugUnitTest --rerun-tasks` (103/103), and `compile_applet` (succeeded). Workspace has no `.git` repository, so commits/PR SHAs could not be created; all RIR-014–028 plus RIR-004, RIR-006, RIR-008, RIR-009, and RIR-013 remain `Open`. |
+| 2026-12-26 | Phase 6 update on RIR-003 and RIR-009 (`com.inscopexlabs.gitana.rorg.auth.*`, expired-credential checks in `control-plane.mjs`, `:rorg:testDebugUnitTest` 114/114, `node --test` 26/26, `compile_applet` succeeded). RIR-003, RIR-006, and RIR-009 remain `Open`. |

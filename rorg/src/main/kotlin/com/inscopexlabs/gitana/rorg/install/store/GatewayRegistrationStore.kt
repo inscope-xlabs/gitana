@@ -5,6 +5,9 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import com.inscopexlabs.gitana.rorg.auth.model.GrantStatus
+import com.inscopexlabs.gitana.rorg.auth.model.TaskGrantRecord
+import com.inscopexlabs.gitana.rorg.auth.store.TaskGrantCodec
 import com.inscopexlabs.gitana.rorg.install.model.GatewayRegistration
 import com.inscopexlabs.gitana.rorg.install.model.InstallationAttempt
 import com.inscopexlabs.gitana.rorg.provision.model.GatewayCredentialAssociation
@@ -112,6 +115,15 @@ open class GatewayRegistrationStore private constructor(
                         plaintext = GatewayAssociationCodec.encodeAssociations(assocs)
                             .toByteArray(StandardCharsets.UTF_8),
                         aad = GatewayAssociationCodec.aadForAssociations(),
+                    )
+                }
+                val grants = loadGrantsLocked().toMutableList()
+                if (grants.removeAll { it.gatewayId == gatewayId }) {
+                    writeEncryptedLocked(
+                        alias = TaskGrantCodec.ALIAS_GRANTS,
+                        plaintext = TaskGrantCodec.encodeGrants(grants)
+                            .toByteArray(StandardCharsets.UTF_8),
+                        aad = TaskGrantCodec.aadForGrants(),
                     )
                 }
             }
@@ -290,6 +302,117 @@ open class GatewayRegistrationStore private constructor(
                 removedCount
             }
         }
+
+    open suspend fun listGrants(
+        taskId: String? = null,
+        gatewayId: String? = null,
+    ): List<TaskGrantRecord> = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            loadGrantsLocked()
+                .filter { g ->
+                    (taskId == null || g.taskId == taskId) &&
+                        (gatewayId == null || g.gatewayId == gatewayId)
+                }
+                .sortedByDescending { it.createdAtIso }
+        }
+    }
+
+    open suspend fun getGrant(grantId: String): TaskGrantRecord? = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            loadGrantsLocked().firstOrNull { it.grantId == grantId }
+        }
+    }
+
+    open suspend fun saveGrant(grant: TaskGrantRecord): TaskGrantRecord = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            val list = loadGrantsLocked().toMutableList()
+            list.removeAll { it.grantId == grant.grantId }
+            list.add(grant)
+            writeEncryptedLocked(
+                alias = TaskGrantCodec.ALIAS_GRANTS,
+                plaintext = TaskGrantCodec.encodeGrants(list)
+                    .toByteArray(StandardCharsets.UTF_8),
+                aad = TaskGrantCodec.aadForGrants(),
+            )
+            grant
+        }
+    }
+
+    open suspend fun deleteGrant(grantId: String): Boolean = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            val list = loadGrantsLocked().toMutableList()
+            val removed = list.removeAll { it.grantId == grantId }
+            if (removed) {
+                writeEncryptedLocked(
+                    alias = TaskGrantCodec.ALIAS_GRANTS,
+                    plaintext = TaskGrantCodec.encodeGrants(list)
+                        .toByteArray(StandardCharsets.UTF_8),
+                    aad = TaskGrantCodec.aadForGrants(),
+                )
+            }
+            removed
+        }
+    }
+
+    open suspend fun deleteGrantsForGateway(gatewayId: String): Int = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            val list = loadGrantsLocked().toMutableList()
+            val before = list.size
+            list.removeAll { it.gatewayId == gatewayId }
+            val removedCount = before - list.size
+            if (removedCount > 0) {
+                writeEncryptedLocked(
+                    alias = TaskGrantCodec.ALIAS_GRANTS,
+                    plaintext = TaskGrantCodec.encodeGrants(list)
+                        .toByteArray(StandardCharsets.UTF_8),
+                    aad = TaskGrantCodec.aadForGrants(),
+                )
+            }
+            removedCount
+        }
+    }
+
+    /** Marks local grant metadata REVOKED when the bound credential is revoked or rotated. */
+    open suspend fun revokeLocalGrantsForCredential(
+        gatewayId: String,
+        credentialId: String,
+        onlyBelowVersion: Int? = null,
+    ): Int = withContext(Dispatchers.IO) {
+        synchronized(ioLock) {
+            val list = loadGrantsLocked().toMutableList()
+            var count = 0
+            for (i in list.indices) {
+                val g = list[i]
+                val versionMatch = onlyBelowVersion == null || (g.credentialVersion ?: 0) < onlyBelowVersion
+                val activeOrSuspended = g.status == GrantStatus.ACTIVE || g.status == GrantStatus.SUSPENDED
+                if (g.gatewayId == gatewayId && g.credentialId == credentialId && versionMatch && activeOrSuspended) {
+                    list[i] = g.copy(status = GrantStatus.REVOKED, revocationPendingSync = false)
+                    count++
+                }
+            }
+            if (count > 0) {
+                writeEncryptedLocked(
+                    alias = TaskGrantCodec.ALIAS_GRANTS,
+                    plaintext = TaskGrantCodec.encodeGrants(list)
+                        .toByteArray(StandardCharsets.UTF_8),
+                    aad = TaskGrantCodec.aadForGrants(),
+                )
+            }
+            count
+        }
+    }
+
+    private fun loadGrantsLocked(): List<TaskGrantRecord> {
+        val raw = readEncryptedLocked(
+            alias = TaskGrantCodec.ALIAS_GRANTS,
+            aad = TaskGrantCodec.aadForGrants(),
+        ) ?: return emptyList()
+        return try {
+            TaskGrantCodec.decodeGrants(String(raw, StandardCharsets.UTF_8))
+        } finally {
+            raw.fill(0)
+        }
+    }
 
     private fun loadAssociationsLocked(): List<GatewayCredentialAssociation> {
         val raw = readEncryptedLocked(

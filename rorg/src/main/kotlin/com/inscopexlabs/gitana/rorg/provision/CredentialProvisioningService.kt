@@ -342,6 +342,11 @@ class CredentialProvisioningService(
                     nowEpochMs = clock(),
                 )
                 registrationStore.saveAssociation(updated)
+                registrationStore.revokeLocalGrantsForCredential(
+                    gatewayId = reg.gatewayId,
+                    credentialId = targetCredentialId,
+                    onlyBelowVersion = updated.credentialVersion,
+                )
                 refreshGatewayCredentialSummary(reg.gatewayId)
                 ProvisioningOutcome.Succeeded(updated, revokedGrants = result.value.revokedGrants)
             }
@@ -404,6 +409,7 @@ class CredentialProvisioningService(
                         lastError = result.error.message,
                     ).also {
                         registrationStore.saveAssociation(it)
+                        registrationStore.revokeLocalGrantsForCredential(gatewayId, assoc.credentialId)
                         refreshGatewayCredentialSummary(gatewayId)
                     }
                 } else {
@@ -467,6 +473,7 @@ class CredentialProvisioningService(
                     lastError = null,
                 )
                 registrationStore.saveAssociation(updated)
+                registrationStore.revokeLocalGrantsForCredential(gatewayId, credentialId)
                 refreshGatewayCredentialSummary(gatewayId)
                 ProvisioningOutcome.Succeeded(updated, revokedGrants = result.value.revokedGrants)
             }

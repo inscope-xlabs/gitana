@@ -95,6 +95,12 @@ class CredentialProvisioningServiceTest {
             associations[association.gatewayId to association.credentialId] = association
             return association
         }
+
+        override suspend fun revokeLocalGrantsForCredential(
+            gatewayId: String,
+            credentialId: String,
+            onlyBelowVersion: Int?,
+        ): Int = 0
     }
 
     private class FakeProvisioningClient : GatewayProvisioningClient() {
