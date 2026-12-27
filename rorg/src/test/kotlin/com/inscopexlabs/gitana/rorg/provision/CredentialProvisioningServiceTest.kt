@@ -61,6 +61,11 @@ class CredentialProvisioningServiceTest {
     }
 
     private class FakeGatewayRegistrationStore : GatewayRegistrationStore() {
+        private val grants = linkedMapOf<String, com.inscopexlabs.gitana.rorg.auth.model.TaskGrantRecord>()
+        override suspend fun listGrants(taskId: String?, gatewayId: String?) = grants.values.filter {
+            (taskId == null || it.taskId == taskId) && (gatewayId == null || it.gatewayId == gatewayId)
+        }
+        override suspend fun saveGrant(grant: com.inscopexlabs.gitana.rorg.auth.model.TaskGrantRecord) = grant.also { grants[it.grantId] = it }
         val registrations = linkedMapOf<String, GatewayRegistration>()
         val controlKeys = linkedMapOf<String, ByteArray>()
         val associations = linkedMapOf<Pair<String, String>, GatewayCredentialAssociation>()
