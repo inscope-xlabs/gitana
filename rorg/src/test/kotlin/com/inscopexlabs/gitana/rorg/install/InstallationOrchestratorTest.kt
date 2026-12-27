@@ -97,6 +97,7 @@ class InstallationOrchestratorTest {
         var uploadedSecrets = mutableMapOf<String, String>()
         var failOnSecretName: String? = null
         var workerAlreadyExists = false
+        var databaseInUse = false
         var workersDevEnabled = true
         var hasD1Binding = true
         val lastUploadedWorkerNames = mutableListOf<String>()
@@ -116,6 +117,9 @@ class InstallationOrchestratorTest {
             lastD1Names += databaseName
             return CloudflareResult.Success("d1_uuid_42")
         }
+
+        override suspend fun hasRegisteredGateway(apiToken: String, accountId: String, databaseId: String) =
+            CloudflareResult.Success(databaseInUse)
 
         override suspend fun executeD1Migration(apiToken: String, accountId: String, databaseId: String, statements: List<String>): CloudflareResult<Unit> {
             migrationCalls++
@@ -664,5 +668,45 @@ class InstallationOrchestratorTest {
         ) as InstallationOutcome.Failed
         assertEquals(InstallationStep.VERIFY_INSTALLATION, failed.error.step)
         assertEquals(InstallationErrorKind.OWNERSHIP_MISMATCH, failed.error.kind)
+    }
+
+    @Test
+    fun `closeout - refuses a D1 database that already belongs to a gateway before touching secrets`() = runTest {
+        val credStore = FakeCredentialStore()
+        val cfId = seedCloudflareToken(credStore)
+        val cfClient = FakeCloudflareClient().apply { databaseInUse = true }
+        val orchestrator = InstallationOrchestrator(
+            credentialStore = credStore,
+            registrationStore = FakeRegistrationStore(),
+            cloudflareClient = cfClient,
+            gatewayClient = FakeGatewayClient(),
+            bundleLoader = FakeBundleLoader(),
+        )
+        val failed = orchestrator.install(
+            InstallationConfig(cfId, "Second", "rorg-second"),
+        ) as InstallationOutcome.Failed
+        assertEquals(InstallationErrorKind.INVALID_CONFIG, failed.error.kind)
+        assertEquals(0, cfClient.uploadCalls)
+        assertTrue(cfClient.uploadedSecrets.isEmpty())
+    }
+
+    @Test
+    fun `closeout - resume accepts the resolved account id when none was selected`() = runTest {
+        val credStore = FakeCredentialStore()
+        val cfId = seedCloudflareToken(credStore)
+        val orchestrator = InstallationOrchestrator(
+            credentialStore = credStore,
+            registrationStore = FakeRegistrationStore(),
+            cloudflareClient = FakeCloudflareClient(),
+            gatewayClient = FakeGatewayClient().apply { failRegisterOnce = true },
+            bundleLoader = FakeBundleLoader(),
+        )
+        val config = InstallationConfig(cfId, "Resume", "rorg-resume")
+        val failed = orchestrator.install(config) as InstallationOutcome.Failed
+        val ok = orchestrator.install(
+            config = config.copy(selectedAccountId = "acc_42"),
+            resumeAttempt = failed.attempt,
+        )
+        assertTrue(ok is InstallationOutcome.Succeeded)
     }
 }
