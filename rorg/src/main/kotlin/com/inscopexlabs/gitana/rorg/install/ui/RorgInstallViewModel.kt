@@ -812,12 +812,9 @@ class RorgInstallViewModel(
         }
     }
 
-    private fun computeCanRetryDirectly(attempt: InstallationAttempt?): Boolean =
-        attempt?.let {
-            !it.secretsUploaded ||
-                it.registered ||
-                orchestrator.canRetryRegistrationDirectly(it.installationAttemptId)
-        } == true
+    // Every failed attempt can be retried: after a restart the orchestrator first tries signed-identity
+    // recovery, and only then asks for a bootstrap rotation.
+    private fun computeCanRetryDirectly(attempt: InstallationAttempt?): Boolean = attempt != null
 
     private fun buildConfirmedPatReposMap(state: RorgInstallUiState): Map<String, String> =
         buildMap {

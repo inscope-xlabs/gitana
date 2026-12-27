@@ -514,6 +514,17 @@ class CredentialProvisioningService(
             when (revokeCredential(reg.gatewayId, credentialId)) {
                 is ProvisioningOutcome.Succeeded -> revoked++
                 is ProvisioningOutcome.PendingOfflineSync -> pending++
+                is ProvisioningOutcome.Failed -> {
+                    // The local secret is about to go: keep a record so this revocation is retried.
+                    markPendingRevocationSync(
+                        assoc,
+                        ProvisioningError(
+                            kind = ProvisioningErrorKind.UNEXPECTED,
+                            message = "Gateway rejected the revocation; marked REVOCATION_PENDING_SYNC.",
+                        ),
+                    )
+                    failed++
+                }
                 else -> failed++
             }
         }
