@@ -51,6 +51,10 @@ class CredentialProvisioningService(
     private val revokeGatewayGrants: suspend (String) -> Int = { gatewayId ->
         TaskAuthorizationService(registrationStore).revokeGatewayGrants(gatewayId)
     },
+    /** Retries a gateway's queued grant revocations and pauses. */
+    private val retryPendingGrants: suspend (String) -> Unit = { gatewayId ->
+        TaskAuthorizationService(registrationStore).retryPendingGrantRevocations(gatewayId)
+    },
 ) {
     /** Return only `ACTIVE` associations matching [canonicalRepoId] (usable by Phase 6). */
     suspend fun listEligibleAssociationsForRepo(
@@ -494,6 +498,7 @@ class CredentialProvisioningService(
 
     /** Retries revocation sync for every `REVOCATION_PENDING_SYNC` credential on [gatewayId]. */
     suspend fun retryPendingRevocations(gatewayId: String): List<ProvisioningOutcome> {
+        retryPendingGrants(gatewayId)
         val pending = registrationStore.listAssociations(gatewayId)
             .filter { it.status == GatewayCredentialStatus.REVOCATION_PENDING_SYNC }
         return pending.map { revokeCredential(gatewayId, it.credentialId) }

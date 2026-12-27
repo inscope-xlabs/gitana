@@ -10,17 +10,17 @@ import com.inscopexlabs.gitana.bbranch.rorg.BbranchAccessInstructions
  * GitHub token of the app, and the app independently validates the paths the agent used
  * (POC plan, section 3).
  *
- * Phase 7: when [rorgAccess] is supplied, a dedicated RORG read section is appended. The
- * short-lived grant token / link URL is included only in that section so the operator can
- * deliver it through a protected channel. Existing write / patch delivery stays independent.
+ * Phase 7: when [rorgAccess] is supplied, a dedicated RORG read section is appended. A direct
+ * grant token is never written into the prompt; the operator delivers it separately. A link
+ * URL may be included (`ADD-RORG-002`). Existing write / patch delivery stays independent.
  */
 class AgentPromptBuilder {
 
     /**
      * Returns the complete handoff prompt for [task].
      *
-     * @param rorgAccess optional Phase 7 RORG access instructions. When null, the prompt
-     *   behaves exactly as before Phase 7.
+     * @param rorgAccess optional Phase 7 RORG access instructions. When null, no RORG
+     *   section is added.
      */
     fun build(task: BuildBranchTask, rorgAccess: BbranchAccessInstructions? = null): String {
         val builder = StringBuilder()
@@ -89,10 +89,10 @@ class AgentPromptBuilder {
         for (endpoint in access.primaryEndpoints) {
             builder.appendLine("- " + endpoint)
         }
-        if (access.routeMode == "direct" && !access.grantToken.isNullOrBlank()) {
+        if (access.routeMode == "direct") {
             builder.appendLine()
-            builder.appendLine("### Grant token (sensitive — do not log or share)")
-            builder.appendLine(access.grantToken)
+            builder.appendLine("### Grant token")
+            builder.appendLine("The token is not in this prompt. Wait for the operator to supply it through a protected channel.")
         }
         if (access.routeMode == "link" && !access.linkBaseUrl.isNullOrBlank()) {
             builder.appendLine()

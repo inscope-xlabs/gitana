@@ -35,7 +35,7 @@ class RorgBackedRepositoryAccessPort(
         if (!config.enabled) return BbranchAccessResult.NotConfigured
 
         val paths = (defaultPaths + config.extraAllowedPaths)
-            .map { it.trim().trimStart('/') }
+            .map { it.trim().trim('/') }
             .filter { it.isNotEmpty() }
             .distinct()
 

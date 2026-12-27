@@ -35,7 +35,7 @@ open class RorgRepositoryAccessClient(
      */
     open suspend fun listGateways(): List<GatewaySummary> {
         return gatewayStore.listRegistrations()
-            .filter { it.status == GatewayStatus.REGISTERED }
+            .filter { it.status == GatewayStatus.REGISTERED && it.ownershipVerified }
             .map {
                 GatewaySummary(
                     gatewayId = it.gatewayId,
@@ -113,10 +113,12 @@ open class RorgRepositoryAccessClient(
         }
     }
 
-    /** Revokes all grants for [taskId] across registered gateways (best-effort). */
+    /**
+     * Revokes all grants for [taskId]. Returns only the confirmed count; unconfirmed
+     * revocations stay queued and are retried with the gateway's pending revocations.
+     */
     open suspend fun revokeTaskGrants(taskId: String): Int {
-        val result = authorizationService.revokeTaskGrants(taskId)
-        return result.updated.size + result.pendingSync.size
+        return authorizationService.revokeTaskGrants(taskId).updated.size
     }
 
     /** Suspends all grants for [taskId] (best-effort). */
@@ -142,11 +144,12 @@ open class RorgRepositoryAccessClient(
             GrantRouteMode.DIRECT -> listOf(
                 "GET $base/v1/repo/file?path={path}",
                 "GET $base/v1/repo/tree?path={path}",
-                "GET $base/v1/repo/meta",
+                "GET $base/v1/repo/info",
             )
             GrantRouteMode.LINK -> listOf(
                 "GET ${secret.linkBaseUrl ?: "$base/v1/l/{token}"}/file?path={path}",
                 "GET ${secret.linkBaseUrl ?: "$base/v1/l/{token}"}/tree?path={path}",
+                "GET ${secret.linkBaseUrl ?: "$base/v1/l/{token}"}/info",
             )
         }
         val guidance = buildString {

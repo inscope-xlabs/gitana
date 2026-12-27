@@ -57,7 +57,7 @@ class AgentPromptRorgIntegrationTest {
         )
         val prompt = builder.build(sampleTask(), access)
         assertTrue(prompt.contains("Repository read access (RORG)"))
-        assertTrue(prompt.contains("grt_secret_value"))
+        assertFalse("A bearer token must never be in handoff text", prompt.contains("grt_secret_value"))
         assertTrue(prompt.contains("Use RORG for repository **reads**"))
         assertFalse(prompt.contains("Use your own GitHub credentials. Never ask for the credentials of the app."))
         assertTrue(prompt.contains("https://rorg.example.workers.dev"))
