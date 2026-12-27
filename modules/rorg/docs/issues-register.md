@@ -42,6 +42,7 @@ Deficiencies, ambiguities, severity, implications and resolution status for the 
 | RIR-026 | Admin rate limit ran before HMAC authentication, allowing unauthenticated quota exhaustion (M2 #13) | Low | Defect | Open |
 | RIR-027 | Missing M2 tests for Install VM, D1 adapter, bundle packaging, shared vectors, and CF steps (M2 #14) | Low | Gap | Open |
 | RIR-028 | Phase 4 & 5 Kotlin files have unmet Coding Standard 1 (Stages 2–3) requirements (M2 #15) | Low | Deviation | Open |
+| RIR-029 | Phase 7 is not wired into the app | High | Gap | Open |
 
 ## Entries
 
@@ -301,6 +302,17 @@ Audit against `docs/Coding Standards.md` Standard 1 (Stages 1–3) found remaini
 
 **Closes when:** Owner accepts deviations or schedules refactoring PRs.
 
+### RIR-029: Phase 7 is not wired into the app
+
+Found in review 2026-12-27. Nothing in production constructs `RorgBackedRepositoryAccessPort` or `RorgBackedReadAccessPort`, so no task requests a grant. Still to do:
+
+1. Inject the port into `BuildBranchGraph`, and add gateway, credential and path options to task creation.
+2. Pin the grant to the task branch head after the task files are committed (they are written after `baseCommitSha`, so a grant at that SHA cannot read them).
+3. Add protected delivery of the direct grant token; the handoff prompt deliberately omits it.
+4. Revoke and suspend grants on task end and pause (Phase 6 lifecycle has no app caller).
+5. Add a GitBridge consumer for the read port.
+6. State an alternative retrieval method and the unsupported case in the handoff.
+
 ## History
 
 | Date | Change |
@@ -315,3 +327,4 @@ Audit against `docs/Coding Standards.md` Standard 1 (Stages 1–3) found remaini
 | 2026-12-26 | M2 closure pass: added RIR-014 through RIR-028 (Issues 1–15). Verified `node --test modules/rorg/gateway/test/*.test.mjs` (23/23), `./gradlew :rorg:testDebugUnitTest --rerun-tasks` (103/103), and `compile_applet` (succeeded). Workspace has no `.git` repository, so commits/PR SHAs could not be created; all RIR-014–028 plus RIR-004, RIR-006, RIR-008, RIR-009, and RIR-013 remain `Open`. |
 | 2026-12-26 | Phase 6 update on RIR-003 and RIR-009 (`com.inscopexlabs.gitana.rorg.auth.*`, expired-credential checks in `control-plane.mjs`, `:rorg:testDebugUnitTest` 114/114, `node --test` 26/26, `compile_applet` succeeded). RIR-003, RIR-006, and RIR-009 remain `Open`. |
 | 2026-12-26 | M2 close-out (#167): fixed gaps left in `98f3940` for RIR-014, 015 and 019 (secret retention on redeploy, resume after restart, lost-response recovery, D1 reuse, rejected revocation). RIR-025, 026 and 028 carry forward as M2 limits. |
+| 2026-12-27 | RIR-029 recorded. |
