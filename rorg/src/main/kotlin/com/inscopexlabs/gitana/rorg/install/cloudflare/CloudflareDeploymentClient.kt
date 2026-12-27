@@ -183,6 +183,25 @@ open class CloudflareDeploymentClient(
         CloudflareResult.Success(Unit)
     }
 
+    /** True when the database already holds a registered gateway. Call after the schema migration. */
+    open suspend fun hasRegisteredGateway(
+        apiToken: String,
+        accountId: String,
+        databaseId: String,
+    ): CloudflareResult<Boolean> = withContext(Dispatchers.IO) {
+        val url = "$apiBaseUrl/accounts/$accountId/d1/database/$databaseId/query"
+        val payload = JSONObject().put("sql", "SELECT COUNT(*) AS n FROM gateway_meta").toString()
+        val request = authedRequest(url, apiToken)
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeEnvelope(request) { envelope ->
+            // Throws on an unexpected shape, so an unreadable answer fails closed.
+            envelope.getJSONArray("result").getJSONObject(0)
+                .getJSONArray("results").getJSONObject(0)
+                .getInt("n") > 0
+        }
+    }
+
     open suspend fun uploadWorkerModule(
         apiToken: String,
         accountId: String,
@@ -193,6 +212,8 @@ open class CloudflareDeploymentClient(
         val metadata = JSONObject()
             .put("main_module", bundle.mainModule)
             .put("compatibility_date", bundle.compatibilityDate)
+            // Without this, a re-upload drops Worker Secrets, including RORG_KEK_V1.
+            .put("keep_bindings", JSONArray().put("secret_text"))
             .put(
                 "bindings",
                 JSONArray().put(

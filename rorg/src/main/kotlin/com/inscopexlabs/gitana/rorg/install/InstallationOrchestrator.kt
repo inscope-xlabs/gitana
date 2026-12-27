@@ -126,17 +126,19 @@ class InstallationOrchestrator(
             val resourcesTouched = resumeAttempt.workerUploaded ||
                 resumeAttempt.secretsUploaded ||
                 resumeAttempt.registered
-            val accountEdited = resumeAttempt.config.selectedAccountId != config.selectedAccountId
+            // A null selection means "keep": compare against the account the attempt actually resolved.
+            val accountEdited = config.selectedAccountId != null &&
+                config.selectedAccountId != (resumeAttempt.config.selectedAccountId ?: resumeAttempt.accountId)
             val workerNameEdited = resumeAttempt.config.workerName != config.workerName
             val d1NameEdited = resumeAttempt.config.d1DatabaseName != config.d1DatabaseName
-            if (resourcesTouched && (accountEdited || workerNameEdited)) {
+            if (resourcesTouched && (accountEdited || workerNameEdited || d1NameEdited)) {
                 return failAttempt(
                     resumeAttempt.copy(updatedAtEpochMs = now),
                     resumeAttempt.failedStep ?: InstallationStep.CONNECT_ACCOUNT,
                     InstallationError(
                         kind = InstallationErrorKind.INVALID_CONFIG,
                         step = resumeAttempt.failedStep ?: InstallationStep.CONNECT_ACCOUNT,
-                        message = "Cannot change Cloudflare account or Worker name after deployment started. Discard this attempt to start fresh.",
+                        message = "Cannot change Cloudflare account, Worker name or D1 database name after deployment started. Discard this attempt to start fresh.",
                     ),
                 )
             }
@@ -298,7 +300,8 @@ class InstallationOrchestrator(
                 updatedAtEpochMs = clock(),
             )
             registrationStore.saveAttempt(attempt)
-        } else if (allowUpdateExistingWorker && attempt.registered) {
+        } else if (attempt.registered) {
+            // A saved registration means this attempt is a redeploy, whatever the checkbox says after a restart.
             matchedExistingRegistration = registrationStore.listRegistrations().firstOrNull {
                 it.cloudflareAccountId == accountId && it.workerName == config.workerName
             }
@@ -313,7 +316,7 @@ class InstallationOrchestrator(
 
         // Issue 2: If resuming after secretsUploaded && !registered (e.g. lost 201 response or app restart),
         // check if the control key was already saved before registerGateway and matches /v1/admin/identity.
-        if (attempt.secretsUploaded && !attempt.registered && !rotateBootstrapToken) {
+        if (attempt.secretsUploaded && !attempt.registered) {
             val savedGwId = attempt.gatewayId
             val savedKeyId = attempt.controlKeyId
             if (!savedGwId.isNullOrBlank() && !savedKeyId.isNullOrBlank()) {
@@ -348,13 +351,16 @@ class InstallationOrchestrator(
                     InstallationStep.GENERATE_SECRETS,
                     InstallationError(InstallationErrorKind.UNEXPECTED, InstallationStep.GENERATE_SECRETS, "Missing gatewayId on resumed attempt."),
                 )
+            // Keep any control key already saved: the gateway may hold it even though the 201 was lost.
+            val savedKeyId = attempt.controlKeyId
+            val savedKey = savedKeyId?.let { registrationStore.readControlKey(existingGatewayId, it) }
             val rotatedForSameGateway = GeneratedSecrets(
                 gatewayId = existingGatewayId,
-                controlKeyId = rotated.controlKeyId,
+                controlKeyId = if (savedKey != null) savedKeyId else rotated.controlKeyId,
                 kekBytes = ByteArray(0),
                 bootstrapTokenChars = rotated.bootstrapTokenChars.copyOf(),
                 bootstrapTokenHash = rotated.bootstrapTokenHash,
-                controlKeyBytes = rotated.controlKeyBytes.copyOf(),
+                controlKeyBytes = savedKey ?: rotated.controlKeyBytes.copyOf(),
                 registrationNonce = rotated.registrationNonce,
             ).also { it.clearKek() }
             rotated.clearAll()
@@ -557,6 +563,29 @@ class InstallationOrchestrator(
                 }
                 attempt = attempt.copy(migrationApplied = true, updatedAtEpochMs = clock())
                 registrationStore.saveAttempt(attempt)
+            }
+
+            // Never take over another gateway's database: a new KEK could not read it and registration would 409.
+            if (!attempt.workerUploaded) {
+                val inUse = cloudflareClient.hasRegisteredGateway(cfToken, accountId, d1DatabaseId)
+                if (inUse is CloudflareResult.Failure) {
+                    return failAttempt(
+                        attempt,
+                        InstallationStep.DEPLOY_RESOURCES,
+                        InstallationError(inUse.kind, InstallationStep.DEPLOY_RESOURCES, inUse.message, inUse.httpCode, inUse.retryable),
+                    )
+                }
+                if ((inUse as CloudflareResult.Success).value) {
+                    return failAttempt(
+                        attempt.copy(d1DatabaseId = null, migrationApplied = false),
+                        InstallationStep.DEPLOY_RESOURCES,
+                        InstallationError(
+                            InstallationErrorKind.INVALID_CONFIG,
+                            InstallationStep.DEPLOY_RESOURCES,
+                            "D1 database '${config.d1DatabaseName}' already belongs to a gateway. Choose a different database name.",
+                        ),
+                    )
+                }
             }
 
             // 4c. Upload Worker ES-module bundle with RORG_DB binding

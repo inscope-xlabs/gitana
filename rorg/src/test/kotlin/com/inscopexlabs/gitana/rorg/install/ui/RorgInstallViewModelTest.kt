@@ -130,6 +130,8 @@ class RorgInstallViewModelTest {
             CloudflareResult.Success(false)
         override suspend fun createOrFindD1Database(apiToken: String, accountId: String, databaseName: String) =
             CloudflareResult.Success("d1_1")
+        override suspend fun hasRegisteredGateway(apiToken: String, accountId: String, databaseId: String) =
+            CloudflareResult.Success(false)
         override suspend fun executeD1Migration(apiToken: String, accountId: String, databaseId: String, statements: List<String>) =
             CloudflareResult.Success(Unit)
         override suspend fun uploadWorkerModule(apiToken: String, accountId: String, scriptName: String, d1DatabaseId: String, bundle: WorkerBundle): CloudflareResult<Unit> {

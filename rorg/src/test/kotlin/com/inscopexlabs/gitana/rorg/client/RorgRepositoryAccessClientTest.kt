@@ -183,6 +183,7 @@ class RorgRepositoryAccessClientTest {
         ownershipVerified = verified,
         snapshotsSupported = false,
         registeredAtEpochMs = 0L,
+        lastVerifiedAtEpochMs = 0L,
     )
 
     private class FakeStore(

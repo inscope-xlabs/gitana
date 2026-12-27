@@ -117,8 +117,10 @@ class CloudflareDeploymentClientTest {
     @Test
     fun `uploadWorkerModule sends multipart ES modules and D1 binding metadata`() = runTest {
         var sawMultipart = false
+        var sent = ""
         val client = clientWithHandler { req ->
             sawMultipart = req.body?.contentType()?.type == "multipart"
+            sent = okio.Buffer().also { req.body?.writeTo(it) }.readUtf8()
             jsonResponse(req, 200, """{"success":true,"result":{}}""")
         }
         val bundle = WorkerBundle(
@@ -132,6 +134,7 @@ class CloudflareDeploymentClientTest {
         val res = client.uploadWorkerModule("tok", "acc_1", "rorg-gw", "d1-uuid", bundle)
         assertTrue(res is CloudflareResult.Success)
         assertTrue(sawMultipart)
+        assertTrue("Secrets such as the KEK must survive re-upload", sent.contains("\"keep_bindings\":[\"secret_text\"]"))
     }
 
     @Test
