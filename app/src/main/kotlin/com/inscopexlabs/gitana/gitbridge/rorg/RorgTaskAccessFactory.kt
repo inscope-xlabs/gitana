@@ -17,7 +17,7 @@ fun createRorgTaskAccess(context: Context, bbranch: BuildBranchGraph): RorgTaskA
     return RorgTaskAccess(
         taskPort = RorgBackedRepositoryAccessPort(client),
         sessionPort = RorgBackedReadAccessPort(client),
-        gateways = { client.listGateways().map { AccessChoice(it.gatewayId, it.displayName) } },
+        gateways = { client.listGateways().map { AccessChoice(it.gatewayId, it.displayName ?: it.gatewayId) } },
         credentials = { gatewayId, repository ->
             provisioning.listEligibleAssociationsForRepo(gatewayId, "github:$repository")
                 .map { AccessChoice(it.credentialId, it.displayName) }
