@@ -80,6 +80,8 @@ Phase 1 tasks include “Define authentication between Gitana and RORG” and th
 
 **Update 2026-12-26 (Phase 6):** Phase 6 Task Grant API, `TaskAuthorizationService`, and grant lifecycle implemented in `:rorg` (`com.inscopexlabs.gitana.rorg.auth.*`) with 11 new JVM tests (`:rorg:testDebugUnitTest` 114/114) and 3 new gateway tests (`node --test` 26/26). Still `Open` until Phase 7–8 acceptance tests exist.
 
+**Update 2026-12-27 (Phase 8):** Phase 8 `RORG-DIRECT`, `RORG-LINK`, and `RORG-PASTE` delivery layer implemented in `:rorg` (`com.inscopexlabs.gitana.rorg.access.*`) with 12 new JVM tests (`:rorg:testDebugUnitTest` 128/128) and 1 new gateway parity test (`node --test` 27/27). Still `Open` until Phase 7 acceptance tests also exist and the owner closes the item.
+
 ### RIR-004: PAT transfer protocol
 
 Phase 2 notes that Android Keystore does not secure transfer, and Phase 5 requires “secure credential transfer”. The concrete protocol (envelope encryption, one-time provisioning token, etc.) is left to Phase 1 / 5 design.
@@ -106,6 +108,8 @@ Phase 8 acknowledges restricted agents and snapshot delivery, yet does not enume
 
 **Update 2026-12-25 (Phase 1 closeout):** `Accepted`. Explicit agent-class/route fallback matrix and `ACCESS_UNSUPPORTED` (`NO_VIABLE_PATH`) signalling are now in accepted `P1.1` §7 & §7.1. Pull-request reference pending.
 
+**Update 2026-12-27 (Phase 8):** Implemented in `AgentRouteSelector` and `AgentAccessDeliveryService` with unit tests (`AgentRouteSelectorTest` 5/5, `AgentAccessDeliveryServiceTest` 3/3) and documented in `rorg-agent-access-guide-v1.md`. Status remains `Accepted`.
+
 ### RIR-006: Proving read-only access
 
 GitHub offers no way to query a fine-grained PAT's permissions ([community discussion](https://github.com/orgs/community/discussions/156115)). A successful read does not show that writing is impossible.
@@ -127,6 +131,8 @@ A GET-only agent cannot send headers, so the grant must be in the URL, and Phase
 **Update 2026-12-25:** D-RORG-12 decided (A, 15-minute maximum, revoked at task end; ADD-RORG-002). Still open: reflect it in the access contract.
 
 **Update 2026-12-25 (Phase 1 closeout):** `Accepted`. Reflected in accepted `P1.2` §3.5 and `P1.3` §5.5 (15-min max TTL, revoked at task end, never in public README, redacted from logs). Implementation tests tracked in `P1.5` §6. Pull-request reference pending.
+
+**Update 2026-12-27 (Phase 8):** `RORG-LINK` client separation, `<= 900 s` TTL, chat-only / non-README enforcement, `SNAPSHOT_DEFERRED`, untrusted headers, and `/v1/l/<REDACTED>/` log redaction verified in `RorgDataPlaneClientTest` (4/4), `AgentAccessDeliveryServiceTest` (3/3), and `gateway.test.mjs` (27/27). Status remains `Accepted`.
 
 ### RIR-008: Snapshots on the free tier
 
@@ -328,3 +334,4 @@ Found in review 2026-12-27. Nothing in production constructs `RorgBackedReposito
 | 2026-12-26 | Phase 6 update on RIR-003 and RIR-009 (`com.inscopexlabs.gitana.rorg.auth.*`, expired-credential checks in `control-plane.mjs`, `:rorg:testDebugUnitTest` 114/114, `node --test` 26/26, `compile_applet` succeeded). RIR-003, RIR-006, and RIR-009 remain `Open`. |
 | 2026-12-26 | M2 close-out (#167): fixed gaps left in `98f3940` for RIR-014, 015 and 019 (secret retention on redeploy, resume after restart, lost-response recovery, D1 reuse, rejected revocation). RIR-025, 026 and 028 carry forward as M2 limits. |
 | 2026-12-27 | RIR-029 recorded. |
+| 2026-12-27 | Phase 8 update notes added to RIR-003, RIR-005, and RIR-007 (`com.inscopexlabs.gitana.rorg.access.*`, `rorg-agent-access-guide-v1.md`, `:rorg:testDebugUnitTest` 128/128, `node --test` 27/27, `compile_applet` succeeded). RIR-003, RIR-006, and RIR-009 remain `Open`. |

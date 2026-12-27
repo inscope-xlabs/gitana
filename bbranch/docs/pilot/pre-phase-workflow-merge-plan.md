@@ -13,8 +13,12 @@ Paths below are under `bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/`
 
 ## Rules for every stage
 
-1. Do one stage per commit series on `main`. Stop after each stage until the owner confirms the build and device check.
-2. Commits to `main` do not start a build. The owner runs **Build Debug APK** (manual dispatch) after each stage.
+Stages here are delivery stages of this plan, not Coding Standards stages.
+
+1. Do all requested stages in order, one commit series per stage on `main`. Do not stop between stages unless the
+   instruction is scoped or a required stop applies ([Coding Standards](../../../docs/Coding%20Standards.md)).
+2. Commits to `main` do not start a build. The owner runs **Build Debug APK** (manual dispatch). Until a stage has a
+   passing run and device check, report it as unverified; this does not block later stages.
 3. Read `bbranch/AGENTS.md` and `bbranch/docs/pilot/AGENTS.md` first. In Stage 1, record this decision in
    `bbranch/docs/pilot/decision-register.md`: parts of P3.3, P5.1, P5.2 and P5.3 are pulled forward.
 4. Move proven code; do not rewrite it. Keep existing test tags. Move tests with the controls; delete none without
@@ -122,6 +126,6 @@ new screen; input for task A never reaches task B.
 Full transition rules (P3.1), recovery and reconciliation (P4), background work, v3.1, legacy migration cut-over,
 deleting provisioned tasks (P6.5). When migration is wired later, it must work with rows already in the database.
 
-## Report after each stage
+## Final report
 
-Commit SHAs, files changed, tests run and not run, and anything that differs from this plan.
+For each stage: commit SHAs, files changed, tests run and not run, and anything that differs from this plan.

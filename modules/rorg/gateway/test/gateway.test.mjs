@@ -947,3 +947,57 @@ describe('RORG Gateway Core v1 — Phase 6 task-scoped authorization', () => {
     assert.equal(expired.grants.length, 1);
   });
 });
+
+describe('RORG Gateway Core v1 — Phase 8 agent access parity', () => {
+  it('enforces SNAPSHOT_DEFERRED, untrusted headers, cross-route denial, and link redaction on RORG-LINK', async () => {
+    const h = await createTestHarness();
+    await h.register();
+
+    const gRes = await h.signedAdmin('POST', '/v1/admin/grants', {
+      taskId: 'task_p8_link',
+      repository: { provider: 'github', owner: 'octocat', repo: 'hello-world' },
+      visibility: 'public',
+      credentialSelection: { mode: 'none' },
+      baseSha: BASE_SHA,
+      allowedPaths: ['README.md'],
+      routeMode: 'link',
+      ttlSeconds: 600,
+    });
+    assert.equal(gRes.status, 201);
+    const grant = await gRes.json();
+    const linkToken = grant.linkBaseUrl.split('/v1/l/')[1];
+
+    // Link token rejected on /v1/repo/* direct plane (ROUTE_MISMATCH)
+    const crossRoute = await h.gateway.fetch(new Request(`${ORIGIN}/v1/repo/info`, {
+      headers: { Authorization: `Bearer ${linkToken}` },
+    }));
+    assert.equal(crossRoute.status, 403);
+    assert.equal((await crossRoute.json()).error.code, 'ROUTE_MISMATCH');
+
+    // /v1/l/{token}/info, /tree, /file carry X-RORG-Content-Trust: untrusted
+    for (const suffix of ['/info', '/tree', '/file?path=README.md']) {
+      const r = await h.gateway.fetch(new Request(`${grant.linkBaseUrl}${suffix}`));
+      assert.equal(r.status, 200, `Expected 200 for ${suffix}, got ${r.status}`);
+      assert.equal(r.headers.get('X-RORG-Content-Trust'), 'untrusted');
+      const body = await r.json();
+      assert.equal(body.contentTrust, 'untrusted');
+    }
+
+    // /v1/l/{token}/snapshot -> 501 SNAPSHOT_DEFERRED (P8.3, D-RORG-03 B)
+    const snap = await h.gateway.fetch(new Request(`${grant.linkBaseUrl}/snapshot`));
+    assert.equal(snap.status, 501);
+    assert.equal((await snap.json()).error.code, 'SNAPSHOT_DEFERRED');
+
+    // Denied path and invalid token on link route must redact /v1/l/<REDACTED>/ in audit log
+    const invalidLink = await h.gateway.fetch(new Request(`${ORIGIN}/v1/l/rorg_l_bogus_secret_999/info`));
+    assert.equal(invalidLink.status, 401);
+    const deniedPath = await h.gateway.fetch(new Request(`${grant.linkBaseUrl}/file?path=secret.env`));
+    assert.equal(deniedPath.status, 403);
+
+    const auditDump = JSON.stringify(h.store.auditEvents);
+    assert.ok(!auditDump.includes(linkToken));
+    assert.ok(!auditDump.includes('rorg_l_bogus_secret_999'));
+    assert.ok(auditDump.includes('/v1/l/<REDACTED>/'));
+  });
+});
+
