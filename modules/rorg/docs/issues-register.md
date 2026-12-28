@@ -319,7 +319,7 @@ Found in review 2026-12-27. Nothing in production constructs `RorgBackedReposito
 5. Add a GitBridge consumer for the read port.
 6. State an alternative retrieval method and the unsupported case in the handoff.
 
-**Resolution (2026-12-27, #166):** closed on the owner's instruction, effective on merge. (1) Ports are wired through `RorgTaskAccess`; access is granted from a button after task creation, not as task-creation options. (2) Grants pin the current branch head. (3) The token is copied separately to the sensitive clipboard. (4) Ended tasks are revoked and paused sessions suspended at the next reconciliation. (5) Bridge sessions use the read port. (6) The handoff names link mode, paste mode and the unsupported case. Verified by `RorgTaskAccessTest` in CI; not tested on a device or against a live gateway. Remaining limits are listed under "M3 limits" in the plan completion register.
+**Resolution (2026-12-27, #166):** closed on the owner's instruction; the code merged in #166. (1) Ports are wired through `RorgTaskAccess`; access is granted from a button after task creation, not as task-creation options. (2) Grants pin the current branch head. (3) The token is copied separately to the sensitive clipboard. (4) Ended tasks are revoked and paused sessions suspended at the next reconciliation. (5) Bridge sessions use the read port. (6) The handoff names link mode, paste mode and the unsupported case. Verified by `RorgTaskAccessTest` in CI; not tested on a device or against a live gateway. Remaining limits are listed under "M3 limits" in the plan completion register.
 
 ## History
 

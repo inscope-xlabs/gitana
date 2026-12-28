@@ -52,7 +52,7 @@ M2 is closed on the owner's instruction. These were **not** verified or delivere
 
 ## M3 limits (Phases 6–8)
 
-M3 is closed on the owner's instruction, effective when #166 merges. These were **not** verified or delivered, and carry forward. Evidence cells for P6–P8 quote the runs made when the code was written; the close-out evidence is the CI on #166.
+M3 is closed on the owner's instruction; the code merged in #166. These were **not** verified or delivered, and carry forward. The close-out evidence is the CI on #166; the P6–P8 evidence cells describe the runs made when the code was written.
 
 | Limit | Effect | Tracked by |
 |---|---|---|
