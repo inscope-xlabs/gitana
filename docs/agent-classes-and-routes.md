@@ -15,7 +15,7 @@ A class never names a route. "Loopback" is a route. "Text" is a class.
 |---|---|---|---|
 | A | Shell | Run shell, Git and curl | Run on the same device as Gitana |
 | B | HTTPS GET | Open HTTPS GET links | Send headers, POST, or run commands |
-| C | Text | Return text; read what is pasted or attached to it | Make any network request |
+| C | Text | Return a diff patch or text output; read what is pasted or attached to it | Make any network request |
 
 The class is decided by what the agent can actually do during the task, not by its product name.
 
