@@ -118,7 +118,7 @@ class AgentAccessDeliveryServiceTest {
                         sizeBytes = text.toByteArray().size.toLong(),
                         encoding = "utf-8",
                         content = text,
-                        sha256 = "0".repeat(64),
+                        sha256 = sha(text),
                         truncated = false,
                         contentTrust = UNTRUSTED_CONTENT_MARKER,
                     ),
@@ -150,6 +150,37 @@ class AgentAccessDeliveryServiceTest {
         assertFalse(handoff.safeAuditSummary().values.any { it.contains(directToken) })
     }
 
+    private fun sha(value: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    @Test
+    fun `refuses content that does not match its SHA-256`() = runTest {
+        val service = AgentAccessDeliveryService(
+            FakeDataPlaneClient(
+                mapOf(
+                    "src/A.kt" to RepoFileResult.Text(
+                        RepoFileJson(
+                            canonicalRepoId = "github:inscopexlabs/gitana",
+                            baseSha = baseSha,
+                            path = "src/A.kt",
+                            blobSha = "blob_a",
+                            sizeBytes = 1,
+                            encoding = "utf-8",
+                            content = "a",
+                            sha256 = sha("b"),
+                            truncated = false,
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val result = service.buildPasteBundle(origin, directGrant(), listOf("src/A.kt")) as AccessDeliveryOutcome.Failed
+        assertEquals(DataPlaneErrorKind.GATEWAY_ERROR, result.error.kind)
+    }
+
     @Test
     fun `enforces allowedPaths, paste limit, binary rejection, sha pin, and snapshot deferral`() = runTest {
         val fakeClient = FakeDataPlaneClient(
@@ -163,7 +194,7 @@ class AgentAccessDeliveryServiceTest {
                         sizeBytes = 50,
                         encoding = "utf-8",
                         content = "x".repeat(50),
-                        sha256 = "1".repeat(64),
+                        sha256 = sha("x".repeat(50)),
                         truncated = false,
                     ),
                 ),
@@ -223,7 +254,7 @@ class AgentAccessDeliveryServiceTest {
                             sizeBytes = 50,
                             encoding = "utf-8",
                             content = "x".repeat(50),
-                            sha256 = "1".repeat(64),
+                            sha256 = sha("x".repeat(50)),
                             truncated = false,
                         ),
                     ),

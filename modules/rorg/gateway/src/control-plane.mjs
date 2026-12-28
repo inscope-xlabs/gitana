@@ -575,8 +575,12 @@ export async function handleControlPlane({
     if (path === '/v1/admin/grants' && method === 'GET') {
       const taskId = url.searchParams.get('taskId');
       const status = url.searchParams.get('status')?.toUpperCase() || null;
-      const list = await store.listGrants({ taskId, status });
-      return jsonResponse({ grants: list.map((g) => publicGrantView(g, nowMs)), nextCursor: null }, { requestId }).response;
+      // Filter on the effective status: stored rows never change to EXPIRED.
+      const list = await store.listGrants({ taskId });
+      const views = list
+        .map((g) => publicGrantView(g, nowMs))
+        .filter((v) => !status || v.status === status.toLowerCase());
+      return jsonResponse({ grants: views, nextCursor: null }, { requestId }).response;
     }
 
     // GET /v1/admin/grants/{grantId}
@@ -1082,6 +1086,10 @@ async function handleCreateGrant({ body, requestId, store, gatewayId, gatewayOri
   ).response;
 }
 
+function grantChangedResponse(requestId) {
+  return errorResponse({ status: 403, code: ERROR_CODES.GRANT_REVOKED, message: 'Grant status changed concurrently.', requestId });
+}
+
 async function handleGrantAction({ grantId, action, requestId, store, nowMs, audit }) {
   const grant = await store.getGrantById(grantId);
   if (!grant) {
@@ -1106,7 +1114,9 @@ async function handleGrantAction({ grantId, action, requestId, store, nowMs, aud
       return errorResponse({ status: 403, code: expired ? ERROR_CODES.GRANT_EXPIRED : ERROR_CODES.GRANT_REVOKED, message: 'Only active non-expired grants can be suspended.', requestId });
     }
     const updated = { ...grant, status: GRANT_STATUS.SUSPENDED };
-    await store.saveGrant(updated);
+    if (!(await store.transitionGrantStatus(grantId, GRANT_STATUS.ACTIVE, GRANT_STATUS.SUSPENDED))) {
+      return grantChangedResponse(requestId);
+    }
     await audit({ eventType: 'grant.suspended', outcome: 'allow', httpStatus: 200, taskId: grant.taskId, grantId, canonicalRepoId: grant.canonicalRepoId, routeMode: grant.routeMode });
     return jsonResponse(publicGrantView(updated, nowMs), { requestId }).response;
   }
@@ -1126,7 +1136,9 @@ async function handleGrantAction({ grantId, action, requestId, store, nowMs, aud
     }
   }
   const updated = { ...grant, status: GRANT_STATUS.ACTIVE };
-  await store.saveGrant(updated);
+  if (!(await store.transitionGrantStatus(grantId, GRANT_STATUS.SUSPENDED, GRANT_STATUS.ACTIVE))) {
+    return grantChangedResponse(requestId);
+  }
   await audit({ eventType: 'grant.resumed', outcome: 'allow', httpStatus: 200, taskId: grant.taskId, grantId, canonicalRepoId: grant.canonicalRepoId, routeMode: grant.routeMode });
   return jsonResponse(publicGrantView(updated, nowMs), { requestId }).response;
 }

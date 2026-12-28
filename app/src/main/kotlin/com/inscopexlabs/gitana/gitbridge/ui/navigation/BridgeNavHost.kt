@@ -1,5 +1,12 @@
 package com.inscopexlabs.gitana.gitbridge.ui.navigation
 
+import com.inscopexlabs.gitana.gitbridge.ui.session.FlowResult
+import com.inscopexlabs.gitana.gitbridge.rorg.TaskAccessState
+import com.inscopexlabs.gitana.gitbridge.rorg.RorgTaskAccess
+import com.inscopexlabs.gitana.gitbridge.rorg.RorgAccessDialog
+import com.inscopexlabs.gitana.gitbridge.rorg.AccessTarget
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -109,7 +116,10 @@ fun BridgeNavHost(
     buildBranchGraph: BuildBranchGraph,
     sharedDeliveryText: String? = null,
     onSharedDeliveryTextConsumed: () -> Unit = {},
+    rorgAccess: RorgTaskAccess? = null,
 ) {
+    var accessTarget by remember { mutableStateOf<AccessTarget?>(null) }
+
     val approvalsViewModel: ApprovalsViewModel = viewModel(
         factory = viewModelFactory {
             initializer { ApprovalsViewModel(approvalDecider) }
@@ -326,10 +336,26 @@ fun BridgeNavHost(
                 BridgeDestination.APPROVALS -> ApprovalsScreen(
                     viewModel = approvalsViewModel,
                 )
-                BridgeDestination.SESSION -> SessionFlowScreen(
-                    viewModel = sessionViewModel,
-                    clipboardCopier = clipboardCopier,
-                )
+                BridgeDestination.SESSION -> Column {
+                    val session = sessionViewModel.uiState.collectAsStateWithLifecycle().value.session
+                    if (rorgAccess != null && session != null && !session.terminal && session.repository.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                accessTarget = AccessTarget(
+                                    taskKey = RorgTaskAccess.SESSION_PREFIX + session.sessionId,
+                                    repository = session.repository,
+                                    branch = "main",
+                                    defaultPaths = emptyList(),
+                                    bridgeSession = true,
+                                )
+                            },
+                        ) { Text("Repository access") }
+                    }
+                    SessionFlowScreen(
+                        viewModel = sessionViewModel,
+                        clipboardCopier = clipboardCopier,
+                    )
+                }
                 BridgeDestination.AUDIT -> AuditScreen(viewModel = auditViewModel)
                 BridgeDestination.SETUP -> Column {
                     OutlinedButton(
@@ -377,6 +403,20 @@ fun BridgeNavHost(
                     )
                     BuildBranchScreen(
                         viewModel = buildBranchViewModel,
+                        taskExtras = { task ->
+                            if (rorgAccess != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        accessTarget = AccessTarget(
+                                            taskKey = task.taskId,
+                                            repository = task.repository.fullName,
+                                            branch = task.branch,
+                                            defaultPaths = listOf(task.taskDirectory),
+                                        )
+                                    },
+                                ) { Text("Repository access") }
+                            }
+                        },
                         onStartSetup = {
                             setupDraftId = null
                             setupEditTaskId = null
@@ -476,26 +516,34 @@ fun BridgeNavHost(
                                 sharedTargetTaskId = null
                             }
                         }
-                        TaskScreen(
-                            viewModel = taskViewModel,
-                            onClose = {
-                                activeTaskId = null
-                                destination = BridgeDestination.BBRANCH
-                            },
-                            onCopyTask = { id ->
-                                taskSetupViewModel.copyProvisionedTask(id) { draftId ->
-                                    setupEditTaskId = null
-                                    setupDraftId = draftId
+                        Column {
+                            val scope = rememberCoroutineScope()
+                            if (rorgAccess != null) {
+                                OutlinedButton(
+                                    onClick = { scope.launch { accessTarget = rorgAccess.bbranchTarget(taskId) } },
+                                ) { Text("Repository access") }
+                            }
+                            TaskScreen(
+                                viewModel = taskViewModel,
+                                onClose = {
+                                    activeTaskId = null
+                                    destination = BridgeDestination.BBRANCH
+                                },
+                                onCopyTask = { id ->
+                                    taskSetupViewModel.copyProvisionedTask(id) { draftId ->
+                                        setupEditTaskId = null
+                                        setupDraftId = draftId
+                                        destination = BridgeDestination.BBRANCH_SETUP
+                                    }
+                                },
+                                onEditTask = { id ->
+                                    setupDraftId = null
+                                    setupEditTaskId = id
                                     destination = BridgeDestination.BBRANCH_SETUP
-                                }
-                            },
-                            onEditTask = { id ->
-                                setupDraftId = null
-                                setupEditTaskId = id
-                                destination = BridgeDestination.BBRANCH_SETUP
-                            },
-                            onOpenLedger = { destination = BridgeDestination.BBRANCH_TASK_LEDGER },
-                        )
+                                },
+                                onOpenLedger = { destination = BridgeDestination.BBRANCH_TASK_LEDGER },
+                            )
+                        }
                     }
                 }
                 BridgeDestination.BBRANCH_TASK_LEDGER -> {
@@ -600,5 +648,30 @@ fun BridgeNavHost(
                 }
             },
         )
+    }
+
+    if (rorgAccess != null) {
+        // Ends, pauses and restores grants as tasks and sessions change.
+        val session = sessionViewModel.uiState.collectAsStateWithLifecycle().value.session
+        LaunchedEffect(destination, session?.sessionId, session?.state) {
+            rorgAccess.reconcile { sessionId ->
+                when (val result = sessionFlowPort.sessionState(sessionId)) {
+                    is FlowResult.Ok -> when {
+                        result.value.terminal -> TaskAccessState.ENDED
+                        result.value.state.contains("PAUS", ignoreCase = true) -> TaskAccessState.PAUSED
+                        else -> TaskAccessState.ACTIVE
+                    }
+                    is FlowResult.Failed -> TaskAccessState.UNKNOWN
+                }
+            }
+        }
+        accessTarget?.let { target ->
+            RorgAccessDialog(
+                access = rorgAccess,
+                target = target,
+                clipboardCopier = clipboardCopier,
+                onDismiss = { accessTarget = null },
+            )
+        }
     }
 }

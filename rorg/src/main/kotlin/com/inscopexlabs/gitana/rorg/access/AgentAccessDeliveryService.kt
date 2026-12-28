@@ -154,6 +154,14 @@ class AgentAccessDeliveryService(
                             )
                         }
                         val computedSha256 = sha256Hex(utf8Bytes)
+                        if (file.truncated || !computedSha256.equals(file.sha256, ignoreCase = true)) {
+                            return AccessDeliveryOutcome.Failed(
+                                DataPlaneError(
+                                    kind = DataPlaneErrorKind.GATEWAY_ERROR,
+                                    message = "Retrieved content of '$path' was incomplete or did not match its SHA-256.",
+                                ),
+                            )
+                        }
                         entries += PasteFileEntry(
                             path = file.path,
                             blobSha = file.blobSha,

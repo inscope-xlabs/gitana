@@ -68,6 +68,7 @@ object TaskGrantCodec {
             .put("createdAtIso", g.createdAtIso)
             .put("expiresAtIso", g.expiresAtIso)
             .put("revocationPendingSync", g.revocationPendingSync)
+            .put("suspensionPendingSync", g.suspensionPendingSync)
             .put("lastError", g.lastError ?: JSONObject.NULL)
     }
 
@@ -107,6 +108,7 @@ object TaskGrantCodec {
             createdAtIso = obj.getString("createdAtIso"),
             expiresAtIso = obj.getString("expiresAtIso"),
             revocationPendingSync = obj.optBoolean("revocationPendingSync", false),
+            suspensionPendingSync = obj.optBoolean("suspensionPendingSync", false),
             lastError = obj.optNullableString("lastError"),
         )
     }

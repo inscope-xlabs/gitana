@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
                             serviceControl = AndroidServiceControl(this),
                             clipboardCopier = copier,
                             buildBranchGraph = host.buildBranchGraph,
+                            rorgAccess = host.rorgTaskAccess,
                             sharedDeliveryText = sharedDeliveryText,
                             onSharedDeliveryTextConsumed = { sharedDeliveryText = null },
                         )

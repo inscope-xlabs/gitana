@@ -5,6 +5,8 @@ import com.inscopexlabs.gitana.bbranch.di.BuildBranchGraph
 import com.inscopexlabs.gitana.gitbridge.boot.BootGuard
 import com.inscopexlabs.gitana.gitbridge.boot.StartupCrashRecorder
 import com.inscopexlabs.gitana.gitbridge.di.BridgeGraph
+import com.inscopexlabs.gitana.gitbridge.rorg.RorgTaskAccess
+import com.inscopexlabs.gitana.gitbridge.rorg.createRorgTaskAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -19,6 +21,10 @@ class BridgeApplication : Application() {
      */
     val buildBranchGraph: BuildBranchGraph by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         BuildBranchGraph(context = applicationContext)
+    }
+
+    val rorgTaskAccess: RorgTaskAccess by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        createRorgTaskAccess(applicationContext, buildBranchGraph)
     }
 
     override fun onCreate() {

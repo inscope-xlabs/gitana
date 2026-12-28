@@ -321,7 +321,12 @@ open class TaskAuthorizationService(
                 is GrantClientResult.Success -> {
                     val preservedPending = local.revocationPendingSync &&
                         res.value.record.status != GrantStatus.REVOKED
-                    val merged = res.value.record.copy(revocationPendingSync = preservedPending)
+                    val merged = res.value.record.copy(
+                        status = if (preservedPending) GrantStatus.REVOKED else res.value.record.status,
+                        revocationPendingSync = preservedPending,
+                        suspensionPendingSync = !preservedPending && local.suspensionPendingSync &&
+                            res.value.record.status == GrantStatus.ACTIVE,
+                    )
                     gatewayStore.saveGrant(merged)
                     TaskAuthOutcome.Succeeded(
                         GrantValidationResult(
@@ -379,34 +384,63 @@ open class TaskAuthorizationService(
             ) {
                 is GrantClientResult.Success -> {
                     val saved = gatewayStore.saveGrant(
-                        res.value.copy(revocationPendingSync = false, lastError = null),
+                        res.value.copy(revocationPendingSync = false, suspensionPendingSync = false, lastError = null),
                     )
                     TaskAuthOutcome.Succeeded(saved)
                 }
                 is GrantClientResult.Failure -> {
-                    if (res.error.retryable || res.error.kind == TaskAuthErrorKind.NETWORK_ERROR) {
-                        val pending = gatewayStore.saveGrant(
-                            local.copy(
-                                status = GrantStatus.REVOKED,
-                                revocationPendingSync = true,
-                                lastError = res.error.message,
+                    if (res.error.kind == TaskAuthErrorKind.GRANT_NOT_FOUND) {
+                        // The gateway holds no such grant, so there is nothing left to revoke.
+                        TaskAuthOutcome.Succeeded(
+                            gatewayStore.saveGrant(
+                                local.copy(
+                                    status = GrantStatus.REVOKED,
+                                    revocationPendingSync = false,
+                                    suspensionPendingSync = false,
+                                ),
                             ),
                         )
-                        TaskAuthOutcome.PendingOfflineSync(pending, res.error)
                     } else {
-                        TaskAuthOutcome.Failed(res.error)
+                        // Anything short of a confirmation is retried, whatever the gateway called it.
+                        queueRevocation(local, res.error)
                     }
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val err = TaskAuthError(TaskAuthErrorKind.UNEXPECTED, e.message ?: "Unexpected revoke failure.")
-            TaskAuthOutcome.Failed(err)
+            queueRevocation(
+                local,
+                TaskAuthError(TaskAuthErrorKind.UNEXPECTED, e.message ?: "Unexpected revoke failure."),
+            )
         } finally {
             controlKey.fill(0)
         }
     }
+
+    private suspend fun queueRevocation(
+        local: TaskGrantRecord,
+        error: TaskAuthError,
+    ): TaskAuthOutcome<TaskGrantRecord> {
+        val pending = gatewayStore.saveGrant(
+            local.copy(
+                status = GrantStatus.REVOKED,
+                revocationPendingSync = true,
+                suspensionPendingSync = false,
+                lastError = error.message,
+            ),
+        )
+        return TaskAuthOutcome.PendingOfflineSync(pending, error)
+    }
+
+    /** Revokes every grant on [gatewayId] that may still work. Returns how many are unconfirmed. */
+    open suspend fun revokeGatewayGrants(gatewayId: String): Int =
+        gatewayStore.listGrants(gatewayId = gatewayId)
+            .filter { it.mayStillWork() }
+            .count { revokeGrant(it.grantId) !is TaskAuthOutcome.Succeeded }
+
+    private fun TaskGrantRecord.mayStillWork(): Boolean =
+        status == GrantStatus.ACTIVE || status == GrantStatus.SUSPENDED || revocationPendingSync
 
     /** Suspends all active grants bound to [taskId]. */
     open suspend fun suspendTaskGrants(taskId: String): TaskGrantBatchResult =
@@ -445,12 +479,13 @@ open class TaskAuthorizationService(
     /** Retries all local grants marked `revocationPendingSync = true`. */
     open suspend fun retryPendingGrantRevocations(gatewayId: String? = null): TaskGrantBatchResult {
         val targets = gatewayStore.listGrants(gatewayId = gatewayId)
-            .filter { it.revocationPendingSync }
+            .filter { it.revocationPendingSync || it.suspensionPendingSync }
         val updated = mutableListOf<TaskGrantRecord>()
         val pending = mutableListOf<TaskGrantRecord>()
         val errors = mutableListOf<TaskAuthError>()
         for (grant in targets) {
-            when (val res = revokeGrant(grant.grantId)) {
+            val res = if (grant.revocationPendingSync) revokeGrant(grant.grantId) else suspendGrant(grant.grantId)
+            when (res) {
                 is TaskAuthOutcome.Succeeded -> updated.add(res.value)
                 is TaskAuthOutcome.PendingOfflineSync -> {
                     pending.add(res.value)
@@ -489,10 +524,17 @@ open class TaskAuthorizationService(
                         val local = gatewayStore.getGrant(remote.grantId)
                         val keepPending = local?.revocationPendingSync == true &&
                             remote.status != GrantStatus.REVOKED
+                        val keepPause = !keepPending && local?.suspensionPendingSync == true &&
+                            remote.status == GrantStatus.ACTIVE
                         val merged = remote.copy(
-                            status = if (keepPending) GrantStatus.REVOKED else remote.status,
+                            status = when {
+                                keepPending -> GrantStatus.REVOKED
+                                keepPause -> GrantStatus.SUSPENDED
+                                else -> remote.status
+                            },
                             revocationPendingSync = keepPending,
-                            lastError = if (keepPending) local.lastError else null,
+                            suspensionPendingSync = keepPause,
+                            lastError = if (keepPending || keepPause) local?.lastError else null,
                         )
                         gatewayStore.saveGrant(merged)
                     }
@@ -535,7 +577,28 @@ open class TaskAuthorizationService(
             ?: return TaskAuthOutcome.Failed(
                 TaskAuthError(TaskAuthErrorKind.CONTROL_KEY_MISSING, "Gateway control key missing."),
             )
+        // A revocation that is still queued must never be overwritten by a pause or resume.
+        if (local.revocationPendingSync) {
+            controlKey.fill(0)
+            return TaskAuthOutcome.Failed(
+                TaskAuthError(TaskAuthErrorKind.GRANT_REVOKED, "Grant is being revoked."),
+            )
+        }
+        if (action == LifecycleAction.RESUME && local.credentialId != null) {
+            val association = gatewayStore.listAssociations(local.gatewayId)
+                .firstOrNull { it.credentialId == local.credentialId }
+            if (association != null && association.status != GatewayCredentialStatus.ACTIVE) {
+                controlKey.fill(0)
+                return TaskAuthOutcome.Failed(
+                    TaskAuthError(TaskAuthErrorKind.GRANT_REVOKED, "The grant's credential is no longer active."),
+                )
+            }
+        }
         return try {
+            if (action == LifecycleAction.RESUME && local.suspensionPendingSync) {
+                // Settle the queued pause first; the resume below decides the final state.
+                grantClient.suspendGrant(gateway.baseUrl, gateway.controlKeyId, controlKey, grantId)
+            }
             val res = when (action) {
                 LifecycleAction.SUSPEND -> grantClient.suspendGrant(
                     baseUrl = gateway.baseUrl,
@@ -555,17 +618,38 @@ open class TaskAuthorizationService(
                     val saved = gatewayStore.saveGrant(res.value)
                     TaskAuthOutcome.Succeeded(saved)
                 }
-                is GrantClientResult.Failure -> TaskAuthOutcome.Failed(res.error)
+                is GrantClientResult.Failure -> {
+                    val definite = res.error.kind in setOf(
+                        TaskAuthErrorKind.GRANT_NOT_FOUND,
+                        TaskAuthErrorKind.GRANT_REVOKED,
+                        TaskAuthErrorKind.GRANT_EXPIRED,
+                    )
+                    if (action == LifecycleAction.SUSPEND && !definite) {
+                        queueSuspension(local, res.error)
+                    } else {
+                        TaskAuthOutcome.Failed(res.error)
+                    }
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            TaskAuthOutcome.Failed(
-                TaskAuthError(TaskAuthErrorKind.UNEXPECTED, e.message ?: "Unexpected grant lifecycle error."),
-            )
+            val error =
+                TaskAuthError(TaskAuthErrorKind.UNEXPECTED, e.message ?: "Unexpected grant lifecycle error.")
+            if (action == LifecycleAction.SUSPEND) queueSuspension(local, error) else TaskAuthOutcome.Failed(error)
         } finally {
             controlKey.fill(0)
         }
+    }
+
+    private suspend fun queueSuspension(
+        local: TaskGrantRecord,
+        error: TaskAuthError,
+    ): TaskAuthOutcome<TaskGrantRecord> {
+        val pending = gatewayStore.saveGrant(
+            local.copy(status = GrantStatus.SUSPENDED, suspensionPendingSync = true, lastError = error.message),
+        )
+        return TaskAuthOutcome.PendingOfflineSync(pending, error)
     }
 
     private suspend fun runBatchForTask(
