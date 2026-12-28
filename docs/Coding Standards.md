@@ -14,12 +14,13 @@ Agentic instruction: given a Kotlin Android file, classify it against the three 
 
 Class describes operational access, not competence. See `docs/agent-classes-and-routes.md`.
 
-| Mode | Work | Class C (text only) | Class B (opens HTTPS GET links) | Class A (shell, Git, curl) |
+| Mode | Work | Class C (diff patch & text output) | Class B (opens HTTPS GET links) | Class A (shell, Git, curl) |
 |---|---|---|---|---|
 | **Author** | Analysis, designs, source, patches, tests, documentation | Yes | Yes | Yes |
 | **Research** | Fetch and cite technical evidence | No | Yes | Yes |
 | **Execute** | Apply changes, build, run tests and checks | No | No | Yes |
 
+- **Class C output** is a diff patch or text. Class C cannot apply or run either one.
 - **Use a mode name to set or report scope**, for example "Stage 3, Research only". A mode limits the work; it grants no capability or permission.
 - Label each contribution with its mode. Author output is a proposal, not execution evidence.
 - An agent whose actual capabilities or authorization differ from its class MUST declare that before work, along with its limitations and handoff needs.
