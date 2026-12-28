@@ -42,7 +42,7 @@ Deficiencies, ambiguities, severity, implications and resolution status for the 
 | RIR-026 | Admin rate limit ran before HMAC authentication, allowing unauthenticated quota exhaustion (M2 #13) | Low | Defect | Open |
 | RIR-027 | Missing M2 tests for Install VM, D1 adapter, bundle packaging, shared vectors, and CF steps (M2 #14) | Low | Gap | Open |
 | RIR-028 | Phase 4 & 5 Kotlin files have unmet Coding Standard 1 (Stages 2–3) requirements (M2 #15) | Low | Deviation | Open |
-| RIR-029 | Phase 7 is not wired into the app | High | Gap | Open |
+| RIR-029 | Phase 7 is not wired into the app | High | Gap | Closed |
 
 ## Entries
 
@@ -319,6 +319,8 @@ Found in review 2026-12-27. Nothing in production constructs `RorgBackedReposito
 5. Add a GitBridge consumer for the read port.
 6. State an alternative retrieval method and the unsupported case in the handoff.
 
+**Resolution (2026-12-27, #166):** closed on the owner's instruction, effective on merge. (1) Ports are wired through `RorgTaskAccess`; access is granted from a button after task creation, not as task-creation options. (2) Grants pin the current branch head. (3) The token is copied separately to the sensitive clipboard. (4) Ended tasks are revoked and paused sessions suspended at the next reconciliation. (5) Bridge sessions use the read port. (6) The handoff names link mode, paste mode and the unsupported case. Verified by `RorgTaskAccessTest` in CI; not tested on a device or against a live gateway. Remaining limits are listed under "M3 limits" in the plan completion register.
+
 ## History
 
 | Date | Change |
@@ -335,3 +337,4 @@ Found in review 2026-12-27. Nothing in production constructs `RorgBackedReposito
 | 2026-12-26 | M2 close-out (#167): fixed gaps left in `98f3940` for RIR-014, 015 and 019 (secret retention on redeploy, resume after restart, lost-response recovery, D1 reuse, rejected revocation). RIR-025, 026 and 028 carry forward as M2 limits. |
 | 2026-12-27 | RIR-029 recorded. |
 | 2026-12-27 | Phase 8 update notes added to RIR-003, RIR-005, and RIR-007 (`com.inscopexlabs.gitana.rorg.access.*`, `rorg-agent-access-guide-v1.md`, `:rorg:testDebugUnitTest` 128/128, `node --test` 27/27, `compile_applet` succeeded). RIR-003, RIR-006, and RIR-009 remain `Open`. |
+| 2026-12-27 | Closed RIR-029 with the M3 limits (#166). |

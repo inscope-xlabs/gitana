@@ -1,6 +1,6 @@
 # RORG Agent Access and Delivery Guide v1
 
-Status: Draft baseline (Phase 8, `In review`)
+Status: Phase 8 baseline (M3 limits in the [plan completion register](plan-completion-register.md))
 Authoritative references: [P1.1 Architecture](rorg-architecture-v1.md) §7 & §7.1, [P1.2 API Contract](rorg-api-contract-v1.md) §3.5, [P1.3 Credential Model](rorg-credential-and-authorization-model-v1.md) §5.5, [Agent Classes and Routes](../../../docs/agent-classes-and-routes.md), [ADD-RORG-002](addendum-register.md).
 
 ## 1. Agent Capability Classes and Routes
@@ -37,7 +37,7 @@ Higher-capability agents may downgrade to a more restricted route with identical
 - `Authorization` headers are forbidden on `/v1/l/*` requests.
 
 ### 2.3 `RORG-PASTE` (`P8.4`, Class C)
-- Implemented in `AgentAccessDeliveryService.buildPasteBundle`.
+- Implemented in `AgentAccessDeliveryService.buildPasteBundle`; in the app, **Repository access → Paste mode**. The fetching grant is revoked straight afterwards.
 - Gitana fetches individual authorized UTF-8 files using a `RORG-DIRECT` grant that stays strictly on-device.
 - Never includes any `grantToken`, `linkBaseUrl`, gateway URL, or GitHub PAT.
 - Enforces `allowedPaths`, pinned `baseSha`, per-file SHA-256 verification, and total UTF-8 byte cap (`maxPasteBytes`; default `256 KiB`). Exceeding the cap returns `ACCESS_UNSUPPORTED` (`PASTE_LIMIT_EXCEEDED`).
