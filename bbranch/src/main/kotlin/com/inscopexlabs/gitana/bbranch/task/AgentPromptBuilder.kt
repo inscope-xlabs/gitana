@@ -87,7 +87,7 @@ class AgentPromptBuilder {
         builder.appendLine()
         builder.appendLine("### If you cannot use this")
         builder.appendLine("- No Authorization headers: ask the operator for a link-mode grant.")
-        builder.appendLine("- No network access: RORG cannot serve you (snapshots are not available). Stop and say so.")
+        builder.appendLine("- No network access: ask the operator to paste the files (paste mode). If you cannot receive text either, stop and say so.")
         builder.appendLine()
         builder.appendLine("### Primary endpoints")
         for (endpoint in access.primaryEndpoints) {
