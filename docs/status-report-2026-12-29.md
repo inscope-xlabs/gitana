@@ -119,7 +119,16 @@ The earlier Build Branch plans were closed by decision `D-08`.
 
 ---
 
-## 6. Recommended order of work
+## 6. Critical tasks
+
+- **Guard `main`** (step 1 below).
+- **Prove private access is refused without a grant** (step 3 below, `RIR-009`).
+- **Run one Build Branch task end to end on a phone now**, without waiting for Phase 7: `PIR-016` is rated High and no run is recorded.
+- **Keep registers current.** The Phase 3 entry was a week out of date and led to a wrong recommendation in the first version of this report.
+
+---
+
+## 7. Recommended order of work
 
 The order finishes what is closest to done, and puts anything that protects later work first.
 
@@ -139,10 +148,3 @@ The order finishes what is closest to done, and puts anything that protects late
 **Composed GET v3:** its build (Phases 1–3) belongs with step 10, because the specification calls the component a last resort. Its Phase 0 check, whether the target chat apps can open links they compose, is small and can be done with step 5. If they cannot, the full read, edit and submit sequence will not work there.
 
 Step 5 can run alongside steps 3 and 4.
-
-### Critical tasks
-
-- **Guard `main`** (step 1).
-- **Prove private access is refused without a grant** (step 3, `RIR-009`).
-- **Run one Build Branch task end to end on a phone now**, without waiting for Phase 7: `PIR-016` is rated High and no run is recorded.
-- **Keep registers current.** The Phase 3 entry was a week out of date and led to a wrong recommendation in the first version of this report.
