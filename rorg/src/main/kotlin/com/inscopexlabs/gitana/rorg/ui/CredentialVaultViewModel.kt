@@ -9,6 +9,7 @@ import com.inscopexlabs.gitana.rorg.model.RemoteErrorKind
 import com.inscopexlabs.gitana.rorg.model.ValidationResult
 import com.inscopexlabs.gitana.rorg.provision.CredentialProvisioningService
 import com.inscopexlabs.gitana.rorg.repo.CredentialRepository
+import com.inscopexlabs.gitana.rorg.validator.PatVerificationResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,6 +57,7 @@ sealed class UiBanner {
     data class DeletedWithGateways(val revokedCount: Int, val pendingCount: Int) : UiBanner()
     data object RevokedLocal : UiBanner()
     data class RevokedLocalWithGateways(val revokedCount: Int, val pendingCount: Int) : UiBanner()
+    data class ReadOnlyChecked(val message: String) : UiBanner()
     data class ValidationPassed(val rir006Gap: Boolean) : UiBanner()
     data object ValidationFailed : UiBanner()
 }
@@ -213,6 +215,21 @@ class CredentialVaultViewModel(
                     activeError = err,
                     credentials = repo.list(),
                 )
+            }
+        }
+    }
+
+    fun checkReadOnly(id: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(submitting = true, activeError = null, banner = null) }
+            val message = when (val result = repo.verifyReadOnlyScope(id)) {
+                is PatVerificationResult.Verified -> "Token passed the read-only check."
+                is PatVerificationResult.FailedWriteCapable -> result.reason
+                is PatVerificationResult.AmbiguousRefused -> result.reason
+                null -> "This token cannot be checked."
+            }
+            _state.update {
+                it.copy(submitting = false, banner = UiBanner.ReadOnlyChecked(message), credentials = repo.list())
             }
         }
     }

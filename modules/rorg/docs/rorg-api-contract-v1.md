@@ -318,4 +318,6 @@ The GitHub provider adapter is restricted to these `GET` endpoints only (no othe
 - `GET /repos/{owner}/{repo}/git/trees/{sha}` (non-recursive by default; used for bounded directory listings)
 - `GET /repos/{owner}/{repo}/git/blobs/{blob_sha}` (raw/large single-file retrieval)
 
+*Credential validator, `CR-RORG-004`:* it may also send `GET /user/repos` to check repository scope.
+
 *Exception for Phase 2/5 PAT validation gate only (`RIR-006`):* Non-mutating write-permission probe requests (the candidate set in `P1.3` §4.2, usable only once tested and approved) are strictly isolated inside the credential validator service and MUST NEVER be callable from data-plane or GitHub content-adapter code.

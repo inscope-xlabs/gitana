@@ -94,6 +94,7 @@ Because GitHub provides no API to inspect a fine-grained PAT's permission grant,
 | **1. Token format** | Reject classic/OAuth/App prefixes (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`) | Prefix matches fine-grained PAT format (`github_pat_`) | Reject (`CLASSIC_PAT_REJECTED`) |
 | **2. Repo access & identity** | `GET /repos/{owner}/{repo}` | `200 OK` and returned `full_name` (lowercased) matches `canonicalRepoId` | Reject (`REPO_MISMATCH` / `PAT_VALIDATION_FAILED`) |
 | **3. Read capability** | `GET /repos/{owner}/{repo}/branches?per_page=1` | `200 OK` | Reject (`PAT_VALIDATION_FAILED`) |
+| **3a. Repository scope** (`CR-RORG-004`) | `GET /user/repos`, all pages | The only private repository listed is the target; the target is private | Refuse (`AMBIGUOUS_REFUSED`), before any write probe |
 | **4. Non-mutating write probes** | Controlled invalid write requests targeting the exact repo (designed so they cannot mutate state even if allowed) | **Explicit permission refusal** (`403` indicating resource not accessible by PAT) for **every** probed write capability | Any `2xx`, `404`, `422` validation error (ambiguous!), `5xx`, timeout, or unexpected status → **Refuse (`AMBIGUOUS_REFUSED` / `FAILED_WRITE_CAPABLE`)** |
 | **5. Explicit user attestation** | UI reminds user to create single-repository, `Contents: Read-only`, expiring fine-grained PAT | User acknowledges stated probe limits | Do not proceed |
 
@@ -121,6 +122,8 @@ A probe passes only on `403` with GitHub's "Resource not accessible by personal 
 3. Whether unwanted read permissions can be detected.
 
 If scope cannot be shown, the gate stays closed until the owner approves a change through the Change Request Register (for example, accepting attestation, or using GitHub App tokens). No such change is approved.
+
+> **Update 2026-12-29:** the §4.2 probe set and the §4.3 listing were tested with real tokens and the owner accepted the limits (`RIR-006` closed, `CR-RORG-004`). Public repositories take no token.
 
 ### 4.4 Documented Limitations (Must Be Accepted by Owner per `RIR-006`)
 

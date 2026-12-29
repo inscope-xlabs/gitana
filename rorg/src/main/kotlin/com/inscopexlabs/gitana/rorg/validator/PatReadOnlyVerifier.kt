@@ -5,9 +5,7 @@ import com.inscopexlabs.gitana.rorg.model.ProbeStatus
 /**
  * Port for independent real-token read-only PAT verification (`Issue 5`, `RIR-006`, `D-RORG-10`).
  *
- * Production builds MUST ship [FailClosedPatReadOnlyVerifier] until the real-token
- * non-mutating write probe and repo-scope checks are executed against a test repository
- * and accepted by the owner. Fake/passing verifiers belong strictly in test sources.
+ * Production uses [GitHubPatReadOnlyVerifier]. Fake verifiers belong strictly in test sources.
  */
 interface PatReadOnlyVerifier {
     suspend fun verify(patValue: String, canonicalRepoId: String): PatVerificationResult
@@ -25,10 +23,7 @@ sealed class PatVerificationResult {
     }
 }
 
-/**
- * Default production verifier — ALWAYS refuses fail-closed so `rir006ProbesVerified`
- * never becomes `true` until real-token probes are implemented and accepted (`RIR-006`).
- */
+/** Refuses every token. Used where no verification must take place. */
 class FailClosedPatReadOnlyVerifier : PatReadOnlyVerifier {
     override suspend fun verify(patValue: String, canonicalRepoId: String): PatVerificationResult =
         PatVerificationResult.AmbiguousRefused(

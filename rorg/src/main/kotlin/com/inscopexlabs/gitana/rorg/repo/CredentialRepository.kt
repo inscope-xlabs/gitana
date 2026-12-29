@@ -12,9 +12,9 @@ import com.inscopexlabs.gitana.rorg.model.TransferGateDecision
 import com.inscopexlabs.gitana.rorg.model.ValidationResult
 import com.inscopexlabs.gitana.rorg.store.CredentialStore
 import com.inscopexlabs.gitana.rorg.validator.CloudflareRemoteProbe
-import com.inscopexlabs.gitana.rorg.validator.FailClosedPatReadOnlyVerifier
 import com.inscopexlabs.gitana.rorg.validator.GitHubRemoteProbe
 import com.inscopexlabs.gitana.rorg.validator.PatFormatValidator
+import com.inscopexlabs.gitana.rorg.validator.GitHubPatReadOnlyVerifier
 import com.inscopexlabs.gitana.rorg.validator.PatReadOnlyVerifier
 import com.inscopexlabs.gitana.rorg.validator.PatVerificationResult
 import java.util.UUID
@@ -36,7 +36,7 @@ class CredentialRepository(
     private val store: CredentialStore,
     private val gitHubProbe: GitHubRemoteProbe = GitHubRemoteProbe(),
     private val cloudflareProbe: CloudflareRemoteProbe = CloudflareRemoteProbe(),
-    private val patReadOnlyVerifier: PatReadOnlyVerifier = FailClosedPatReadOnlyVerifier(),
+    private val patReadOnlyVerifier: PatReadOnlyVerifier = GitHubPatReadOnlyVerifier(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -317,7 +317,8 @@ class CredentialRepository(
         val updated = when (result) {
             is ValidationResult.Valid -> meta.copy(
                 status = computeActiveOrExpiring(result.expiresAtEpochMs ?: meta.expiresAtEpochMs, now),
-                probeStatus = result.probeStatus,
+                // A reachability check must not downgrade a completed read-only check.
+                probeStatus = if (meta.rir006ProbesVerified) meta.probeStatus else result.probeStatus,
                 lastValidatedEpochMs = now,
                 githubAccountLogin = result.githubAccountLogin ?: meta.githubAccountLogin,
                 expiresAtEpochMs = result.expiresAtEpochMs ?: meta.expiresAtEpochMs,
@@ -326,6 +327,7 @@ class CredentialRepository(
             else -> meta.copy(
                 status = CredentialStatus.INVALID,
                 probeStatus = ProbeStatus.FAILED,
+                rir006ProbesVerified = false,
                 lastValidatedEpochMs = now,
             )
         }
@@ -350,8 +352,7 @@ class CredentialRepository(
      * Runs the configured [PatReadOnlyVerifier] against a stored GitHub fine-grained PAT (`Issue 5`).
      *
      * Sets `rir006ProbesVerified = true` strictly when [patReadOnlyVerifier] returns
-     * [PatVerificationResult.Verified]. The default production verifier is fail-closed
-     * ([FailClosedPatReadOnlyVerifier]), so `RIR-006` stays blocked until real probes pass.
+     * [PatVerificationResult.Verified]. The default is [GitHubPatReadOnlyVerifier].
      */
     suspend fun verifyReadOnlyScope(id: String): PatVerificationResult? {
         val meta = store.getMetadata(id) ?: return null

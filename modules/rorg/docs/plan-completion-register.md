@@ -56,14 +56,31 @@ M3 is closed on the owner's instruction; the code merged in #166. These were **n
 
 | Limit | Effect | Tracked by |
 |---|---|---|
-| Real PAT transfer is still refused | Access works for public repositories only; private-repository flows are tested with fakes | RIR-006; Gate A |
-| No live Cloudflare deployment or on-device test | No grant has been issued or used against a real gateway, and the access dialog has not been seen on a device | Gate A; Gate B |
+| Private access has not run live | RIR-006 closed 2026-12-29 and the verifier is implemented; redeploying the gateway and provisioning a real token are still to do | Gate A |
+| Live test covered public repositories on one phone (2026-12-28) | See the live test record below. Bridge sessions, task-end revocation, direct mode with a token and reinstall were not run | Gate A; Gate B |
 | Access is granted from a "Repository access" button after task creation | Task creation has no gateway, credential or path options, and the instructions are copied separately from the stored handoff prompt | RIR-029 |
 | Ended tasks and paused sessions are reconciled on navigation or app start | Revocation is not instant; offline changes are queued. Build Branch tasks have no pause. Grants also expire on their own | RIR-029 |
 | No agent-class selection in the app | The owner picks direct, link or paste; `AgentRouteSelector` has no app caller, so an agent with no viable route is identified only by the handoff text | P8.4 |
 | Paste mode takes named files | Folders are not expanded; binary files are refused; 256 KiB cap | P8.1 |
 | Connector-mediated access and snapshots | Deferred; no live implementation | D-RORG-03; `P1.1` §7 |
 | Gateway contract change | Pre-authentication rate limit and revoked-credential `PUT` refusal await owner decision | CR-RORG-003 |
+
+## Live Cloudflare test (2026-12-28)
+
+Run by the owner: debug APK `0.1.0-debug.35`, phone L55B, Android 10, Cloudflare free plan.
+
+| Check | Result |
+|---|---|
+| Install, registration and ownership verification | Pass |
+| Health; request without a grant refused | Pass |
+| Link-mode grant: info and file read | Pass, after the test repository was made public |
+| Path outside the grant refused | Pass |
+| Revoked grant refused | Pass on retest |
+| Paste mode, with matching SHA-256 | Pass |
+| Still verified after app restart | Pass |
+| CPU time | 6 ms (free limit 10 ms) |
+
+One anonymous read was rate limited (RIR-013). Gate A stays open: private access has not run live. RIR-006 closed on 2026-12-29, after this test.
 
 ## Phases
 
@@ -183,3 +200,5 @@ M3 is closed on the owner's instruction; the code merged in #166. These were **n
 | 2026-12-27 | Review of Phases 6 and 7: fixed resume undoing a revoke, lost offline pause and revocation, grants surviving gateway removal, the `/v1/repo/info` handoff URL and the bearer token in the prompt (#166). Phases 6 and 7 stay `In review`; Phase 7 wiring is open (RIR-029). |
 | 2026-12-27 | Executed Phase 8 (`P8.1`–`P8.4` marked `In review`, no `.git` repo in workspace; Phase 7 remains `Not started`). Added `com.inscopexlabs.gitana.rorg.access.*` (`AgentAccessModels`, `AgentRouteSelector`, `RorgDataPlaneClient`, `AgentAccessDeliveryService`, `ConnectorAccessContract` + `DeferredConnectorAccessAdapter`), `modules/rorg/docs/rorg-agent-access-guide-v1.md`, and Phase 8 gateway parity test in `gateway.test.mjs`. `P8.2` connector implementation and `P8.3` snapshots remain deferred per `P1.1` §7 and `D-RORG-03` B / `ADD-RORG-002` §2. Verified `:rorg:testDebugUnitTest --rerun-tasks` (128/128), `node --test modules/rorg/gateway/test/*.test.mjs` (27/27), and `compile_applet` (succeeded). |
 | 2026-12-27 | Owner instructed close-out of M3. Phase 7 was wired into the app (RIR-029), and Phase 8 review added SHA-256 verification of pasted files and a paste mode in the app (#166). Phases 6–8 (`P6.1`–`P8.4`) marked `Done` with the M3 limits. |
+| 2026-12-28 | Recorded the owner's live Cloudflare test. No phase or gate status changed. |
+| 2026-12-29 | RIR-006 closed; read-only token verifier added to the app and gateway. No phase or gate status changed. |
