@@ -111,6 +111,7 @@ End-to-end verification has not started: `G1` to `G5` are all `NOT_STARTED`. Ope
 | Tool Bridge v2 | `docs/x31/merged-plan.md` | `G1`–`G5` not started; 10 `IR` issues open |
 | Service entrance protocol addendum | PR `#150` | Open, unmerged |
 | Proposed specifications | `bbranch/docs/pilot/extended/` | Execution roles v1.1, DTC v1, ABBM v2 and the remediation programme; not adopted as plans in any completion register |
+| Composed GET Surface Link v3 | `bbranch/docs/pilot/extended/Composed_GET_Surface_Link_v3_Specification.md` | Uploaded 2026-12-29 after the first version of this report. Proposed for owner review; no `/gitana/s3/` route in the code |
 | Product roadmap | `pcsd/07-roadmap-traceability-and-decisions.md` | Long-range; not tracked in a completion register |
 | XGN follow-ups | `docs/x31/xgn-followups.md` | 5 items, set aside for a later pass |
 
@@ -134,6 +135,8 @@ The order finishes what is closest to done, and puts anything that protects late
 | 8 | Tool Bridge: `IR-005`, `IR-010`, `IR-002`, then `G1`–`G5` | Fix the access and write checks before proving the flow | `G5` recorded; `IR-008` checked on the deployed relay |
 | 9 | Build Branch Phases 5–7 | Includes the end-to-end device run (`PIR-016`) | Acceptance record (`P7.4`) |
 | 10 | Proposed specifications | They overlap and none is scheduled | One is chosen and given a plan, or deferred on record |
+
+**Composed GET v3:** its build (Phases 1–3) belongs with step 10, because the specification calls the component a last resort. Its Phase 0 check, whether the target chat apps can open links they compose, is small and can be done with step 5. If they cannot, the full read, edit and submit sequence will not work there.
 
 Step 5 can run alongside steps 3 and 4.
 
