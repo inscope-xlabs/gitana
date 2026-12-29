@@ -14,6 +14,7 @@
 import { createD1Store } from './adapters/cloudflare-d1-store.mjs';
 import { base64UrlToBytes } from './crypto.mjs';
 import { createRorgGateway } from './gateway.mjs';
+import { createGitHubPatVerifier } from './pat-verifier.mjs';
 import { errorResponse } from './response.mjs';
 import { ERROR_CODES } from './types.mjs';
 
@@ -43,7 +44,7 @@ export default {
         bootstrapTokenHash,
         expectedAccountHash,
       },
-      // Default fail-closed PAT transfer verifier remains active until RIR-006 closes.
+      patTransferVerifier: createGitHubPatVerifier(),
     });
 
     return gateway.fetch(request);

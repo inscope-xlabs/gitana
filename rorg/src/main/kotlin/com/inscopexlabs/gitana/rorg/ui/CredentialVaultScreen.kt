@@ -266,6 +266,7 @@ fun CredentialVaultScreen(
                             meta = meta,
                             submitting = state.submitting,
                             onAcceptRir006 = { viewModel.acceptRir006(meta.id) },
+                            onCheckReadOnly = { viewModel.checkReadOnly(meta.id) },
                             onRevalidate = { viewModel.revalidate(meta.id) },
                             onReplace = { replaceTarget = meta },
                             onRevokeLocal = {
@@ -597,6 +598,7 @@ private fun CredentialRow(
     meta: CredentialMetadata,
     submitting: Boolean,
     onAcceptRir006: () -> Unit,
+    onCheckReadOnly: () -> Unit,
     onRevalidate: () -> Unit,
     onReplace: () -> Unit,
     onRevokeLocal: () -> Unit,
@@ -743,20 +745,28 @@ private fun CredentialRow(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = if (meta.rir006Accepted) {
-                                stringResource(R.string.rorg_rir006_attested_still_blocked)
-                            } else {
-                                stringResource(R.string.rorg_rir006_probe_limit_body)
-                            },
+                            text = stringResource(
+                                if (meta.rir006ProbesVerified && meta.rir006Accepted) {
+                                    R.string.rorg_rir006_ready
+                                } else {
+                                    R.string.rorg_rir006_probe_limit_body
+                                },
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
+                        if (!meta.rir006ProbesVerified) {
+                            OutlinedButton(
+                                onClick = onCheckReadOnly,
+                                enabled = !submitting,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("check_read_only_button_${meta.id}"),
+                            ) {
+                                Text(stringResource(R.string.rorg_rir006_check_button))
+                            }
+                        }
                         if (!meta.rir006Accepted) {
-                            Text(
-                                text = stringResource(R.string.rorg_rir006_transfer_blocked),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
                             OutlinedButton(
                                 onClick = onAcceptRir006,
                                 enabled = !submitting,
@@ -879,6 +889,7 @@ private fun BannerCard(banner: UiBanner, onDismiss: () -> Unit) {
     val text = when (banner) {
         UiBanner.Saved -> stringResource(R.string.rorg_banner_saved)
         UiBanner.Replaced -> stringResource(R.string.rorg_banner_replaced)
+        is UiBanner.ReadOnlyChecked -> banner.message
         UiBanner.Revalidated -> stringResource(R.string.rorg_banner_revalidated)
         UiBanner.Deleted -> stringResource(R.string.rorg_banner_deleted)
         is UiBanner.DeletedWithGateways -> stringResource(

@@ -19,7 +19,7 @@ Deficiencies, ambiguities, severity, implications and resolution status for the 
 | RIR-003 | Agent authentication mechanism for task grants left to Phase 1 contracts | Medium | Gap | Open |
 | RIR-004 | Exact secure transfer protocol for PATs from Android to Cloudflare Worker unspecified | Medium | Gap | Open |
 | RIR-005 | Class C agent definition and retrieval fallback matrix incomplete | Medium | Gap | Accepted |
-| RIR-006 | Read-only PAT cannot be proven by a permission query | High | Gap | Open |
+| RIR-006 | Read-only PAT cannot be proven by a permission query | High | Gap | Closed |
 | RIR-007 | Class B agents cannot receive a grant as the plan stands | High | Gap | Accepted |
 | RIR-008 | Repository snapshots may exceed free-tier limits | Medium | Risk | Open |
 | RIR-009 | Gateway holds PATs before grants exist | High | Risk | Open |
@@ -121,6 +121,8 @@ GitHub offers no way to query a fine-grained PAT's permissions ([community discu
 **Update 2026-12-25:** Owner chose direction A: fine-grained PATs, classic PATs refused, non-mutating write-permission probes, only an explicit permission refusal accepted. The owner reviews probe limits after real-token testing. Still open: those tests and the owner's acceptance of the limits.
 
 **Update 2026-12-25 (draft review):** ADD-RORG-001 §4 also requires repository scope to be shown, which the drafted gate does not yet do. Real-token tests added in the credential model §4.3. The rule is unchanged and transfer stays blocked.
+
+**Update 2026-12-29 (closed):** the owner ran the probes three times with real tokens. Every run refused the read-only token on all six probes and gave the write token a validation error on all six, with no repository change. A one-repository token listed one private repository; two-repository and all-repositories tokens listed two. The owner accepted the limits (quoted in `CR-RORG-004`). Also not detected: an all-repositories token where the owner has one private repository, and public repositories. The verifier is implemented in the app and gateway with fake-response tests; it has not yet run live.
 
 ### RIR-007: Class B grant delivery
 
@@ -338,3 +340,4 @@ Found in review 2026-12-27. Nothing in production constructs `RorgBackedReposito
 | 2026-12-27 | RIR-029 recorded. |
 | 2026-12-27 | Phase 8 update notes added to RIR-003, RIR-005, and RIR-007 (`com.inscopexlabs.gitana.rorg.access.*`, `rorg-agent-access-guide-v1.md`, `:rorg:testDebugUnitTest` 128/128, `node --test` 27/27, `compile_applet` succeeded). RIR-003, RIR-006, and RIR-009 remain `Open`. |
 | 2026-12-27 | Closed RIR-029 with the M3 limits (#166). |
+| 2026-12-29 | Closed RIR-006 on the owner's acceptance (CR-RORG-004). |

@@ -72,10 +72,10 @@
 
     <!-- RIR-006: read-only probe limitation / attestation -->
     <string name="rorg_rir006_probe_limit_title">Read-only access cannot be proven automatically</string>
-    <string name="rorg_rir006_probe_limit_body">GitHub does not let a token query its own permissions. Reachability and branch-read checks passed, but automatic read-only verification is incomplete (RIR-006).</string>
+    <string name="rorg_rir006_probe_limit_body">GitHub does not let a token report its permissions. The check confirms the token lists only this private repository, then sends six deliberately invalid write requests that GitHub must refuse. It cannot rule out other permissions or access to public repositories.</string>
+    <string name="rorg_rir006_check_button">Check token is read-only</string>
+    <string name="rorg_rir006_ready">Read-only check passed and limits acknowledged. This token can be provisioned.</string>
     <string name="rorg_rir006_attestation_label">Acknowledge RIR-006 limit (token kept read-only in GitHub)</string>
-    <string name="rorg_rir006_transfer_blocked">Transfers remain blocked until real-token write probes and repo-scope checks pass (RIR-006).</string>
-    <string name="rorg_rir006_attested_still_blocked">Owner acknowledgement recorded. Live transfers stay blocked until RIR-006 probe verification closes.</string>
     <string name="rorg_rir006_status_pending">Probe status: pending owner acceptance of RIR-006.</string>
 
     <!-- Credential list / metadata -->
@@ -198,7 +198,7 @@
     <string name="rorg_prov_replace_dialog_title">Replace gateway PAT</string>
     <string name="rorg_prov_no_github_pats">No usable GitHub fine-grained PATs found in Credential Vault.</string>
     <string name="rorg_prov_confirm_repo_label">I confirm this PAT belongs strictly to %1$s</string>
-    <string name="rorg_prov_rir006_blocked_note">Blocked fail-closed (RIR-006): live PAT transfer stays refused until real-token write probes and repo-scope checks pass.</string>
+    <string name="rorg_prov_rir006_blocked_note">Run &quot;Check token is read-only&quot; in the Credential Vault first.</string>
     <string name="rorg_prov_attestation_required_note">Acknowledge RIR-006 probe limits in the Credential Vault before transferring.</string>
     <string name="rorg_prov_version_prefix">v%1$d • %2$s</string>
     <string name="rorg_prov_repo_prefix">Repo: %1$s</string>
@@ -216,7 +216,7 @@
     <string name="rorg_banner_revoked_local_with_gateways">Revoked locally. Gateways revoked: %1$d, pending/failed: %2$d.</string>
     <string name="rorg_banner_deleted_with_gateways">Deleted from vault. Gateways revoked: %1$d, pending/failed: %2$d.</string>
     <string name="rorg_install_pat_picker_title">Optional: GitHub fine-grained PATs (%1$d selected)</string>
-    <string name="rorg_install_pat_picker_hint">Selected PATs are checked against the fail-closed RIR-006 gate in Step 7. Public repos work without any PAT.</string>
+    <string name="rorg_install_pat_picker_hint">Check each token in the Credential Vault before provisioning it. Public repositories work without a token.</string>
     <string name="rorg_install_pat_picker_empty">No usable GitHub PATs in Credential Vault.</string>
     <string name="rorg_install_update_existing_label">Update existing registered gateway (code-only redeploy)</string>
     <string name="rorg_install_remove_cf_steps">To delete cloud resources in Cloudflare Dashboard:\n1. Workers &amp; Pages → %1$s → Delete\n2. Storage &amp; Databases → D1 → %2$s → Delete</string>

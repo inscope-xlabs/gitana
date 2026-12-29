@@ -55,7 +55,7 @@ class PatReadOnlyVerifierTest {
     fun `default FailClosedPatReadOnlyVerifier keeps rir006ProbesVerified false`() = runTest {
         val store = FakeStore()
         val id = seedPat(store)
-        val repo = CredentialRepository(store = store)
+        val repo = CredentialRepository(store = store, patReadOnlyVerifier = FailClosedPatReadOnlyVerifier())
 
         val result = repo.verifyReadOnlyScope(id)
         assertTrue(result is PatVerificationResult.AmbiguousRefused)
