@@ -43,6 +43,7 @@ Deficiencies, ambiguities, severity, implications and resolution status for the 
 | RIR-027 | Missing M2 tests for Install VM, D1 adapter, bundle packaging, shared vectors, and CF steps (M2 #14) | Low | Gap | Open |
 | RIR-028 | Phase 4 & 5 Kotlin files have unmet Coding Standard 1 (Stages 2–3) requirements (M2 #15) | Low | Deviation | Open |
 | RIR-029 | Phase 7 is not wired into the app | High | Gap | Closed |
+| RIR-030 | Repository access accepts wrong visibility and missing paths without warning | Medium | Defect | Open |
 
 ## Entries
 
@@ -142,6 +143,8 @@ The free plan allows [10 ms CPU and 50 subrequests per request](https://develope
 
 **Update 2026-12-25:** D-RORG-03 (B) defers snapshot delivery. Still open: a prototype showing the retrieval method kept in v1 is within free-tier limits, or owner acceptance that this issue waits with snapshots.
 
+**Update 2026-12-28 (live test):** the owner ran the gateway on the Cloudflare free plan and reported 6 ms CPU (limit 10 ms) during single-file and info reads. One small file only; subrequest counts and large files were not measured. Status stays `Open` for the owner to decide.
+
 ### RIR-009: PATs before grants
 
 PATs are provisioned in Phase 5; grants arrive in Phase 6. **Proposed path:** from Phase 3, refuse all private access without a valid grant.
@@ -149,6 +152,8 @@ PATs are provisioned in Phase 5; grants arrive in Phase 6. **Proposed path:** fr
 **Closes when:** a test shows a provisioned gateway refuses ungranted private access.
 
 **Update 2026-12-26 (Phase 6):** Default-deny and expired-credential rejection verified in mocked gateway tests (`gateway.test.mjs` 26/26) and `:rorg:testDebugUnitTest` (114/114). Still `Open` pending live provisioned Cloudflare deployment test.
+
+**Update 2026-12-28 (live test):** the deployed gateway refused a request without a grant (`GRANT_MISSING`), a path outside the grant (`PATH_FORBIDDEN`) and a revoked grant (`GRANT_REVOKED`). No PAT was provisioned, so ungranted private access with a stored credential is still untested. Status stays `Open`.
 
 ### RIR-010: Phase order
 
@@ -190,6 +195,8 @@ The plan reads public repositories without authentication. GitHub limits unauthe
 
 **Closes when:** measurements exist and the public-repository handling is settled in the contracts.
 
+**Update 2026-12-28 (live test):** observed. One anonymous public read through the deployed gateway returned `RATE_LIMITED` (upstream GitHub limit); a later read succeeded. Frequency is unmeasured. The proposed optional read-only token depends on RIR-006. Status stays `Open`.
+
 ### RIR-014: Failed verification after registration dead end (M2 #1)
 
 After `registerGateway` succeeded, a subsequent verification failure offered only Discard, orphaning the deployed Worker.
@@ -205,6 +212,8 @@ Ticking "update existing" reused D1 and overwrote `RORG_KEK_V1` before hitting `
 **Closes when:** Verified in PR merge and live Cloudflare test.
 
 **Update 2026-12-26 (M2 closure):** Fixed in code (distinguishes code-only redeploy when local registration exists vs hard stop when none exists; persists pending control key before `registerGateway` and recovers lost `201` via signed identity check). Tests: `InstallationOrchestratorTest."Issue 2 - existing worker with local registration performs code-only redeploy without overwriting secrets"`, `InstallationOrchestratorTest."Issue 2 - existing worker without local registration stops even when allowUpdateExistingWorker is true"`, `InstallationOrchestratorTest."Issue 2 - recovers when registerGateway response is lost using saved control key"`. Remains `Open` pending PR merge and live CF deploy.
+
+**Update 2026-12-28 (live test):** a first-time install deployed, registered and verified. Reinstall and lost-response recovery were not exercised live. Status unchanged.
 
 ### RIR-016: Vault tokens stale on return to Install screen (M2 #3)
 
@@ -321,6 +330,14 @@ Found in review 2026-12-27. Nothing in production constructs `RorgBackedReposito
 
 **Resolution (2026-12-27, #166):** closed on the owner's instruction; the code merged in #166. (1) Ports are wired through `RorgTaskAccess`; access is granted from a button after task creation, not as task-creation options. (2) Grants pin the current branch head. (3) The token is copied separately to the sensitive clipboard. (4) Ended tasks are revoked and paused sessions suspended at the next reconciliation. (5) Bridge sessions use the read port. (6) The handoff names link mode, paste mode and the unsupported case. Verified by `RorgTaskAccessTest` in CI; not tested on a device or against a live gateway. Remaining limits are listed under "M3 limits" in the plan completion register.
 
+### RIR-030: Grants are not checked against the repository
+
+Found in the 2026-12-28 live test. The access dialog granted a private repository as public; it failed only at read time with `NOT_FOUND`. It also accepted the path `README md`, which does not exist. Neither exposes data.
+
+**Proposed path:** check visibility and that each named path exists before issuing a grant.
+
+**Closes when:** the dialog refuses or warns in both cases, with tests.
+
 ## History
 
 | Date | Change |
@@ -338,3 +355,4 @@ Found in review 2026-12-27. Nothing in production constructs `RorgBackedReposito
 | 2026-12-27 | RIR-029 recorded. |
 | 2026-12-27 | Phase 8 update notes added to RIR-003, RIR-005, and RIR-007 (`com.inscopexlabs.gitana.rorg.access.*`, `rorg-agent-access-guide-v1.md`, `:rorg:testDebugUnitTest` 128/128, `node --test` 27/27, `compile_applet` succeeded). RIR-003, RIR-006, and RIR-009 remain `Open`. |
 | 2026-12-27 | Closed RIR-029 with the M3 limits (#166). |
+| 2026-12-28 | Recorded live Cloudflare test results for RIR-008, RIR-009, RIR-013 and RIR-015; added RIR-030. |
