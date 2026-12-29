@@ -9,7 +9,7 @@ import java.io.IOException
 
 /**
  * Verifies build-time Worker bundle packaging rules (`Issue 12`, `P4.2`):
- * - All 10 ES modules + `0001_init.sql` exist in `modules/rorg/gateway/`.
+ * - All 11 ES modules + `0001_init.sql` exist in `modules/rorg/gateway/`.
  * - `memory-store.mjs` and `test/` are strictly excluded from the packaged module list.
  * - Deterministic SHA-256 manifest verification accepts valid bundles and rejects tampered ones.
  */
@@ -27,7 +27,7 @@ class WorkerBundlePackagingTest {
     @Test
     fun `packaged module list includes all production modules and excludes test or memory store`() {
         val gatewayRoot = resolveGatewayRoot()
-        assertEquals(10, WorkerBundle.MODULE_RELATIVE_PATHS.size)
+        assertEquals(11, WorkerBundle.MODULE_RELATIVE_PATHS.size)
         for (rel in WorkerBundle.MODULE_RELATIVE_PATHS) {
             assertFalse("memory-store.mjs must never be packaged", rel.contains("memory-store"))
             assertFalse("test files must never be packaged", rel.contains("test/"))
