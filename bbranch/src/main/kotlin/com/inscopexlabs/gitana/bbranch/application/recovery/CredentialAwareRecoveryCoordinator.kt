@@ -363,7 +363,8 @@ class CredentialAwareRecoveryCoordinator(
         val op = snapshot.operations.firstOrNull { it.operationId == operationId } ?: return null
         val repo = parseRepoOrNull(snapshot.repositorySlug) ?: return null
         val branch = snapshot.branch
-        return when (op.operationType) {
+        // The original flow records the upper-case enum name.
+        return when (op.operationType.lowercase()) {
             "create_branch" -> {
                 val branchName = branch?.fullName ?: return null
                 val baseSha = branch.baseSha.ifBlank { snapshot.baseSha }.takeIf { it.isNotBlank() } ?: return null

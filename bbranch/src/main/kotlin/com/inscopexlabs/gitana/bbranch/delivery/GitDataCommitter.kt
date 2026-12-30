@@ -5,6 +5,7 @@ import com.inscopexlabs.gitana.bbranch.github.TreeEntry
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.OperationIntent
 import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
+import com.inscopexlabs.gitana.bbranch.provision.OperationOutcomeState
 import com.inscopexlabs.gitana.bbranch.provision.OperationType
 
 /**
@@ -69,6 +70,7 @@ class GitDataCommitter(
                 paths = files.keys.toList(),
             )
         }
+        adoptInterruptedCommit(repository, branch, files, parentSha, operationId, deletedPaths)?.let { return it }
         if (createBranchIfMissing) {
             val existingHead = gitHub.readBranchHead(repository, branch)
             if (existingHead != null && existingHead != parentSha) {
@@ -139,6 +141,38 @@ class GitDataCommitter(
         }
         journal.record(operationId, DETAIL_PREFIX + commit)
         return CommitResult(sha = commit, noop = false, paths = files.keys.toList())
+    }
+
+    /**
+     * Recognises a commit that reached the branch before its outcome was recorded (PIR-014).
+     *
+     * It applies only to an unfinished operation, and only when the branch head is a single
+     * commit on [parentSha] that changes nothing outside the delivery and holds its content.
+     */
+    private suspend fun adoptInterruptedCommit(
+        repository: RepositoryRef,
+        branch: String,
+        files: Map<String, ByteArray>,
+        parentSha: String,
+        operationId: String,
+        deletedPaths: List<String>,
+    ): CommitResult? {
+        val state = journal.state(operationId)
+        if (state != OperationOutcomeState.STARTED && state != OperationOutcomeState.OUTCOME_UNKNOWN) {
+            return null
+        }
+        val head = gitHub.readBranchHead(repository, branch) ?: return null
+        if (head == parentSha) return null
+        if (gitHub.readCommitInfo(repository, head).parents != listOf(parentSha)) return null
+        val changed = gitHub.compareChanges(repository, parentSha, head).map { it.path }
+        if (changed.isEmpty() || !(files.keys + deletedPaths).containsAll(changed)) return null
+        val holdsFiles = files.all { (path, content) ->
+            gitHub.readFileAtCommit(repository, head, path)?.contentEquals(content) == true
+        }
+        val holdsDeletions = deletedPaths.all { gitHub.readFileAtCommit(repository, head, it) == null }
+        if (!holdsFiles || !holdsDeletions) return null
+        journal.record(operationId, DETAIL_PREFIX + head)
+        return CommitResult(sha = head, noop = true, paths = files.keys.toList())
     }
 
     private fun taskIdFromBranch(branch: String, fallback: String): String =

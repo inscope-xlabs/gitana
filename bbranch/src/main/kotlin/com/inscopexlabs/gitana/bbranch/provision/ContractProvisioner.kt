@@ -58,7 +58,7 @@ class ContractProvisioner(
             files[taskDirectory + "/inputs/" + input.path] = content
         }
 
-        createBranch(reference, branch, base, contract.task.taskId)
+        createBranch(reference, branch, base, contract.task.taskId, files)
         files.forEach { (path, content) ->
             writeFile(reference, branch, path, content, contract.task.taskId)
         }
@@ -211,11 +211,12 @@ class ContractProvisioner(
         branch: String,
         base: String,
         taskId: String,
+        files: Map<String, String>,
     ) {
         val operation = operationId(taskId, "branch")
         val existingHead = gitHub.readBranchHead(reference, branch)
         if (existingHead != null) {
-            verifyExistingBranch(reference, branch, base, existingHead, taskId)
+            verifyExistingBranch(reference, branch, base, existingHead, taskId, files)
             if (!journal.isDone(operation)) {
                 recordIntent(operation, taskId, OperationType.CREATE_BRANCH, reference, branch, base)
                 journal.record(
@@ -242,6 +243,7 @@ class ContractProvisioner(
         base: String,
         headSha: String,
         taskId: String,
+        files: Map<String, String>,
     ) {
         if (headSha == base) {
             return
@@ -263,7 +265,9 @@ class ContractProvisioner(
                         " than provisioning can verify and cannot be adopted.",
                 )
             }
-            if (!recordedCommits.contains(current)) {
+            if (!recordedCommits.contains(current) &&
+                !adoptInterruptedWrite(reference, current, taskId, files)
+            ) {
                 throw IllegalStateException(
                     "The branch " + branch + " in " + reference.fullName +
                         " already exists at " + headSha + ", and commit " + current +
@@ -280,6 +284,35 @@ class ContractProvisioner(
             }
             current = commitInfo.parents.single()
         }
+    }
+
+    /**
+     * Recognises a write that reached the provider before its outcome was recorded (PIR-014).
+     *
+     * The commit is adopted only when an unfinished write of this task names the one path the
+     * commit changed, and the commit holds exactly the content that write would have sent.
+     * Anything else stays unrecognised, so the branch is refused (RCV-2).
+     */
+    private suspend fun adoptInterruptedWrite(
+        reference: RepositoryRef,
+        commitSha: String,
+        taskId: String,
+        files: Map<String, String>,
+    ): Boolean {
+        val parent = gitHub.readCommitInfo(reference, commitSha).parents.singleOrNull() ?: return false
+        val change = gitHub.compareChanges(reference, parent, commitSha).singleOrNull() ?: return false
+        val content = files[change.path] ?: return false
+        val operation = operationId(taskId, "write", change.path)
+        val state = journal.state(operation)
+        if (state != OperationOutcomeState.STARTED && state != OperationOutcomeState.OUTCOME_UNKNOWN) {
+            return false
+        }
+        val stored = gitHub.readFileAtCommit(reference, commitSha, change.path) ?: return false
+        if (stored.toString(Charsets.UTF_8) != content) {
+            return false
+        }
+        journal.record(operation, WRITE_COMMIT_PREFIX + commitSha)
+        return true
     }
 
     /**

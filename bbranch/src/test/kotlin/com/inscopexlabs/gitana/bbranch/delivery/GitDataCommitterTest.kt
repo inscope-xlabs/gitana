@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.delivery
 
 import com.inscopexlabs.gitana.bbranch.github.BBranchGitHubPort
+import com.inscopexlabs.gitana.bbranch.github.ChangedFile
 import com.inscopexlabs.gitana.bbranch.github.FakeGitHubPort
 import com.inscopexlabs.gitana.bbranch.github.GitHubBranch
 import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
@@ -14,6 +15,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 /**
  * Standard 2, Stage 5: the atomic commit is covered against the fake provider.
@@ -34,6 +36,36 @@ class GitDataCommitterTest {
             .commit(repository, "bbranch/task-1", mapOf("a.md" to "a".toByteArray()), "delivery", "parent", "commit-1")
 
         assertTrue(strict.isDone("commit-1"))
+    }
+
+    @Test
+    fun `a commit that landed before it was recorded is adopted on retry`() = runTest {
+        val parent = "parent"
+        val files = mapOf("a.md" to "a".toByteArray())
+        provider.branches["bbranch/task-1"] = parent
+        var interrupt = true
+        val port = object : BBranchGitHubPort by provider {
+            override suspend fun updateRef(repository: RepositoryRef, branch: String, sha: String): Boolean {
+                val updated = provider.updateRef(repository, branch, sha)
+                if (interrupt) throw IOException("the process ended before the record")
+                return updated
+            }
+        }
+        val committer = GitDataCommitter(gitHub = port, journal = journal)
+        assertNotNull(
+            runCatching {
+                committer.commit(repository, "bbranch/task-1", files, "delivery", parent, "commit-1")
+            }.exceptionOrNull(),
+        )
+        interrupt = false
+        val head = provider.branches["bbranch/task-1"]!!
+        provider.changesAnswer = listOf(ChangedFile(path = "a.md", status = "added"))
+
+        val result = committer.commit(repository, "bbranch/task-1", files, "delivery", parent, "commit-1")
+
+        assertEquals(head, result.sha)
+        assertEquals(1, provider.calls.count { it == "createCommit" })
+        assertTrue(journal.isDone("commit-1"))
     }
 
     @Test

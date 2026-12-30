@@ -350,6 +350,62 @@ class ContractProvisionerTest {
     }
 
     @Test
+    fun `a write that landed before it was recorded is adopted on retry`() = runTest {
+        val contract = ContractFixtures.valid()
+        var interrupt = true
+        val port = object : BBranchGitHubPort by provider {
+            override suspend fun writeFile(
+                repository: RepositoryRef,
+                branch: String,
+                path: String,
+                content: String,
+            ): GitHubFileEntry {
+                val entry = provider.writeFile(repository, branch, path, content)
+                if (interrupt && path.endsWith("/TASK.md")) {
+                    throw IOException("the process ended after the write and before the record")
+                }
+                return entry
+            }
+        }
+        val provisioner = ContractProvisioner(port, journal, DefaultTaskIdentityGenerator())
+        assertNotNull(runCatching { provisioner.provision(contract) }.exceptionOrNull())
+        interrupt = false
+
+        val task = provisioner.provision(contract)
+
+        assertEquals("bbranch/task-abc123", task.branch)
+        assertEquals(1, provider.calls.count { it == "createBranch" })
+        assertEquals(4, provider.calls.count { it == "writeFile" })
+    }
+
+    @Test
+    fun `an interrupted write with different content is not adopted`() = runTest {
+        val contract = ContractFixtures.valid()
+        var interrupt = true
+        val port = object : BBranchGitHubPort by provider {
+            override suspend fun writeFile(
+                repository: RepositoryRef,
+                branch: String,
+                path: String,
+                content: String,
+            ): GitHubFileEntry {
+                if (interrupt && path.endsWith("/TASK.md")) {
+                    provider.writeFile(repository, branch, path, "someone else wrote this")
+                    throw IOException("interrupted")
+                }
+                return provider.writeFile(repository, branch, path, content)
+            }
+        }
+        val provisioner = ContractProvisioner(port, journal, DefaultTaskIdentityGenerator())
+        assertNotNull(runCatching { provisioner.provision(contract) }.exceptionOrNull())
+        interrupt = false
+
+        val failure = runCatching { provisioner.provision(contract) }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+    }
+
+    @Test
     fun `resuming fails when an unrecorded commit was added above the journaled commits`() = runTest {
         val contract = ContractFixtures.valid()
         val repository = RepositoryRef("acme", "widgets")

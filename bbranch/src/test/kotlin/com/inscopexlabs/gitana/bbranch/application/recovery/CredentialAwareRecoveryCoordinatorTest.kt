@@ -59,6 +59,24 @@ class CredentialAwareRecoveryCoordinatorTest {
     }
 
     @Test
+    fun `the stored target resolver accepts the upper-case operation name of the original flow`() = runTest {
+        val fake = FakeGitHubPort(isolateRepositories = true)
+        val boundary = InMemoryTaskTransitionBoundary()
+        val v = appliedVersion(
+            boundary.createTask(CreateTaskCommand("task-c", TaskProfile.SINGLE_BRANCH, "TC", repoA.fullName, baseSha = baseSha, creatorSubject = "github:1:op")),
+        )
+        appliedVersion(
+            boundary.recordOperation(RecordOperationCommand("task-c", v, "op-c", "CREATE_BRANCH", OperationState.STARTED, intentRecorded = true)),
+        )
+        val tokenSource = InMemoryGitHubTokenSource().apply { setToken(secretToken) }
+
+        val report = coordinator(boundary, fake, tokenSource, NoOpCredentialPersistence(CredentialStatus.SAVED_AVAILABLE))
+            .resumePendingWork()
+
+        assertEquals(listOf("task-c"), report.resumedTaskIds)
+    }
+
+    @Test
     fun `no token parks tasks awaiting credential without calling provider`() = runTest {
         var checkAccessCalls = 0
         var branchHeadCalls = 0
