@@ -125,6 +125,24 @@ class BuildBranchGraphPersistenceTest {
     }
 
     @Test
+    fun `recovery runs when the graph is built without saving a token`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val graph = BuildBranchGraph(
+            context = context,
+            dispatcher = dispatcher,
+            secureTokenStore = com.inscopexlabs.gitana.bbranch.github.FileSecureTokenStore(
+                rootDirectory = folder.newFolder(),
+                dispatcher = dispatcher,
+                keyProvider = SoftwareKeyProvider(),
+            ),
+        )
+
+        withContext(Dispatchers.Default) { withTimeout(10_000) { graph.startupRecovery.join() } }
+
+        assertTrue(graph.credentialAwareRecoveryCoordinator.resumeState.value != null)
+    }
+
+    @Test
     fun `recreating BuildBranchGraph restores saved credential and repository history across simulated restart`() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val tokenDir = folder.newFolder()

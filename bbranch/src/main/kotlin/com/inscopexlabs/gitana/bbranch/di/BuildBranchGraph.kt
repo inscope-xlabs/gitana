@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.di
 
 import android.content.Context
+import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
 import com.inscopexlabs.gitana.bbranch.application.RoomProvisionedTaskRepository
@@ -63,9 +64,11 @@ import com.inscopexlabs.gitana.bbranch.v31.transfer.FileOperatorDirectory
 import com.inscopexlabs.gitana.bbranch.v31.workflow.PatternSecretScanner
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchCoordinator
 import com.inscopexlabs.gitana.bbranch.workflow.BuildBranchRecovery
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
@@ -313,6 +316,23 @@ class BuildBranchGraph(
         journal = journal,
         transitionBoundary = transitionBoundary,
     )
+
+    /**
+     * Recovery at app start (RCV-3): once the stored token has loaded, unfinished operations are
+     * recovered, or parked as awaiting a credential. It is declared last, after everything it uses.
+     */
+    internal val startupRecovery: Job = graphScope.launch {
+        try {
+            // Reading the records runs the one-time legacy import before tasks are listed.
+            records.loadTask()
+            credentialAwareRecoveryCoordinator.resumePendingWork()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // Only the type is logged: a message could carry repository or credential detail.
+            Log.w("BuildBranch", "Start-up recovery failed: " + error.javaClass.simpleName)
+        }
+    }
 
     /** What an agent reading a task through RORG needs to know. */
     data class TaskAccessInfo(val repository: String, val branch: String, val readPaths: List<String>)

@@ -16,20 +16,20 @@ condition therefore starts with a test that shows the problem.
 
 | ID | Issue | Severity | Type | Addressed by | Status |
 |---|---|---|---|---|---|
-| PIR-001 | The original flow keeps only one task | High | Gap | P2.2, P3.2 | Open |
+| PIR-001 | The original flow keeps only one task | High | Gap | P2.2, P3.2 | Closed (2026-12-30) |
 | PIR-002 | A branch is created before any record of the task | High | Defect | P1.2 | Closed |
-| PIR-003 | Guided-setup progress is lost on restart | High | Defect | P3.3 | Open |
+| PIR-003 | Guided-setup progress is lost on restart | High | Defect | P3.3 | Closed (2026-12-30) |
 | PIR-004 | An existing branch is adopted without checking its base | High | Defect | P1.3 | Closed |
 | PIR-005 | One repository binding is shared by all v3.1 operations | High | Defect | P1.1 | Closed |
 | PIR-006 | The binding is not restored after a restart | Medium | Defect | P1.1 | Closed |
-| PIR-007 | One mutex for all v3.1 actions; transfer lock is in memory and unsynchronised | Medium | Gap | P4.3 | Open |
+| PIR-007 | One mutex for all v3.1 actions; transfer lock is in memory and unsynchronised | Medium | Gap | P4.3 | Closed (2026-12-30) |
 | PIR-008 | Three contract models exist | High | Deviation | P0.4, P2.1, P2.7 | Open |
 | PIR-009 | Journal entries have mixed meanings under one `.done` name | High | Risk | P0.5, P2.6 | Open |
 | PIR-010 | Authenticated recovery cannot run unattended | Medium | Gap | P4.2, D-03 | Open |
 | PIR-011 | Branch-scoped write enforcement is not proven live | Medium | Gap | P6.3, D-04 | Open |
 | PIR-012 | Three state vocabularies coexist | Medium | Deviation | P0.2, P3.1 | Open |
 | PIR-013 | Uninstall or data clear loses all task state | Low | Risk | — | Open |
-| PIR-014 | A write that is not yet journalled blocks resume | Low | Gap | P4.1 | Open |
+| PIR-014 | A write that is not yet journalled blocks resume | Low | Gap | P4.1 | Closed (2026-12-30) |
 | PIR-015 | A dossier task cannot be started or fed from the app | High | Gap | P5.2 (ADD-007) | Open |
 | PIR-016 | No end-to-end device run is recorded | High | Gap | P7.3 (ADD-008) | Open |
 | PIR-017 | Duplicating a task is only partly possible | Low | Gap | P5.2 (ADD-009) | Open |
@@ -44,11 +44,13 @@ condition therefore starts with a test that shows the problem.
 | PIR-029 | Room holds no objective or output file name, and newly collected files get no artifact row, so `task.txt` and `.record` writes cannot stop yet | High | Gap | P3.5 | Fixed in #149 |
 | PIR-030 | Drafts and unprovisioned published contracts have no Room store, so whether cut-over stops writing them needs an owner decision | High | Gap | Owner | Decided (ADD-016) |
 | PIR-031 | `BuildBranchGraphPersistenceTest` "credential unreadable failure..." failed once with a test dispatcher error and passed on rerun | Low | Defect | P3.5 | Open |
-| PIR-032 | The operation journal is still file-based: the Room journal needs a task row before intent and shares IDs with the transition boundary | Medium | Gap | P4.1 | Open |
+| PIR-032 | The operation journal is still file-based: the Room journal needs a task row before intent and shares IDs with the transition boundary | Medium | Gap | P4.1 | Accepted for pilot |
 | PIR-033 | The boundary could not read `OWNED` or `UNVERIFIED` branch rows written by the migration | High | Defect | P3.5 | Fixed in #149 |
 | PIR-034 | `createTask` of the retired no-wizard flow keeps no record after cut-over; no screen calls it | Low | Gap | P6.6 | Open |
 | PIR-035 | A published contract with no draft and no provisioned record may be listed as a legacy task that the original screen cannot open (found by reading code, not reproduced) | Low | Defect | P6.6 | Open |
 | PIR-036 | `GraphSessionFlowPortTest` "draftPlan maps IR-006 digested fields..." failed once on `phase-3` and passed on later runs | Low | Defect | Owner | Open |
+| PIR-037 | Recovery did not run when the app started (RCV-3) | High | Defect | P4.2 | Fixed in #173 |
+| PIR-038 | Recovery does not recognise most operation names the live flows record | High | Defect | P4.1 | Open |
 
 ## Entries
 
@@ -217,3 +219,23 @@ In the test run of `task-jqek3yqwyq` the worker had no instructions on how to re
 Provisioning now writes `.bbranch/tasks/<task-id>/AGENTS.md`, and each handoff links it. Still open: the handoff names
 inputs but does not carry their content or the base text, so a worker with no way to fetch can read neither.
 **Closes when:** a repeat run admits a patch from a restricted worker, or the owner accepts the gap.
+
+### PIR-037: No recovery at app start
+`resumePendingWork()` was called only when a token was saved, so a restart with a stored token recovered nothing.
+Found by reading the code. #173 runs it when the graph is built. Not yet checked on a phone.
+
+### PIR-038: Recovery does not recognise the live operation types
+`CredentialAwareRecoveryCoordinator.resolveTargetFromSnapshot` handles `create_branch`, `delete_branch` and
+`open_pull_request`. The transition adapters also record `provision_branch`, `provision_dossier`, `transfer_response`
+and `deliver`, which it cannot resolve, so those are not reconciled at start-up. Found by reading the code.
+**Closes when:** each recorded operation type is reconciled after an interruption, shown by a test per type.
+
+## Progress 2026-12-30 (D-13)
+
+- **PIR-001:** closed on `OriginalFlowMultiTaskPersistenceTest` (ten tasks across restart).
+- **PIR-003:** closed on `GuidedSetupRestartPersistenceTest` and phone check C3.
+- **PIR-007:** closed with P4.3 (`V31ConcurrencyAndDurableLockTest`).
+- **PIR-014:** closed. `ContractProvisionerTest` and `GitDataCommitterTest` interrupt between the write and the record, and a retry adopts the write.
+- **PIR-010:** stays open. Phone check C7 must be rerun on a build with #173.
+- **PIR-031, PIR-036:** stay open. Their causes have not been identified.
+- **PIR-032:** accepted for the pilot; revisit in P6.6.

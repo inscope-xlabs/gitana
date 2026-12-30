@@ -25,6 +25,7 @@ words. **A is always the proposed default.** Do not put secrets in this file.
 | D-10 | Add task package import and export outside the pilot phases? | Task package import and export added outside the pilot phases (`bbranch-task-package` v1) | Stage 6.1–6.3 | Decided |
 | D-11 | How is Phase 2 closed? | Closed on the answered questionnaire; PIR-022 accepted as a loss, PIR-023 and PIR-024 fixed (#138) | Phase 3 | Decided |
 | D-12 | How does Phase 3 land? | Integration branch `phase-3`; transition boundary writes the ledger entry in the same Room transaction, with redaction; P3.3 lists what D-09 delivered | P3.1 to P3.5 | Decided |
+| D-13 | What closes Phase 4 and opens Phase 5? | All defaults in `phase-4-5-decisions.md` | Phase 4, Phase 5 | Decided 2026-12-30 |
 
 ## Entries
 
@@ -151,6 +152,14 @@ Answered by the owner in [phase-2-closeout-decisions.md](phase-2-closeout-decisi
 - **Q14 A:** the transition boundary writes the ledger entry in the same Room transaction as the state change (LIF-6). Text entering the ledger is redacted first, and the GitHub token is never recorded.
 - **Q15 A:** the first pull request of P3.3 lists what D-09 already delivered and what remains.
 
+### D-13: Phase 4 and Phase 5 decisions
+**Answer (owner, 2026-12-30):** every default in `phase-4-5-decisions.md`.
+- P4.0 to P4.4 authorised (P4.0 to P4.3 retrospectively); P5.1 to P5.3 authorised, in order.
+- Merging the close-out pull request (#173) stands in for one pull request per Phase 4 package.
+- Delivery: #173, then separate pull requests for P4.4, P5.1, P5.2 and P5.3. The owner merges each.
+- The Phase 5 phone check is required before Phase 5 is `Done`.
+- ADD-013, ADD-014 and ADD-015 stay `Proposed`.
+
 ## Related authorisations
 
 Separate from the decisions above. Blank means **not authorised**.
@@ -159,7 +168,7 @@ Separate from the decisions above. Blank means **not authorised**.
 |---|---|---|---|
 | AUTH-1 | Implement Phase 0 documents | YES | 2026-12-12 |
 | AUTH-2 | Implement Phase 1 | P1.1, P1.2, P1.3: YES | 2026-12-12 |
-| AUTH-3 | Implement later phases (name them) | P2.1, P2.2, P2.3, P2.4: YES (2026-12-13); P2.5, P2.6: YES (2026-12-14); P2.7: YES (2026-12-15); Pre-phase workflow merge Stage 1 (parts of P3.3, P5.1, P5.2, P5.3): YES; **P3.1 to P3.5: YES (2026-12-20), each with its gate:** P3.1 after P0.2 and this closeout are merged; P3.2, P3.3 and P3.4 after P3.1 is merged; P3.5 after P3.2 to P3.4 are done, an automated upgrade test from a populated old install passes, and the owner has checked a device | 2026-12-20 |
+| AUTH-3 | Implement later phases (name them) | P2.1, P2.2, P2.3, P2.4: YES (2026-12-13); P2.5, P2.6: YES (2026-12-14); P2.7: YES (2026-12-15); Pre-phase workflow merge Stage 1 (parts of P3.3, P5.1, P5.2, P5.3): YES; **P3.1 to P3.5: YES (2026-12-20), each with its gate:** P3.1 after P0.2 and this closeout are merged; P3.2, P3.3 and P3.4 after P3.1 is merged; P3.5 after P3.2 to P3.4 are done, an automated upgrade test from a populated old install passes, and the owner has checked a device; **P4.0 to P4.4 and P5.1 to P5.3: YES (2026-12-30, D-13)** | 2026-12-30 |
 | AUTH-4 | Add approved dependencies | YES | 2026-12-12 |
 | AUTH-5 | Merge without separate approval | NO | 2026-12-12 |
 | AUTH-6 | Live GitHub or device operations by an agent | YES | 2026-12-12 |
