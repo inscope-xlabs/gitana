@@ -44,6 +44,8 @@ Deficiencies, ambiguities, severity, implications and resolution status for the 
 | RIR-028 | Phase 4 & 5 Kotlin files have unmet Coding Standard 1 (Stages 2–3) requirements (M2 #15) | Low | Deviation | Open |
 | RIR-029 | Phase 7 is not wired into the app | High | Gap | Closed |
 | RIR-030 | Repository access accepts wrong visibility and missing paths without warning | Medium | Defect | Open |
+| RIR-031 | `github-adapter.mjs` uses `redirect: 'follow'` instead of `redirect: 'manual'` | Low | Risk | Open |
+| RIR-032 | Control-plane ID decoding lacks `try/catch`/`isSafeId` and `pat-verifier.mjs` lacks `HTTP 410` Issues message | Low | Defect | Open |
 
 ## Entries
 
@@ -342,6 +344,20 @@ Found in the 2026-12-28 live test. The access dialog granted a private repositor
 
 **Closes when:** the dialog refuses or warns in both cases, with tests.
 
+### RIR-031: `github-adapter.mjs` follows upstream redirects
+
+Found in the 2026-12-29 Phase 9 security audit. `modules/rorg/gateway/src/github-adapter.mjs:61` uses `redirect: 'follow'` on `githubGet`, whereas `pat-verifier.mjs:47` uses `redirect: 'manual'` and `GitHubPatReadOnlyVerifier.kt:33` sets `followRedirects(false)`. While Web `fetch` strips `Authorization` on cross-origin redirects, a same-origin GitHub redirect for a renamed or transferred repository would forward `Authorization: Bearer <pat>` before `full_name` is rechecked; only `getRepo` validates `full_name`.
+
+**Proposed path:** switch `githubGet` to `redirect: 'manual'` after verifying live GitHub raw blob responses.
+
+**Closes when:** `githubGet` refuses unexpected redirects (or explicitly validates redirect targets), with tests.
+
+### RIR-032: Control-plane path-ID validation and `HTTP 410` message parity
+
+Found in the 2026-12-29 Phase 9 security audit. In `modules/rorg/gateway/src/control-plane.mjs` lines 424, 467, 589, and 598, `decodeURIComponent` is called without `try/catch` or `isSafeId(...)` validation; malformed percent-encoding throws `URIError` (returning `500` instead of `400 INVALID_REQUEST`). SQL injection is not possible because `cloudflare-d1-store.mjs` parameterizes all queries with `.bind(...)`. Separately, `pat-verifier.mjs` returns a generic `HTTP 410` `AMBIGUOUS_REFUSED` error instead of the Kotlin verifier's `"Enable Issues on the repository, then check again."` Both fail closed.
+
+**Closes when:** malformed/unsafe IDs return `400 INVALID_REQUEST` and `pat-verifier.mjs` matches the `410` hint, with tests.
+
 ## History
 
 | Date | Change |
@@ -361,3 +377,4 @@ Found in the 2026-12-28 live test. The access dialog granted a private repositor
 | 2026-12-27 | Closed RIR-029 with the M3 limits (#166). |
 | 2026-12-28 | Recorded live Cloudflare test results for RIR-008, RIR-009, RIR-013 and RIR-015; added RIR-030. |
 | 2026-12-29 | Closed RIR-006 on the owner's acceptance (CR-RORG-004). |
+| 2026-12-29 | Phase 9 security audit: added RIR-031 and RIR-032. |

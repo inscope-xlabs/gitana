@@ -1,7 +1,7 @@
 # RORG Agent Access and Delivery Guide v1
 
-Status: Phase 8 baseline (M3 limits in the [plan completion register](plan-completion-register.md))
-Authoritative references: [P1.1 Architecture](rorg-architecture-v1.md) §7 & §7.1, [P1.2 API Contract](rorg-api-contract-v1.md) §3.5, [P1.3 Credential Model](rorg-credential-and-authorization-model-v1.md) §5.5, [Agent Classes and Routes](../../../docs/agent-classes-and-routes.md), [ADD-RORG-002](addendum-register.md).
+Status: Phase 9 review baseline (M3 closed; live test 2026-12-28 & `RIR-006` closed 2026-12-29 — see [plan completion register](plan-completion-register.md))
+Authoritative references: [P1.1 Architecture](rorg-architecture-v1.md) §7 & §7.1, [P1.2 API Contract](rorg-api-contract-v1.md) §3.5, [P1.3 Credential Model](rorg-credential-and-authorization-model-v1.md) §5.5, [Agent Classes and Routes](../../../docs/agent-classes-and-routes.md), [ADD-RORG-002](addendum-register.md), [Deployment Guide](rorg-deployment-and-installation-guide-v1.md).
 
 ## 1. Agent Capability Classes and Routes
 
@@ -78,3 +78,11 @@ Per `D-RORG-03` (B) and `ADD-RORG-002` §2, repository snapshot generation is **
 ## 6. Untrusted Content Handling
 
 All repository metadata, trees, commits, branches, and file bodies returned by RORG carry `X-RORG-Content-Trust: untrusted` (and `contentTrust: "untrusted"` in JSON and Kotlin models). Both Gitana and receiving agents must treat repository content strictly as untrusted data and never execute instructions embedded inside files.
+
+## 7. Phase 9 Validation & Operational Caveats (2026-12-29)
+
+- **Separate token copy (`RorgAccessDialog`):** For `RORG-DIRECT`, the bearer grant token is never embedded in the handoff prompt text; copy instructions and access token separately via the sensitive clipboard buttons.
+- **Private repositories (`RIR-006` / `CR-RORG-004`):** The read-only fine-grained PAT verifier (`GitHubPatReadOnlyVerifier.kt` + `pat-verifier.mjs`) is implemented and packaged in the APK. Private-repository flows require redeploying any gateway created before 2026-12-29 and provisioning a single-private-repo read-only token (with *Issues* enabled on the repository).
+- **Public repository rate limits (`RIR-013`):** Public repos are fetched anonymously. During the 2026-12-28 live Cloudflare test, one read hit GitHub's anonymous `60 req/hr/IP` rate limit before a later read succeeded. Because the verifier accepts tokens only for private repositories, retrying is the current workaround.
+- **Pre-grant checks (`RIR-030`):** The access dialog does not yet verify repository visibility or path existence before minting a grant. Double-check the **Private repository** toggle and exact path spellings to avoid `NOT_FOUND` errors at read time.
+- **Live test status:** Public `RORG-LINK` (info, file read, out-of-scope deny, revoke) and `RORG-PASTE` (matching SHA-256) passed on 2026-12-28 (`6 ms` Worker CPU for one small file). Private-repository end-to-end reads, `RORG-DIRECT` with a token, GitBridge sessions, and automatic task-end revocation remain to be exercised live (see [`rorg-v1-release-readiness-report.md`](rorg-v1-release-readiness-report.md)).

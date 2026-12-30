@@ -22,7 +22,7 @@ The only place where status is recorded for the RORG implementation plan. Work i
 | 6 | Task-Scoped Authorization | Done | Owner instructed close-out of M3 (2026-12-27); reviewed and fixed in [#166](https://github.com/inscope-xlabs/gitana/pull/166); Build Debug APK (all unit tests) and gateway tests passed in CI. See M3 limits below |
 | 7 | Build Branch and GitBridge Integration | Done | Owner instructed close-out of M3 (2026-12-27); reviewed and fixed in [#166](https://github.com/inscope-xlabs/gitana/pull/166); Build Debug APK (all unit tests) and gateway tests passed in CI. See M3 limits below |
 | 8 | Agent Access and Delivery Mechanisms | Done | Owner instructed close-out of M3 (2026-12-27); reviewed and fixed in [#166](https://github.com/inscope-xlabs/gitana/pull/166); Build Debug APK (all unit tests) and gateway tests passed in CI. See M3 limits below |
-| 9 | Security, Integration and Release Validation | Not started | — |
+| 9 | Security, Integration and Release Validation | In review | `P9.1`–`P9.5` drafted 2026-12-29; `security-phase9.test.mjs` added (`41/41` gateway, `144/144` `:rorg`, `3/3` `:bbranch` RORG, `4/4` `:app` RORG pass). Live private-repo redeploy, `RIR-009`/`RIR-008`/`RIR-030`–`032`, and owner sign-off pending |
 
 ## M1 limits (Phases 1–3)
 
@@ -167,19 +167,19 @@ One anonymous read was rate limited (RIR-013). Gate A stays open: private access
 
 | ID | Deliverable | Status | Pull request | Evidence |
 |---|---|---|---|---|
-| P9.1 | RORG Security Assessment | Not started | — | — |
-| P9.2 | End-to-End Integration Test Report | Not started | — | — |
-| P9.3 | Deployment and Installation Guide | Not started | — | — |
-| P9.4 | Agent Access Guide | Not started | — | — |
-| P9.5 | RORG v1 Release Readiness Report | Not started | — | — |
+| P9.1 | RORG Security Assessment | In review | — (no `.git` repo in container) | [`rorg-security-assessment-v1.md`](rorg-security-assessment-v1.md) — full `T-01`–`T-18` audit, 7 Gate C invariants, 15/15 §6 scenario matrix (`security-phase9.test.mjs`), audit findings `RIR-031` & `RIR-032` |
+| P9.2 | End-to-End Integration Test Report | In review | — (no `.git` repo in container) | [`rorg-e2e-integration-test-report-v1.md`](rorg-e2e-integration-test-report-v1.md) — `192/192` automated tests pass (`41/41` gateway JS, `144/144` `:rorg`, `3/3` `:bbranch` RORG, `4/4` `:app` RORG); 2026-12-28 live record & untested live matrix |
+| P9.3 | Deployment and Installation Guide | In review | — (no `.git` repo in container) | [`rorg-deployment-and-installation-guide-v1.md`](rorg-deployment-and-installation-guide-v1.md) — 8-step install, `pat-verifier.mjs` redeploy, secrets/D1, lifecycle, manual CF cleanup, troubleshooting |
+| P9.4 | Agent Access Guide | In review | — (no `.git` repo in container) | Updated [`rorg-agent-access-guide-v1.md`](rorg-agent-access-guide-v1.md) with Phase 9 validation & post-`RIR-006`/live-test caveats |
+| P9.5 | RORG v1 Release Readiness Report | In review | — (no `.git` repo in container) | [`rorg-v1-release-readiness-report.md`](rorg-v1-release-readiness-report.md) — verdict: NO-GO for unconditional release pending live private-repo deploy & owner sign-off |
 
 ## Production release gates
 
 | Gate | Description | Status | Evidence |
 |---|---|---|---|
-| Gate A | Deployment readiness | Not started | — |
-| Gate B | Functional readiness | Not started | — |
-| Gate C | Security readiness | Not started | — |
+| Gate A | Deployment readiness | In progress | First-time public install passed 2026-12-28. Pending: redeploy with `pat-verifier.mjs`, live private PAT transfer, `keep_bindings` redeploy check (`RIR-015`), larger-file CPU/subrequests (`RIR-008`) |
+| Gate B | Functional readiness | In progress | Public link + paste SHA-256 + restart passed 2026-12-28. Pending: live private-repo `direct`/`link`/`paste`, bridge sessions, task-end revocation, `RIR-013`, `RIR-030` |
+| Gate C | Security readiness | In progress | All 15 `rorg-threat-model-v1.md` §6 automated scenarios pass (`41/41` gateway JS + `151/151` Kotlin RORG tests). Pending: live `RIR-009` with stored PAT, `CR-RORG-003`, `RIR-031`, `RIR-032` |
 
 ## History
 
@@ -202,3 +202,4 @@ One anonymous read was rate limited (RIR-013). Gate A stays open: private access
 | 2026-12-27 | Owner instructed close-out of M3. Phase 7 was wired into the app (RIR-029), and Phase 8 review added SHA-256 verification of pasted files and a paste mode in the app (#166). Phases 6–8 (`P6.1`–`P8.4`) marked `Done` with the M3 limits. |
 | 2026-12-28 | Recorded the owner's live Cloudflare test. No phase or gate status changed. |
 | 2026-12-29 | RIR-006 closed; read-only token verifier added to the app and gateway. No phase or gate status changed. |
+| 2026-12-29 | Executed Phase 9 (`P9.1`–`P9.5` marked `In review`; Gates A–C `In progress`). Audited gateway & `:rorg`/`:app` sources, added `modules/rorg/gateway/test/security-phase9.test.mjs`, drafted `P9.1`–`P9.3`/`P9.5`, updated `P9.4`, and logged `RIR-031` & `RIR-032`. Verified `node --test modules/rorg/gateway/test/*.test.mjs` (`41/41`, 11 suites), `:rorg:testDebugUnitTest` (`144/144`, 27 suites), `:bbranch:testDebugUnitTest --tests "com.inscopexlabs.gitana.bbranch.rorg.*"` (`3/3`, 1 suite), and `:app:testDebugUnitTest --tests "com.inscopexlabs.gitana.gitbridge.rorg.*"` (`4/4`, 1 suite). Live private-repo redeploy & owner sign-off remain pending. |
