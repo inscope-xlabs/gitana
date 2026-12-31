@@ -1,5 +1,9 @@
 package com.inscopexlabs.gitana.bbranch.ui.task
 
+import com.inscopexlabs.gitana.bbranch.setup.InMemoryTaskInputStore
+import com.inscopexlabs.gitana.bbranch.setup.TaskInputStore
+import com.inscopexlabs.gitana.bbranch.github.GitHubPullRequest
+import kotlinx.coroutines.test.TestScope
 import androidx.lifecycle.SavedStateHandle
 import com.inscopexlabs.gitana.bbranch.ledger.AuditEntry
 import com.inscopexlabs.gitana.bbranch.ledger.InMemoryAuditLedger
@@ -299,7 +303,7 @@ class TaskViewModelTest {
         assertTrue(vm2.uiState.value.archiveVerification?.verified == true)
         assertEquals(PilotTaskPhase.COMPLETE, vm2.uiState.value.taskPhase)
 
-        vm2.deleteTaskBranch()
+        vm2.deleteTaskBranch(confirmedUnmerged = true)
         advanceUntilIdle()
         assertEquals(RepositoryState.BRANCH_DELETED, vm2.uiState.value.taskState.repository)
 
@@ -606,6 +610,129 @@ class TaskViewModelTest {
         assertNotEquals(taskId, copiedId)
         assertEquals("Copy me", drafts.load(copiedId)!!.title)
         assertEquals(before.recordVersion, repo.load(taskId)!!.recordVersion)
+    }
+
+    @Test
+    fun `an unmerged branch is kept until the delete is confirmed`() = runTest {
+        val (vm, branch) = collectedTask()
+
+        vm.deleteTaskBranch()
+        advanceUntilIdle()
+        assertEquals(UnmergedDelete.NOT_MERGED, vm.uiState.value.unmergedDelete)
+        assertTrue(provider.branchExists(RepositoryRef("acme", "widgets"), branch))
+
+        vm.deleteTaskBranch(confirmedUnmerged = true)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.unmergedDelete)
+        assertEquals(SetupNotice.BRANCH_DELETED, vm.uiState.value.notice)
+    }
+
+    @Test
+    fun `a branch whose head was merged is deleted without a second confirmation`() = runTest {
+        val (vm, branch) = collectedTask()
+        val repository = RepositoryRef("acme", "widgets")
+        provider.openedPullRequests += repository to GitHubPullRequest(
+            number = 1,
+            url = "",
+            headSha = provider.readBranchHead(repository, branch)!!,
+            baseSha = "",
+            state = "closed",
+            headRef = branch,
+            baseRef = "main",
+            merged = true,
+        )
+
+        vm.deleteTaskBranch()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.unmergedDelete)
+        assertEquals(SetupNotice.BRANCH_DELETED, vm.uiState.value.notice)
+    }
+
+    @Test
+    fun `a copy keeps its inputs after the task branch is gone`() = runTest {
+        val inputStore = InMemoryTaskInputStore()
+        val setupVm = setupViewModel(inputStore)
+        val taskId = provisionWithInput(setupVm)
+        // The fake keeps files after a delete, so make the branch unreadable as well.
+        provider.deleteBranch(RepositoryRef("acme", "widgets"), repo.load(taskId)!!.provisioned.branch)
+        provider.corruptDownloads = true
+
+        var copiedId = ""
+        setupVm.copyProvisionedTask(taskId) { copiedId = it }
+        advanceUntilIdle()
+
+        assertEquals("plan: alpha", drafts.load(copiedId)!!.inputs.single().content)
+    }
+
+    @Test
+    fun `a copy is refused when an input cannot be read`() = runTest {
+        val taskId = provisionWithInput(setupViewModel(InMemoryTaskInputStore()))
+        provider.deleteBranch(RepositoryRef("acme", "widgets"), repo.load(taskId)!!.provisioned.branch)
+        provider.corruptDownloads = true
+        // A device that never kept the inputs has only the branch to read from.
+        val other = setupViewModel(InMemoryTaskInputStore())
+
+        var copiedId = ""
+        var refusal = ""
+        other.copyProvisionedTask(taskId, onRefused = { refusal = it }) { copiedId = it }
+        advanceUntilIdle()
+
+        assertEquals("", copiedId)
+        assertTrue(refusal.contains("run-config.md"))
+        assertEquals("INPUT_NOT_AVAILABLE", other.uiState.value.failure?.code)
+    }
+
+    private fun setupViewModel(inputStore: TaskInputStore): TaskSetupViewModel = TaskSetupViewModel(
+        savedStateHandle = SavedStateHandle(),
+        draftStore = drafts,
+        publishedStore = published,
+        templateStore = templates,
+        gitHub = provider,
+        tokenSource = tokenSource,
+        identity = identity,
+        provisioner = ContractProvisioner(
+            gitHub = provider,
+            journal = InMemoryOperationJournal(),
+            identity = identity,
+        ),
+        provisionedTaskRepository = repo,
+        inputStore = inputStore,
+    )
+
+    private fun provisionWithInput(setupVm: TaskSetupViewModel): String {
+        tokenSource.setToken("ghp_secret")
+        setupVm.start(null)
+        setupVm.onRepositoryChanged("acme/widgets")
+        setupVm.onTokenChanged("ghp_secret")
+        setupVm.onTitleChanged("With an input")
+        setupVm.onObjectiveChanged("Write the greeting service.")
+        setupVm.onSuccessCriterionAdded("The delivered file exists.")
+        setupVm.onDeliverableAdded("outputs/result.txt")
+        setupVm.onInputAdded("run-config.md", "plan: alpha")
+        setupVm.onCapabilityChanged(AgentCapability.TEXT_ONLY)
+        setupVm.provision()
+        return setupVm.uiState.value.provisioned!!.taskId
+    }
+
+    /** A task whose delivery is committed and verified on the device, and its branch. */
+    private fun TestScope.collectedTask(): Pair<TaskViewModel, String> {
+        val taskId = provisionTask()
+        val vm = taskViewModel(
+            taskId,
+            archive = VerifiedArchive(
+                rootDirectory = tempFolder.newFolder(),
+                dispatcher = UnconfinedTestDispatcher(testScheduler),
+            ),
+        )
+        advanceUntilIdle()
+        vm.onDeliveryTextChanged(envelopeOf(vm.currentContract()!!))
+        vm.validateDelivery()
+        vm.commitDelivery()
+        advanceUntilIdle()
+        vm.collectDelivery()
+        advanceUntilIdle()
+        return vm to vm.uiState.value.provisioned!!.branch
     }
 }
 

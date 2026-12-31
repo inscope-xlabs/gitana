@@ -311,6 +311,41 @@ fun TaskScreen(
         )
     }
 
+    val unmergedDelete = state.unmergedDelete
+    if (unmergedDelete != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissUnmergedDelete,
+            modifier = Modifier.testTag("bbranch_delete_unmerged_dialog"),
+            title = { Text(stringResource(R.string.bbranch_delete_unmerged_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        when (unmergedDelete) {
+                            UnmergedDelete.NOT_MERGED -> R.string.bbranch_delete_unmerged_body
+                            UnmergedDelete.NOT_CHECKED -> R.string.bbranch_delete_unchecked_body
+                        },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { viewModel.deleteTaskBranch(confirmedUnmerged = true) },
+                    modifier = Modifier.testTag("bbranch_delete_unmerged_button"),
+                ) {
+                    Text(stringResource(R.string.bbranch_delete_anyway))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = viewModel::dismissUnmergedDelete,
+                    modifier = Modifier.testTag("bbranch_delete_unmerged_cancel_button"),
+                ) {
+                    Text(stringResource(R.string.bbranch_cancel))
+                }
+            },
+        )
+    }
+
     if (deleteConfirmationVisible && state.provisioned != null) {
         val task = state.provisioned!!
         AlertDialog(

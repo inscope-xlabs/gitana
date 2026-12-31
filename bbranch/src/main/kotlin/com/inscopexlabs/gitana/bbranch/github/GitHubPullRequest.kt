@@ -35,4 +35,5 @@ data class GitHubPullRequest(
     val state: String = "open",
     val headRef: String = "",
     val baseRef: String = "",
+    val merged: Boolean = false,
 )

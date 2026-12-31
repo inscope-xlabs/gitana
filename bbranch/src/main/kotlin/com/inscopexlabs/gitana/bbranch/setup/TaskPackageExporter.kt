@@ -88,6 +88,7 @@ object TaskPackageExporter {
         record: ProvisionedTaskRecord,
         readInputFile: suspend (RepositoryRef, branch: String, path: String) -> ByteArray,
         identity: TaskIdentityGenerator = DefaultTaskIdentityGenerator(),
+        storedInputs: Map<String, String> = emptyMap(),
     ): TaskPackageExportPrepareResult {
         val frozenJson = record.frozenContractJson?.takeIf { it.isNotBlank() }
             ?: return TaskPackageExportPrepareResult.Refused(
@@ -102,7 +103,19 @@ object TaskPackageExporter {
         val repoName = contract.repository.repository.ifBlank { record.provisioned.repository }.trim()
         val branch = contract.repository.branch.ifBlank { record.provisioned.branch }.trim()
         val loadedInputs = mutableListOf<TaskPackageInput>()
-        if (contract.inputs.isNotEmpty()) {
+        val kept = contract.inputs.mapNotNull { input ->
+            val digest = input.digest?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val content = storedInputs[input.path] ?: return@mapNotNull null
+            if (sha256Hex(content.toByteArray(Charsets.UTF_8)) == digest) input.path to content else null
+        }.toMap()
+        if (contract.inputs.isNotEmpty() && contract.inputs.all { it.path in kept }) {
+            contract.inputs.forEach { input ->
+                loadedInputs += TaskPackageInput(
+                    path = PathPolicy.canonical(input.path.trim()),
+                    content = kept.getValue(input.path),
+                )
+            }
+        } else if (contract.inputs.isNotEmpty()) {
             val parts = repoName.split("/")
             if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank() || branch.isBlank()) {
                 val firstPath = contract.inputs.first().path.ifBlank { "unknown" }

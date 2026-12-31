@@ -467,6 +467,7 @@ class BBranchGitHubClient(
             val headObj = item.optJSONObject("head")
             val baseObj = item.optJSONObject("base")
             GitHubPullRequest(
+                merged = !item.isNull("merged_at"),
                 number = item.getInt("number"),
                 url = item.optString("html_url", ""),
                 headSha = headObj?.optString("sha", "") ?: "",

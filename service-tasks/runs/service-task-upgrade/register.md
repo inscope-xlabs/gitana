@@ -6,8 +6,8 @@ Reseed requested: no
 ## Decisions (operator changes State)
 | ID | Question | Recommended answer | State (Open / Accepted) |
 |----|----------|--------------------|--------------------------|
-| D1 | Deleting an unmerged branch | Allow only after an explicit second confirmation | Open |
-| D2 | How is 'merged' determined? | A merged pull request whose head is the run's branch head | Open |
+| D1 | Deleting an unmerged branch | Allow only after an explicit second confirmation | Accepted |
+| D2 | How is 'merged' determined? | A merged pull request whose head is the run's branch head | Accepted |
 | D3 | How is the open file set recorded? | New contract version; absent means today's behaviour | Open |
 | D4 | Merge method | Squash | Open |
 | D5 | Merge when checks fail or are missing | Block on failure; allow with confirmation when the repository has no checks | Open |
@@ -27,8 +27,8 @@ Status: Not started, Partial, Done, Blocked, Needs decision
 
 | ID | Phase | Title | Depends on | Decisions | Status | Evidence / next step / blocker | Updated |
 |----|-------|-------|------------|-----------|--------|--------------------------------|---------|
-| 1.1 | 1 | Keep inputs for copies | none | none | Not started | | 2026-12-30 |
-| 1.2 | 1 | Protect unmerged work | none | D1, D2 | Not started | | 2026-12-30 |
+| 1.1 | 1 | Keep inputs for copies | none | none | Done | Code and tests in the pull request from branch fix/bbranch-protect-work | 2026-12-31 |
+| 1.2 | 1 | Protect unmerged work | none | D1, D2 | Done | Code and tests in the pull request from branch fix/bbranch-protect-work | 2026-12-31 |
 | 2.1 | 2 | Service task type: model and storage | 1.1 | none | Not started | | 2026-12-30 |
 | 2.2 | 2 | Service task type: create and save in setup | 2.1 | none | Not started | | 2026-12-30 |
 | 2.3 | 2 | Contract flag for open file sets | none | D3 | Not started | | 2026-12-30 |

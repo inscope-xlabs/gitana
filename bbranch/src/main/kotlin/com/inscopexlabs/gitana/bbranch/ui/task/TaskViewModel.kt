@@ -59,6 +59,9 @@ import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.provision.InMemoryOperationJournal
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import com.inscopexlabs.gitana.bbranch.provision.ProvisioningState
+import com.inscopexlabs.gitana.bbranch.setup.loadVerifiedInputs
+import com.inscopexlabs.gitana.bbranch.setup.TaskInputStore
+import com.inscopexlabs.gitana.bbranch.setup.InMemoryTaskInputStore
 import com.inscopexlabs.gitana.bbranch.setup.SetupFailure
 import com.inscopexlabs.gitana.bbranch.setup.SetupNotice
 import com.inscopexlabs.gitana.bbranch.setup.TaskPackageExportPreparation
@@ -74,6 +77,7 @@ import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboard
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchClipboardReader
 import com.inscopexlabs.gitana.bbranch.ui.BuildBranchShare
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -142,9 +146,20 @@ data class TaskUiState(
     val taskStatusLabel: TaskStatusLabel = TaskStatusLabel.PROVISIONED,
     val primaryAction: TaskPrimaryAction? = null,
     val pendingExport: TaskPackageExportPreparation? = null,
+    /** Set when a delete was asked for and the work of the branch is not known to be merged. */
+    val unmergedDelete: UnmergedDelete? = null,
     val notice: SetupNotice? = null,
     val failure: SetupFailure? = null,
 )
+
+/** Why deleting the task branch needs a second confirmation. */
+enum class UnmergedDelete {
+    /** No merged pull request holds the latest commit of the branch. */
+    NOT_MERGED,
+
+    /** The provider could not say whether the work was merged. */
+    NOT_CHECKED,
+}
 
 /**
  * ViewModel for a single provisioned task, keyed strictly by [taskId].
@@ -175,6 +190,7 @@ class TaskViewModel(
     private val ledger: AuditLedger = NoOpAuditLedger,
     private val identity: TaskIdentityGenerator = DefaultTaskIdentityGenerator(),
     transitionBoundary: TaskTransitionBoundary? = null,
+    private val inputStore: TaskInputStore = InMemoryTaskInputStore(),
 ) : ViewModel() {
 
     private val transitionAdapter: GuidedSetupTransitionAdapter? =
@@ -1245,8 +1261,15 @@ class TaskViewModel(
         }
     }
 
-    /** Deletes the task branch after archive verification succeeded. */
-    fun deleteTaskBranch() {
+    fun dismissUnmergedDelete() {
+        _state.value = _state.value.copy(unmergedDelete = null)
+    }
+
+    /**
+     * Deletes the task branch after archive verification succeeded. Unless [confirmedUnmerged], a branch whose latest commit is not
+     * part of a merged pull request is kept and [TaskUiState.unmergedDelete] is set.
+     */
+    fun deleteTaskBranch(confirmedUnmerged: Boolean = false) {
         val verification = _state.value.archiveVerification
         if (verification == null || !verification.verified) {
             report(
@@ -1259,8 +1282,21 @@ class TaskViewModel(
         }
         val task = _state.value.provisioned ?: return
         viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, failure = null)
+            _state.value = _state.value.copy(busy = true, failure = null, unmergedDelete = null)
             val repository = task.repository.split("/")
+            if (!confirmedUnmerged) {
+                val blocked = unmergedReason(RepositoryRef(repository[0], repository[1]), task.branch)
+                if (blocked != null) {
+                    _state.value = _state.value.copy(busy = false, unmergedDelete = blocked)
+                    return@launch
+                }
+            }
+            // Tasks provisioned before inputs were kept get them now, while the branch still exists.
+            runCatching {
+                provisionedTaskRepository.load(taskId)?.let { record ->
+                    loadVerifiedInputs(record, inputStore, gitHub, identity)
+                }
+            }
             runCatching {
                 gitHub.deleteBranch(RepositoryRef(repository[0], repository[1]), task.branch)
             }.onSuccess {
@@ -1292,6 +1328,23 @@ class TaskViewModel(
             }
         }
     }
+
+    /** Null when the delete may go ahead without a second confirmation. */
+    private suspend fun unmergedReason(repository: RepositoryRef, branch: String): UnmergedDelete? =
+        try {
+            val head = gitHub.readBranchHead(repository, branch)
+            when {
+                // Nothing is left to lose; the delete reports what it finds.
+                head == null -> null
+                gitHub.listPullRequests(repository, head = branch, base = null, state = "closed")
+                    .any { it.merged && it.headSha == head } -> null
+                else -> UnmergedDelete.NOT_MERGED
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            UnmergedDelete.NOT_CHECKED
+        }
 
     /** Checks the changes pushed by a Tier A agent against the frozen contract policy. */
     fun refreshTierA() {
@@ -1416,6 +1469,7 @@ class TaskViewModel(
                         gitHub.downloadFile(repository, branch, path)
                     },
                     identity = identity,
+                    storedInputs = inputStore.load(record.taskId),
                 )
             ) {
                 is TaskPackageExportPrepareResult.Refused -> {
