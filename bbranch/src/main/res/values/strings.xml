@@ -236,6 +236,10 @@
     <string name="bbranch_attestation_unverified">The agent id is the one the answer declared. It was not verified.</string>
     <string name="bbranch_attestation_commit">Commit</string>
     <string name="bbranch_delivery_collect">Collect the files</string>
+    <string name="bbranch_delete_unmerged_title">This work is not merged</string>
+    <string name="bbranch_delete_unmerged_body">No merged pull request holds the latest commit of this branch. Deleting it removes the work from the repository.</string>
+    <string name="bbranch_delete_unchecked_body">Gitana could not check whether this work was merged. Deleting the branch may remove work from the repository.</string>
+    <string name="bbranch_delete_anyway">Delete anyway</string>
     <string name="bbranch_delivery_delete_branch">Delete the task branch</string>
     <string name="bbranch_delivery_delete_blocked">The branch may only be deleted after the collected files were verified on the device.</string>
     <string name="bbranch_tier_a_refresh">Check the changes of the agent</string>

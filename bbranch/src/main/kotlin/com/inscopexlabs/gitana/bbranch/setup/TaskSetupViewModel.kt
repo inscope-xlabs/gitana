@@ -203,6 +203,7 @@ class TaskSetupViewModel(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val credentialPersistence: CredentialPersistence = NoOpCredentialPersistence(),
     private val provisionedTaskRepository: ProvisionedTaskRepository? = null,
+    private val inputStore: TaskInputStore = InMemoryTaskInputStore(),
     private val operationJournal: OperationJournal? = null,
     private val clipboard: BuildBranchClipboard? = null,
     private val ledger: AuditLedger = NoOpAuditLedger,
@@ -996,6 +997,7 @@ class TaskSetupViewModel(
             val inputs = _state.value.draft.inputs.associate { input -> input.path to input.content }
             runCatching { worker.provision(frozenContract, inputs) }
                 .onSuccess { task ->
+                    keepInputs(task.taskId, inputs)
                     credentialPersistence.clearRejectedState()
                     val provisionedState = TaskState(
                         execution = ExecutionState.READY,
@@ -1180,6 +1182,7 @@ class TaskSetupViewModel(
                 )
             }.onSuccess { updatedTask ->
                 credentialPersistence.clearRejectedState()
+                keepInputs(record.taskId, inputs)
                 val persistResult = runCatching {
                     repo.update(
                         taskId = record.taskId,
@@ -1259,14 +1262,22 @@ class TaskSetupViewModel(
      * Saves a new editable draft carrying the values of provisioned task [taskId] and passes its id to [onCopied].
      * The provisioned task is not changed.
      */
-    fun copyProvisionedTask(taskId: String, onCopied: (String) -> Unit) {
+    fun copyProvisionedTask(taskId: String, onRefused: (String) -> Unit = {}, onCopied: (String) -> Unit) {
         viewModelScope.launch {
             val record = runCatching { provisionedTaskRepository?.load(taskId) }.getOrNull()
             if (record == null) {
                 report(SetupFailure("TASK_NOT_FOUND", "The task to copy could not be found.", retryable = false))
                 return@launch
             }
-            val source = TaskSetupContractBuilder.fromFrozenRecord(record, loadFrozenInputs(record))
+            val inputs = loadVerifiedInputs(record, inputStore, gitHub, identity)
+            if (inputs.missing.isNotEmpty()) {
+                val message = "The task was not copied. These inputs could not be read: " +
+                    inputs.missing.joinToString(", ") + "."
+                report(SetupFailure("INPUT_NOT_AVAILABLE", message))
+                onRefused(message)
+                return@launch
+            }
+            val source = TaskSetupContractBuilder.fromFrozenRecord(record, inputs.contents)
             val newTaskId = identity.newTaskId()
             val copied = source.copy(
                 id = newTaskId,
@@ -1281,22 +1292,19 @@ class TaskSetupViewModel(
         }
     }
 
-    private suspend fun loadFrozenInputs(record: ProvisionedTaskRecord): Map<String, String> {
-        val contract = record.frozenContractJson
-            ?.takeIf { it.isNotBlank() }
-            ?.let { BuildTaskContract.parse(it).contract }
-            ?: return emptyMap()
-        val parts = record.provisioned.repository.split("/")
-        if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) return emptyMap()
-        val repository = RepositoryRef(parts[0], parts[1])
-        val directory = identity.taskDirectory(record.taskId)
-        val contents = linkedMapOf<String, String>()
-        contract.inputs.forEach { input ->
-            runCatching {
-                gitHub.downloadFile(repository, record.provisioned.branch, "$directory/inputs/${input.path}")
-            }.getOrNull()?.let { contents[input.path] = it.toString(Charsets.UTF_8) }
-        }
-        return contents
+    private suspend fun loadFrozenInputs(record: ProvisionedTaskRecord): Map<String, String> =
+        loadVerifiedInputs(record, inputStore, gitHub, identity).contents
+
+    private suspend fun keepInputs(taskId: String, inputs: Map<String, String>) {
+        runCatching { inputStore.save(taskId, inputs) }
+            .onFailure { failure ->
+                audit(
+                    LedgerCategory.NOTIFICATION, "inputs_not_kept",
+                    "The task inputs could not be kept on the device",
+                    detail = failure.message?.take(MAX_AUDIT_DETAIL),
+                    subjectId = taskId,
+                )
+            }
     }
 
     /**

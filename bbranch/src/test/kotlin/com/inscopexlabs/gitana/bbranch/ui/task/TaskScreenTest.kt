@@ -229,6 +229,9 @@ class TaskScreenTest {
         composeRule.onNodeWithTag("bbranch_delete_confirm_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("bbranch_delete_confirm_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bbranch_delete_unmerged_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("bbranch_delete_unmerged_button").performClick()
+        composeRule.waitForIdle()
 
         assertEquals(SetupNotice.BRANCH_DELETED, vm.uiState.value.notice)
         assertFalse(port.branches.containsKey(task.branch))

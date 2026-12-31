@@ -435,7 +435,7 @@ class GuidedSetupRestartPersistenceTest {
             val repo = repoOf(db5, boundary) { now }
             val taskVm = newTaskVm(taskId, db5, boundary, repo, dispatcher)
             awaitLoaded(taskVm, taskId)
-            taskVm.deleteTaskBranch()
+            taskVm.deleteTaskBranch(confirmedUnmerged = true)
             awaitCondition { !taskVm.uiState.value.busy && taskVm.uiState.value.failure != null }
 
             val snap = boundary.getSnapshot(taskId)!!
@@ -459,7 +459,7 @@ class GuidedSetupRestartPersistenceTest {
             val taskVm = newTaskVm(taskId, db6, boundary, repo, dispatcher)
             awaitLoaded(taskVm, taskId)
             val prevVersion = taskVm.uiState.value.recordVersion ?: 0L
-            taskVm.deleteTaskBranch()
+            taskVm.deleteTaskBranch(confirmedUnmerged = true)
             awaitCondition {
                 !taskVm.uiState.value.busy &&
                     taskVm.uiState.value.taskState.repository == RepositoryState.BRANCH_DELETED &&

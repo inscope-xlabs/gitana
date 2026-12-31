@@ -30,7 +30,9 @@ import com.inscopexlabs.gitana.bbranch.provision.FileOperationJournal
 import com.inscopexlabs.gitana.bbranch.provision.OperationJournal
 import com.inscopexlabs.gitana.bbranch.setup.FilePublishedContractStore
 import com.inscopexlabs.gitana.bbranch.setup.FileRepositoryHistoryStore
+import com.inscopexlabs.gitana.bbranch.setup.FileTaskInputStore
 import com.inscopexlabs.gitana.bbranch.setup.FileTaskSetupDraftStore
+import com.inscopexlabs.gitana.bbranch.setup.TaskInputStore
 import com.inscopexlabs.gitana.bbranch.setup.FileTemplateStore
 import com.inscopexlabs.gitana.bbranch.setup.PublishedContractStore
 import com.inscopexlabs.gitana.bbranch.setup.RepositoryHistoryStore
@@ -231,6 +233,11 @@ class BuildBranchGraph(
         dispatcher = dispatcher,
     )
 
+    private val taskInputs: TaskInputStore = FileTaskInputStore(
+        rootDirectory = File(appContext.filesDir, "bbranch"),
+        dispatcher = dispatcher,
+    )
+
     private val publishedContracts: PublishedContractStore = FilePublishedContractStore(
         rootDirectory = File(appContext.filesDir, "bbranch"),
         dispatcher = dispatcher,
@@ -408,6 +415,7 @@ class BuildBranchGraph(
         provisioner = provisioner,
         credentialPersistence = credentialPersistence,
         provisionedTaskRepository = provisionedTaskRepository,
+        inputStore = taskInputs,
         operationJournal = journal,
         clipboard = clipboard,
         ledger = auditLedger,
@@ -438,6 +446,7 @@ class BuildBranchGraph(
         ledger = auditLedger,
         identity = identity,
         transitionBoundary = transitionBoundary,
+        inputStore = taskInputs,
     )
 
     /** Builds the ViewModel of the audit ledger screen of [taskId]. */

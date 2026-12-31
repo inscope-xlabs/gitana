@@ -1,5 +1,7 @@
 package com.inscopexlabs.gitana.gitbridge.ui.navigation
 
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
 import com.inscopexlabs.gitana.gitbridge.ui.session.FlowResult
 import com.inscopexlabs.gitana.gitbridge.rorg.TaskAccessState
 import com.inscopexlabs.gitana.gitbridge.rorg.RorgTaskAccess
@@ -523,6 +525,7 @@ fun BridgeNavHost(
                                     onClick = { scope.launch { accessTarget = rorgAccess.bbranchTarget(taskId) } },
                                 ) { Text("Repository access") }
                             }
+                            val copyContext = LocalContext.current
                             TaskScreen(
                                 viewModel = taskViewModel,
                                 onClose = {
@@ -530,7 +533,12 @@ fun BridgeNavHost(
                                     destination = BridgeDestination.BBRANCH
                                 },
                                 onCopyTask = { id ->
-                                    taskSetupViewModel.copyProvisionedTask(id) { draftId ->
+                                    taskSetupViewModel.copyProvisionedTask(
+                                        taskId = id,
+                                        onRefused = { message ->
+                                            Toast.makeText(copyContext, message, Toast.LENGTH_LONG).show()
+                                        },
+                                    ) { draftId ->
                                         setupEditTaskId = null
                                         setupDraftId = draftId
                                         destination = BridgeDestination.BBRANCH_SETUP

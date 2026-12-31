@@ -312,7 +312,7 @@ class PatchApplicationServiceTest {
         assertEquals(SetupNotice.ARCHIVE_VERIFIED, taskVm.uiState.value.notice)
         assertEquals(PatchDeliveryStatus.ARTIFACTS_VERIFIED, taskVm.uiState.value.taskState.patchStatus)
 
-        taskVm.deleteTaskBranch()
+        taskVm.deleteTaskBranch(confirmedUnmerged = true)
         assertEquals(SetupNotice.BRANCH_DELETED, taskVm.uiState.value.notice)
         assertFalse(port.branches.containsKey(provisionedTask.branch))
     }
