@@ -654,7 +654,9 @@ class TaskViewModelTest {
         val inputStore = InMemoryTaskInputStore()
         val setupVm = setupViewModel(inputStore)
         val taskId = provisionWithInput(setupVm)
+        // The fake keeps files after a delete, so make the branch unreadable as well.
         provider.deleteBranch(RepositoryRef("acme", "widgets"), repo.load(taskId)!!.provisioned.branch)
+        provider.corruptDownloads = true
 
         var copiedId = ""
         setupVm.copyProvisionedTask(taskId) { copiedId = it }
@@ -667,6 +669,7 @@ class TaskViewModelTest {
     fun `a copy is refused when an input cannot be read`() = runTest {
         val taskId = provisionWithInput(setupViewModel(InMemoryTaskInputStore()))
         provider.deleteBranch(RepositoryRef("acme", "widgets"), repo.load(taskId)!!.provisioned.branch)
+        provider.corruptDownloads = true
         // A device that never kept the inputs has only the branch to read from.
         val other = setupViewModel(InMemoryTaskInputStore())
 
