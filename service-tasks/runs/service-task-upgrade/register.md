@@ -17,7 +17,7 @@ Reseed requested: no
 ## Phase gates (operator changes State)
 | Phase | Exit tests | State (Open / Passed) |
 |-------|------------|------------------------|
-| 1 | 1.1 and 1.2 tests pass | Open |
+| 1 | 1.1 and 1.2 tests pass | Passed |
 | 2 | One series runs two runs with no retyping of settings | Open |
 | 3 | A run is reviewed and merged entirely in the app; bad register changes are refused | Open |
 | 4 | A real run on a device uses the provisioned documents, read access and progress view | Open |
