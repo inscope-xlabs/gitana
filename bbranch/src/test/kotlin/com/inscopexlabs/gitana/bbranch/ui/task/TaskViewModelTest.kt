@@ -2,7 +2,6 @@ package com.inscopexlabs.gitana.bbranch.ui.task
 
 import com.inscopexlabs.gitana.bbranch.setup.InMemoryTaskInputStore
 import com.inscopexlabs.gitana.bbranch.setup.TaskInputStore
-import com.inscopexlabs.gitana.bbranch.model.RepositoryRef
 import com.inscopexlabs.gitana.bbranch.github.GitHubPullRequest
 import kotlinx.coroutines.test.TestScope
 import androidx.lifecycle.SavedStateHandle
