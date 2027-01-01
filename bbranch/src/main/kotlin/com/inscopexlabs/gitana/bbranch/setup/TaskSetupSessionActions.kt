@@ -94,8 +94,12 @@ internal class TaskSetupSessionActions(
             name = value,
             title = draft.title,
             objective = draft.objective,
+            description = draft.description,
             deliverables = draft.deliverables,
             successCriteria = draft.successCriteria,
+            inputs = draft.inputs,
+            approvedWritePaths = draft.approvedWritePaths,
+            deniedPaths = draft.deniedPaths,
             builtIn = false,
         )
         runCatching { templateStore.save(template) }

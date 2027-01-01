@@ -589,6 +589,51 @@ class TaskSetupViewModelTest {
     }
 
     @Test
+    fun `a saved service type applies its fields without retyping`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onTitleChanged("Upgrade the register")
+        viewModel.onObjectiveChanged("Advance the plan by one item.")
+        viewModel.onDescriptionChanged("Follow the procedure of the plan run.")
+        viewModel.onSuccessCriterionAdded("The register is updated.")
+        viewModel.onDeliverableAdded("service-tasks/runs/series/register.md")
+        viewModel.onApprovedWritePathsChanged("service-tasks/runs/series/\nbbranch/src/")
+        viewModel.onDeniedPathsChanged(".bbranch/")
+        viewModel.onInputAdded("inputs/run-config.md", "series: service-task-upgrade")
+        viewModel.saveAsTemplate("Service upgrade")
+
+        val fresh = viewModel()
+        fresh.start(null)
+        fresh.applyTemplate("saved-service-upgrade")
+
+        val draft = fresh.uiState.value.draft
+        assertEquals("Upgrade the register", draft.title)
+        assertEquals("Advance the plan by one item.", draft.objective)
+        assertEquals("Follow the procedure of the plan run.", draft.description)
+        assertEquals(listOf("inputs/run-config.md"), draft.inputs.map { it.path })
+        assertEquals("series: service-task-upgrade", draft.inputs.single().content)
+        assertEquals(listOf("service-tasks/runs/series/", "bbranch/src/"), draft.approvedWritePaths)
+        assertEquals(listOf(".bbranch/"), draft.deniedPaths)
+        assertEquals(1, draft.deliverables.size)
+        assertEquals(1, draft.successCriteria.size)
+    }
+
+    @Test
+    fun `copying a draft keeps the approved and denied paths`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onApprovedWritePathsChanged("bbranch/src/")
+        viewModel.onDeniedPathsChanged(".bbranch/")
+
+        viewModel.copyFromDraft("task-0000000001")
+
+        val draft = viewModel.uiState.value.draft
+        assertEquals("task-0000000002", draft.id)
+        assertEquals(listOf("bbranch/src/"), draft.approvedWritePaths)
+        assertEquals(listOf(".bbranch/"), draft.deniedPaths)
+    }
+
+    @Test
     fun `corrupt and unsupported repository history surface explicit status and recover on reload`() = runTest {
         val root = tempFolder.newFolder()
         val historyDir = File(root, "repositories").apply { mkdirs() }

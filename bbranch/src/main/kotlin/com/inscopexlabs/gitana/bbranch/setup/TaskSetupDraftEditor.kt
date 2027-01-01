@@ -23,12 +23,16 @@ internal object TaskSetupDraftEditor {
             templateId = template.id,
             title = draft.title.ifBlank { template.title },
             objective = template.objective,
+            description = template.description,
+            inputs = template.inputs,
             successCriteria = template.successCriteria,
             deliverables = template.deliverables.map { deliverable ->
                 deliverable.copy(
                     mediaType = deliverable.mediaType ?: MediaTypeInference.suggest(deliverable.path).mediaType,
                 )
             },
+            approvedWritePaths = template.approvedWritePaths,
+            deniedPaths = template.deniedPaths,
         )
 
     fun withCriterionAdded(draft: TaskSetupDraft, value: String): TaskSetupDraft =
