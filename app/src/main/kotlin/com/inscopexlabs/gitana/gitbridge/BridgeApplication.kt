@@ -6,6 +6,7 @@ import com.inscopexlabs.gitana.gitbridge.boot.BootGuard
 import com.inscopexlabs.gitana.gitbridge.boot.StartupCrashRecorder
 import com.inscopexlabs.gitana.gitbridge.di.BridgeGraph
 import com.inscopexlabs.gitana.gitbridge.rorg.RorgTaskAccess
+import com.inscopexlabs.gitana.gitbridge.rorg.createRorgRepositoryAccessPort
 import com.inscopexlabs.gitana.gitbridge.rorg.createRorgTaskAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -20,7 +21,10 @@ class BridgeApplication : Application() {
      * GitHub client and holds its own token in memory (Build Branch POC plan, section 2).
      */
     val buildBranchGraph: BuildBranchGraph by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        BuildBranchGraph(context = applicationContext)
+        BuildBranchGraph(
+            context = applicationContext,
+            repositoryAccess = createRorgRepositoryAccessPort(applicationContext),
+        )
     }
 
     val rorgTaskAccess: RorgTaskAccess by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {

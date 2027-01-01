@@ -42,7 +42,7 @@ Set strictly as **Cloudflare Worker Secrets** (never in `wrangler.toml`, KV, or 
 - **Default-deny data plane (`RIR-009`):** Both public and private repository reads require a valid, active, un-expired grant (`401 GRANT_MISSING` otherwise).
 - **Read-only boundary:** `POST`/`PUT`/`PATCH`/`DELETE` and mutating `X-HTTP-Method-Override` headers return `405 METHOD_NOT_ALLOWED`.
 - **Snapshots deferred (`D-RORG-03` B, `ADD-RORG-002`):** `/v1/repo/snapshot` and `/v1/l/{token}/snapshot` always return `501 SNAPSHOT_DEFERRED`.
-- **Class B link limit (`D-RORG-12`):** `routeMode: "link"` enforces `ttlSeconds` in `1..900`, rejects `Authorization` headers, rejects `direct` tokens (`403 ROUTE_MISMATCH`), and redacts tokens from audit logs.
+- **Class B link limit (`D-RORG-12`):** `routeMode: "link"` enforces `ttlSeconds` in `1..86400` (default `900`, ADD-RORG-003), rejects `Authorization` headers, rejects `direct` tokens (`403 ROUTE_MISMATCH`), and redacts tokens from audit logs.
 - **Zero-secret audit events (`P1.3` §7):** No PATs, grant tokens, link tokens, KEKs, wrapped DEKs, or file contents are logged or returned in errors.
 - **Free-tier bounds (`P1.2` §6):** 64 KiB control body cap, 1 MiB JSON file cap, 5 MiB raw streaming file cap, 50/100 directory listing page cap, 10 s upstream timeout, 30 req/min admin cap, 60 req/min per-grant cap.
 

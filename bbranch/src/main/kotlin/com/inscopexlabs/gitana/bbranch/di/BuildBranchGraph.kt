@@ -1,5 +1,9 @@
 package com.inscopexlabs.gitana.bbranch.di
 
+import com.inscopexlabs.gitana.bbranch.rorg.RepositoryAccessPort
+import com.inscopexlabs.gitana.bbranch.rorg.NoOpRepositoryAccessPort
+import com.inscopexlabs.gitana.bbranch.rorg.HandoffAccessProvider
+import com.inscopexlabs.gitana.bbranch.rorg.FileAccessPreferenceStore
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.SavedStateHandle
@@ -104,6 +108,7 @@ class BuildBranchGraph(
     v31Adapters: V31Adapters? = null,
     secureTokenStore: SecureTokenStore? = null,
     database: BuildBranchDatabase? = null,
+    private val repositoryAccess: RepositoryAccessPort = NoOpRepositoryAccessPort,
 ) {
 
     private val appContext: Context = context.applicationContext
@@ -447,7 +452,26 @@ class BuildBranchGraph(
         identity = identity,
         transitionBoundary = transitionBoundary,
         inputStore = taskInputs,
+        handoffAccess = handoffAccess(),
     )
+
+    /** Automatic repository access, or null when the host has no gateway support. */
+    private fun handoffAccess(): HandoffAccessProvider? {
+        if (repositoryAccess === NoOpRepositoryAccessPort) return null
+        return HandoffAccessProvider(
+            port = repositoryAccess,
+            preferences = FileAccessPreferenceStore(File(appContext.filesDir, "bbranch"), dispatcher),
+            branchHead = ::branchHead,
+            isPrivate = { repository ->
+                gitHub.readRepository(
+                    com.inscopexlabs.gitana.bbranch.model.RepositoryRef(
+                        repository.substringBefore('/'),
+                        repository.substringAfter('/'),
+                    ),
+                ).isPrivate
+            },
+        )
+    }
 
     /** Builds the ViewModel of the audit ledger screen of [taskId]. */
     fun buildLedgerViewModel(taskId: String): LedgerViewModel = LedgerViewModel(

@@ -14,6 +14,7 @@ Proposed or approved additions outside the authoritative plan [rorg-v1.md](../ro
 |---|---|---|---|---|
 | ADD-RORG-001 | Tiering, credential lifecycle, transfer gate and grant binding | §2, Phases 2 to 6, 8 | Approved | — |
 | ADD-RORG-002 | Class B link delivery and snapshot deferral | §5, Phases 1, 3, 8, 9 | Approved | — |
+| ADD-RORG-003 | Automatic task access and task-length link lifetime | §5, Phases 7, 8 | Approved | — |
 
 ## Entries
 
@@ -34,6 +35,15 @@ Proposed or approved additions outside the authoritative plan [rorg-v1.md](../ro
 1. A Class B agent may receive its access link in ordinary chat (D-RORG-12). This is a narrow exception to the Phase 8 bar on bearer tokens in ordinary handoff text. The link must be read-only, revocable, pinned to one commit and approved paths, expire within 15 minutes, and be revoked when the task ends. It must not be placed in a publicly readable task README. All other Phase 8 protections stand.
 2. Snapshots are deferred from v1 for now (D-RORG-03). Snapshot generation, retrieval, packaging, delivery and their tests are not v1 acceptance criteria. Class C agents use alternative handoff only (pasted or attached content), and environments with no viable method are reported as unsupported. Individual file retrieval is unaffected.
 
+### ADD-RORG-003: Automatic task access and task-length link lifetime
+
+**Status:** Approved by the owner, 2027-01-01. Read with the plan; where they differ, this addendum governs.
+
+1. Build Branch adds a read-only access link to the handoff of every task when a gateway is available. The operator can turn this off for a task.
+2. The link ends at the task deadline (`created_at` plus `max_duration_seconds`), with a ceiling of 24 hours. This replaces the 15-minute limit in ADD-RORG-002 item 1. The gateway default stays 15 minutes.
+3. All other terms of ADD-RORG-002 item 1 stand: read-only, revocable, pinned to one commit and approved paths, revoked when the task ends, never committed and never in a publicly readable task README.
+4. The usage pages on the task branch describe how to use a link and hold no link.
+
 ## History
 
 | Date | Change |
@@ -41,3 +51,4 @@ Proposed or approved additions outside the authoritative plan [rorg-v1.md](../ro
 | 2026-12-25 | Register established empty. Authoritative plan left unchanged. |
 | 2026-12-25 | ADD-RORG-001 added and approved. |
 | 2026-12-25 | ADD-RORG-002 added and approved. |
+| 2027-01-01 | ADD-RORG-003 added and approved. |

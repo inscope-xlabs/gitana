@@ -8,7 +8,7 @@
  *  - P1.3 §3.1 Envelope encryption with RORG_KEK_V1 + AAD
  *  - P1.3 §3.2 transferId idempotency, 409 CREDENTIAL_EXISTS, credentialVersion bump on PUT
  *  - P1.3 §4   Fail-closed PAT gate (`D-RORG-10`, `RIR-006`)
- *  - P1.3 §5   No agentIdentity binding (`D-RORG-07`), <=900 s link TTL (`D-RORG-12`)
+ *  - P1.3 §5   No agentIdentity binding (`D-RORG-07`), <=24 h link TTL (`D-RORG-12`)
  */
 
 import {

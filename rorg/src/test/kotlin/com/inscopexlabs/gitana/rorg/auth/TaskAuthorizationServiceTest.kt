@@ -396,7 +396,7 @@ class TaskAuthorizationServiceTest {
     }
 
     @Test
-    fun `authorizeTask rejects write permissions, bad SHA, path traversal, and link TTL over 900s`() = runTest {
+    fun `authorizeTask rejects write permissions, bad SHA, path traversal, and link TTL over 24h`() = runTest {
         val store = FakeRegStore()
         val client = FakeGrantClient()
         seedGateway(store)
@@ -417,7 +417,7 @@ class TaskAuthorizationServiceTest {
         val badSha = writeReq.copy(permissions = listOf("read"), baseSha = "not-a-sha")
         assertEquals(TaskAuthErrorKind.INVALID_REQUEST, (service.authorizeTask(badSha) as TaskAuthOutcome.Failed).error.kind)
 
-        val badLink = writeReq.copy(permissions = listOf("read"), routeMode = GrantRouteMode.LINK, ttlSeconds = 901)
+        val badLink = writeReq.copy(permissions = listOf("read"), routeMode = GrantRouteMode.LINK, ttlSeconds = 86_401)
         assertEquals(TaskAuthErrorKind.INVALID_REQUEST, (service.authorizeTask(badLink) as TaskAuthOutcome.Failed).error.kind)
 
         for (p in listOf("../secret", "/abs/path", "src/%2e%2e/env", "*", "a\\b")) {

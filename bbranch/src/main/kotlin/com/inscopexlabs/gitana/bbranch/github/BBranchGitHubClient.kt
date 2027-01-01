@@ -62,6 +62,7 @@ class BBranchGitHubClient(
                 name = repository.name,
                 defaultBranch = defaultBranch,
                 headSha = reference.getJSONObject("object").getString("sha"),
+                isPrivate = info.optBoolean("private", false),
             )
         }
 

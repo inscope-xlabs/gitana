@@ -1,5 +1,10 @@
 package com.inscopexlabs.gitana.bbranch.ui.task
 
+import androidx.compose.material3.Switch
+import java.time.format.DateTimeFormatter
+import java.time.ZoneId
+import java.time.Instant
+import com.inscopexlabs.gitana.bbranch.rorg.HandoffAccessResult
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -224,6 +229,14 @@ fun TaskScreen(
 
         when (state.selectedTab) {
             TaskTab.HANDOFF -> {
+                if (state.accessAvailable) {
+                    RepositoryAccessRow(
+                        enabled = state.includeAccess,
+                        busy = state.busy,
+                        result = state.accessResult,
+                        onEnabledChange = viewModel::setIncludeAccess,
+                    )
+                }
                 ProvisionedTaskSection(
                     task = task,
                     onCopyInstructions = viewModel::copyInstructions,
@@ -777,3 +790,51 @@ private fun openUrl(context: Context, url: String) {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 }
+
+/** The switch for automatic read-only access, and what the last handoff got. */
+@Composable
+private fun RepositoryAccessRow(
+    enabled: Boolean,
+    busy: Boolean,
+    result: HandoffAccessResult?,
+    onEnabledChange: (Boolean) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.bbranch_task_access_switch),
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = enabled,
+                onCheckedChange = onEnabledChange,
+                enabled = !busy,
+                modifier = Modifier.testTag("bbranch_task_access_switch"),
+            )
+        }
+        val status = when {
+            !enabled -> stringResource(R.string.bbranch_task_access_off)
+            result is HandoffAccessResult.Attached -> stringResource(
+                if (result.shortened) {
+                    R.string.bbranch_task_access_shortened
+                } else {
+                    R.string.bbranch_task_access_added
+                },
+                localTime(result.expiresAtIso),
+            )
+            result is HandoffAccessResult.TimeOver -> stringResource(R.string.bbranch_task_access_time_over)
+            result is HandoffAccessResult.Unavailable ->
+                stringResource(R.string.bbranch_task_access_unavailable, result.message)
+            else -> stringResource(R.string.bbranch_task_access_on)
+        }
+        Text(
+            text = status,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("bbranch_task_access_status"),
+        )
+    }
+}
+
+private fun localTime(iso: String): String = runCatching {
+    DateTimeFormatter.ofPattern("d MMM HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(iso))
+}.getOrDefault(iso)

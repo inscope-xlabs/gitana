@@ -89,7 +89,7 @@ class AgentRouteSelector {
 
         val fallbacks = allowedRoutes.dropWhile { it != chosen }.drop(1)
         val notice = when (chosen) {
-            AccessRoute.RORG_LINK -> "D-RORG-12 applies: max 15-minute TTL, chat delivery only, never in a public README, revoke at task end."
+            AccessRoute.RORG_LINK -> "D-RORG-12 applies: max 24-hour TTL (ADD-RORG-003), chat delivery only, never in a public README, revoke at task end."
             AccessRoute.RORG_PASTE -> "No token will be sent to the agent; Gitana fetches authorized files and frames them as untrusted data."
             else -> null
         }

@@ -1,5 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.ui.task
 
+import com.inscopexlabs.gitana.bbranch.rorg.HandoffAccessProvider
+import com.inscopexlabs.gitana.bbranch.rorg.HandoffAccessResult
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -150,6 +152,11 @@ data class TaskUiState(
     val unmergedDelete: UnmergedDelete? = null,
     val notice: SetupNotice? = null,
     val failure: SetupFailure? = null,
+    /** True when the host can add read-only repository access to the handoff. */
+    val accessAvailable: Boolean = false,
+    val includeAccess: Boolean = true,
+    /** What happened to access at the last copy or share. */
+    val accessResult: HandoffAccessResult? = null,
 )
 
 /** Why deleting the task branch needs a second confirmation. */
@@ -191,6 +198,7 @@ class TaskViewModel(
     private val identity: TaskIdentityGenerator = DefaultTaskIdentityGenerator(),
     transitionBoundary: TaskTransitionBoundary? = null,
     private val inputStore: TaskInputStore = InMemoryTaskInputStore(),
+    private val handoffAccess: HandoffAccessProvider? = null,
 ) : ViewModel() {
 
     private val transitionAdapter: GuidedSetupTransitionAdapter? =
@@ -213,6 +221,7 @@ class TaskViewModel(
     init {
         reload()
         observeForLedger()
+        loadAccessPreference()
     }
 
     /**
@@ -510,29 +519,73 @@ class TaskViewModel(
         }
     }
 
+    private fun loadAccessPreference() {
+        val access = handoffAccess ?: return
+        viewModelScope.launch {
+            val enabled = access.isEnabled(taskId)
+            _state.value = _state.value.copy(accessAvailable = true, includeAccess = enabled)
+        }
+    }
+
+    /** Turns automatic repository access on or off for this task. */
+    fun setIncludeAccess(enabled: Boolean) {
+        val access = handoffAccess ?: return
+        _state.value = _state.value.copy(includeAccess = enabled, accessResult = null)
+        viewModelScope.launch { access.setEnabled(taskId, enabled) }
+    }
+
+    /**
+     * Gives [deliver] the handoff, with repository access appended when it is on. A failure to
+     * get access never stops the handoff. The appended link is not kept in the task.
+     */
+    private fun withHandoffText(task: ProvisionedTask, deliver: (String) -> Unit) {
+        val access = handoffAccess
+        val contract = _state.value.contract
+        if (access == null || contract == null || !_state.value.includeAccess) {
+            deliver(task.prompt)
+            return
+        }
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(busy = true, accessResult = null)
+        viewModelScope.launch {
+            val result = try {
+                access.accessFor(task, contract, _state.value.frozenContractJson)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                HandoffAccessResult.Unavailable("Access could not be requested.")
+            }
+            _state.value = _state.value.copy(busy = false, accessResult = result)
+            val block = (result as? HandoffAccessResult.Attached)?.block
+            deliver(if (block == null) task.prompt else task.prompt + "\n\n" + block)
+        }
+    }
+
     /**
      * Copies the instructions for the agent to the clipboard.
      */
     fun copyInstructions() {
         val task = _state.value.provisioned ?: return
         val board = clipboard ?: return
-        if (board.copy(task.prompt)) {
-            setStateWithDerived(
-                _state.value.copy(
-                    provisioned = task.copy(state = ProvisioningState.SUBMITTED),
-                    taskState = _state.value.taskState.copy(execution = ExecutionState.SUBMITTED),
-                    notice = SetupNotice.INSTRUCTIONS_COPIED,
-                    failure = null,
-                ),
-            )
-            schedulePersist("instructions_copied", "Handoff instructions copied")
-        } else {
-            report(
-                SetupFailure(
-                    "INSTRUCTIONS_NOT_COPIED",
-                    "The agent instructions could not be copied to the clipboard.",
-                ),
-            )
+        withHandoffText(task) { text ->
+            if (board.copy(text)) {
+                setStateWithDerived(
+                    _state.value.copy(
+                        provisioned = task.copy(state = ProvisioningState.SUBMITTED),
+                        taskState = _state.value.taskState.copy(execution = ExecutionState.SUBMITTED),
+                        notice = SetupNotice.INSTRUCTIONS_COPIED,
+                        failure = null,
+                    ),
+                )
+                schedulePersist("instructions_copied", "Handoff instructions copied")
+            } else {
+                report(
+                    SetupFailure(
+                        "INSTRUCTIONS_NOT_COPIED",
+                        "The agent instructions could not be copied to the clipboard.",
+                    ),
+                )
+            }
         }
     }
 
@@ -631,23 +684,25 @@ class TaskViewModel(
     fun shareInstructions() {
         val task = _state.value.provisioned ?: return
         val board = share ?: return
-        if (board.share(task.title, task.prompt)) {
-            setStateWithDerived(
-                _state.value.copy(
-                    provisioned = task.copy(state = ProvisioningState.SUBMITTED),
-                    taskState = _state.value.taskState.copy(execution = ExecutionState.SUBMITTED),
-                    notice = SetupNotice.INSTRUCTIONS_SHARED,
-                    failure = null,
-                ),
-            )
-            schedulePersist("instructions_shared", "Handoff instructions shared")
-        } else {
-            report(
-                SetupFailure(
-                    "INSTRUCTIONS_NOT_SHARED",
-                    "The agent instructions could not be handed to another application.",
-                ),
-            )
+        withHandoffText(task) { text ->
+            if (board.share(task.title, text)) {
+                setStateWithDerived(
+                    _state.value.copy(
+                        provisioned = task.copy(state = ProvisioningState.SUBMITTED),
+                        taskState = _state.value.taskState.copy(execution = ExecutionState.SUBMITTED),
+                        notice = SetupNotice.INSTRUCTIONS_SHARED,
+                        failure = null,
+                    ),
+                )
+                schedulePersist("instructions_shared", "Handoff instructions shared")
+            } else {
+                report(
+                    SetupFailure(
+                        "INSTRUCTIONS_NOT_SHARED",
+                        "The agent instructions could not be handed to another application.",
+                    ),
+                )
+            }
         }
     }
 
