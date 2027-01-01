@@ -67,7 +67,7 @@ import java.io.File
  * Plan task F5 & Stage 2 shared-text routing tests for the launch shell.
  */
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w411dp-h915dp-xxhdpi")
 @OptIn(ExperimentalCoroutinesApi::class)
 class BridgeNavHostLaunchTest {
 

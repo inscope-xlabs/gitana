@@ -20,6 +20,9 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE archived = 0 ORDER BY updated_at_millis DESC")
     suspend fun listActive(): List<TaskEntity>
 
+    @Query("SELECT * FROM tasks ORDER BY updated_at_millis DESC")
+    suspend fun listAll(): List<TaskEntity>
+
     /**
      * RCV-3: all non-terminal tasks, plus terminal tasks that still have `STARTED` or
      * `OUTCOME_UNKNOWN` operations requiring reconciliation.

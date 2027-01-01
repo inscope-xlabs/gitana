@@ -70,6 +70,18 @@ import com.inscopexlabs.gitana.bbranch.setup.TaskPackageExportDialog
 import com.inscopexlabs.gitana.bbranch.setup.steps.SetupLabelledValue
 import com.inscopexlabs.gitana.bbranch.setup.steps.SetupSection
 import com.inscopexlabs.gitana.bbranch.state.TaskStatePanel
+import com.inscopexlabs.gitana.bbranch.domain.TaskProfile
+import com.inscopexlabs.gitana.bbranch.ui.workspace.ActionOrigin
+import com.inscopexlabs.gitana.bbranch.ui.workspace.ActionOriginBadge
+import com.inscopexlabs.gitana.bbranch.ui.workspace.AttemptsSnapshotList
+import com.inscopexlabs.gitana.bbranch.ui.workspace.BranchSnapshotSummary
+import com.inscopexlabs.gitana.bbranch.ui.workspace.LastCommandMetaLine
+import com.inscopexlabs.gitana.bbranch.ui.workspace.OperationsSnapshotList
+import com.inscopexlabs.gitana.bbranch.ui.workspace.TokenWaitingBanner
+import com.inscopexlabs.gitana.bbranch.ui.workspace.WorkspaceRecordBadge
+import com.inscopexlabs.gitana.bbranch.ui.workspace.WorkspaceSection
+import com.inscopexlabs.gitana.bbranch.ui.workspace.WorkspaceSectionCard
+import com.inscopexlabs.gitana.bbranch.ui.workspace.WorkspaceSectionChipBar
 
 /**
  * Operator workspace for a single provisioned task (workflow merge Stage 2).
@@ -150,6 +162,7 @@ fun TaskScreen(
         TaskHeader(
             task = task,
             statusDisplay = state.taskStatusLabel.displayName,
+            recordVersion = state.recordVersion,
             primaryAction = state.primaryAction,
             busy = state.busy,
             onPrimaryAction = viewModel::performPrimaryAction,
@@ -159,6 +172,14 @@ fun TaskScreen(
             onOpenLedger = { onOpenLedger(task.taskId) },
             onClose = onClose,
         )
+
+        state.lastCommandMeta?.let { meta ->
+            LastCommandMetaLine(meta = meta)
+        }
+
+        state.tokenWaiting?.let { waiting ->
+            TokenWaitingBanner(waitingState = waiting)
+        }
 
         if (state.busy) {
             LinearProgressIndicator(
@@ -276,6 +297,7 @@ fun TaskScreen(
                 DetailsTabContent(
                     task = task,
                     state = state,
+                    onSectionSelected = viewModel::selectSection,
                     onViewContract = viewModel::viewContract,
                     onExportTask = viewModel::requestExport,
                     onCollectDelivery = viewModel::collectDelivery,
@@ -402,6 +424,7 @@ fun TaskScreen(
 private fun TaskHeader(
     task: ProvisionedTask,
     statusDisplay: String,
+    recordVersion: Long?,
     primaryAction: TaskPrimaryAction?,
     busy: Boolean,
     onPrimaryAction: () -> Unit,
@@ -446,8 +469,13 @@ private fun TaskHeader(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
-                TaskOptionsMenu(onOpenLedger = onOpenLedger)
+                TaskOptionsMenu(onOpenLedger = onOpenLedger, onDuplicateTask = onCopyTask)
             }
+            WorkspaceRecordBadge(
+                taskId = task.taskId,
+                recordVersion = recordVersion,
+                profile = TaskProfile.SINGLE_BRANCH,
+            )
             Text(
                 text = task.repository,
                 style = MaterialTheme.typography.bodyMedium,
@@ -503,7 +531,10 @@ private fun TaskHeader(
  * crowd the main screen. It holds the audit ledger for now; more entries are added here.
  */
 @Composable
-private fun TaskOptionsMenu(onOpenLedger: () -> Unit) {
+private fun TaskOptionsMenu(
+    onOpenLedger: () -> Unit,
+    onDuplicateTask: () -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(
@@ -521,6 +552,14 @@ private fun TaskOptionsMenu(onOpenLedger: () -> Unit) {
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.bbranch_workspace_duplicate)) },
+                onClick = {
+                    expanded = false
+                    onDuplicateTask()
+                },
+                modifier = Modifier.testTag("bbranch_task_menu_duplicate"),
+            )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.bbranch_task_menu_ledger)) },
                 onClick = {
@@ -642,110 +681,191 @@ private fun DeliveryTabContent(
 private fun DetailsTabContent(
     task: ProvisionedTask,
     state: TaskUiState,
+    onSectionSelected: (WorkspaceSection?) -> Unit,
     onViewContract: () -> Unit,
     onExportTask: () -> Unit,
     onCollectDelivery: () -> Unit,
     onRefreshTierA: () -> Unit,
     onRequestDeleteBranch: () -> Unit,
 ) {
+    val selected = state.selectedSection
+    fun show(section: WorkspaceSection): Boolean = selected == null || selected == section
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("bbranch_task_details_tab_content"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SetupSection(
-            title = stringResource(R.string.bbranch_task_details_deliverables_heading),
-            modifier = Modifier.testTag("bbranch_task_details_deliverables"),
-        ) {
-            task.deliverables.forEach { deliverable ->
-                Text(
-                    text = "${deliverable.state} — ${deliverable.path}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.testTag("bbranch_task_deliverable_${deliverable.path}"),
+        WorkspaceSectionChipBar(
+            profile = TaskProfile.SINGLE_BRANCH,
+            selectedSection = selected,
+            onSectionSelected = onSectionSelected,
+        )
+
+        if (show(WorkspaceSection.OVERVIEW)) {
+            SetupSection(
+                title = stringResource(R.string.bbranch_task_details_deliverables_heading),
+                modifier = Modifier.testTag("bbranch_task_details_deliverables"),
+            ) {
+                task.deliverables.forEach { deliverable ->
+                    Text(
+                        text = "${deliverable.state} — ${deliverable.path}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.testTag("bbranch_task_deliverable_${deliverable.path}"),
+                    )
+                }
+            }
+        }
+
+        if (show(WorkspaceSection.CONTRACT)) {
+            SetupSection(
+                title = stringResource(R.string.bbranch_task_details_contract_heading),
+                modifier = Modifier.testTag("bbranch_task_details_contract"),
+            ) {
+                SetupLabelledValue(
+                    label = stringResource(R.string.bbranch_task_details_digest_label),
+                    value = task.contractDigest,
+                    modifier = Modifier.testTag("bbranch_setup_digest"),
+                )
+                TextButton(
+                    onClick = onViewContract,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("bbranch_setup_view_contract"),
+                ) {
+                    Text(stringResource(R.string.bbranch_setup_view_contract))
+                }
+            }
+        }
+
+        if (show(WorkspaceSection.EXECUTION)) {
+            WorkspaceSectionCard(
+                title = stringResource(R.string.bbranch_workspace_section_execution),
+                origin = ActionOrigin.WORKER,
+                testTag = "bbranch_task_details_execution",
+            ) {
+                AttemptsSnapshotList(attempts = state.lifecycleSnapshot?.attempts.orEmpty())
+            }
+        }
+
+        if (show(WorkspaceSection.BRANCHES)) {
+            WorkspaceSectionCard(
+                title = stringResource(R.string.bbranch_workspace_section_branches),
+                origin = ActionOrigin.AUTOMATIC,
+                testTag = "bbranch_task_details_branches",
+            ) {
+                BranchSnapshotSummary(
+                    branch = state.lifecycleSnapshot?.branch,
+                    fallbackBranchName = task.branch,
                 )
             }
         }
 
-        SetupSection(
-            title = stringResource(R.string.bbranch_task_details_contract_heading),
-            modifier = Modifier.testTag("bbranch_task_details_contract"),
-        ) {
-            SetupLabelledValue(
-                label = stringResource(R.string.bbranch_task_details_digest_label),
-                value = task.contractDigest,
-                modifier = Modifier.testTag("bbranch_setup_digest"),
-            )
-            TextButton(
-                onClick = onViewContract,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("bbranch_setup_view_contract"),
-            ) {
-                Text(stringResource(R.string.bbranch_setup_view_contract))
+        if (show(WorkspaceSection.VALIDATION) || show(WorkspaceSection.DELIVERY)) {
+            TaskStatePanel(state = state.taskState)
+            state.attestation?.let { frozen ->
+                AttestationPanel(attestation = frozen, commitSha = state.commitSha)
             }
         }
 
-        TaskStatePanel(state = state.taskState)
-
-        state.attestation?.let { frozen ->
-            AttestationPanel(attestation = frozen, commitSha = state.commitSha)
-        }
-
-        SetupSection(
-            title = stringResource(R.string.bbranch_task_details_actions_heading),
-            modifier = Modifier.testTag("bbranch_task_details_actions"),
-        ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        if (show(WorkspaceSection.ARTIFACTS)) {
+            WorkspaceSectionCard(
+                title = stringResource(R.string.bbranch_workspace_section_artifacts),
+                origin = ActionOrigin.AUTOMATIC,
+                testTag = "bbranch_task_details_artifacts",
             ) {
-                OutlinedButton(
-                    onClick = onCollectDelivery,
-                    enabled = !state.busy,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("bbranch_delivery_collect"),
-                ) {
-                    Text(stringResource(R.string.bbranch_delivery_collect))
-                }
-                OutlinedButton(
-                    onClick = onRefreshTierA,
-                    enabled = !state.busy,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("bbranch_tier_a_refresh"),
-                ) {
-                    Text(stringResource(R.string.bbranch_tier_a_refresh))
-                }
-                OutlinedButton(
-                    onClick = onExportTask,
-                    enabled = !state.busy,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("bbranch_task_export"),
-                ) {
-                    Text(stringResource(R.string.bbranch_export_task))
-                }
-                OutlinedButton(
-                    onClick = onRequestDeleteBranch,
-                    enabled = state.archiveVerification?.verified == true && !state.busy,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("bbranch_delete_branch"),
-                ) {
-                    Text(stringResource(R.string.bbranch_delivery_delete_branch))
+                val archive = state.archive
+                if (archive == null) {
+                    Text(
+                        text = stringResource(R.string.bbranch_workspace_empty_artifacts),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = archive.location,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
                 }
             }
-            if (state.archiveVerification?.verified != true) {
-                Text(
-                    text = stringResource(R.string.bbranch_delivery_delete_blocked),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("bbranch_delete_blocked_hint"),
-                )
+        }
+
+        if (show(WorkspaceSection.HISTORY)) {
+            WorkspaceSectionCard(
+                title = stringResource(R.string.bbranch_workspace_section_history),
+                origin = ActionOrigin.AUTOMATIC,
+                testTag = "bbranch_task_details_history",
+            ) {
+                OperationsSnapshotList(operations = state.lifecycleSnapshot?.operations.orEmpty())
+            }
+        }
+
+        if (show(WorkspaceSection.ACTIONS)) {
+            SetupSection(
+                title = stringResource(R.string.bbranch_task_details_actions_heading),
+                modifier = Modifier.testTag("bbranch_task_details_actions"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ActionOriginBadge(origin = ActionOrigin.OPERATOR)
+                    ActionOriginBadge(origin = ActionOrigin.AUTOMATIC)
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onCollectDelivery,
+                        enabled = !state.busy,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("bbranch_delivery_collect"),
+                    ) {
+                        Text(stringResource(R.string.bbranch_delivery_collect))
+                    }
+                    OutlinedButton(
+                        onClick = onRefreshTierA,
+                        enabled = !state.busy,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("bbranch_tier_a_refresh"),
+                    ) {
+                        Text(stringResource(R.string.bbranch_tier_a_refresh))
+                    }
+                    OutlinedButton(
+                        onClick = onExportTask,
+                        enabled = !state.busy,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("bbranch_task_export"),
+                    ) {
+                        Text(stringResource(R.string.bbranch_export_task))
+                    }
+                    OutlinedButton(
+                        onClick = onRequestDeleteBranch,
+                        enabled = state.archiveVerification?.verified == true && !state.busy,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("bbranch_delete_branch"),
+                    ) {
+                        Text(stringResource(R.string.bbranch_delivery_delete_branch))
+                    }
+                }
+                if (state.archiveVerification?.verified != true) {
+                    Text(
+                        text = stringResource(R.string.bbranch_delivery_delete_blocked),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("bbranch_delete_blocked_hint"),
+                    )
+                }
             }
         }
     }

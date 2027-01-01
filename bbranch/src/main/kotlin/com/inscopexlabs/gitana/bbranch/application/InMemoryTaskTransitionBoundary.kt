@@ -91,6 +91,13 @@ class InMemoryTaskTransitionBoundary(
                 .map { buildSnapshot(it, branchRole) }
         }
 
+    override suspend fun listAllTasks(branchRole: String): List<TaskLifecycleSnapshot> =
+        mutex.withLock {
+            tasks.values
+                .sortedByDescending { it.updatedAtMillis }
+                .map { buildSnapshot(it, branchRole) }
+        }
+
     override suspend fun listTasksForRecovery(branchRole: String): List<TaskLifecycleSnapshot> =
         mutex.withLock {
             tasks.values

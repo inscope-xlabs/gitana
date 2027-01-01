@@ -4,12 +4,23 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.inscopexlabs.gitana.bbranch.application.ProvisionedTaskRepository
+import com.inscopexlabs.gitana.bbranch.application.SetTaskArchivedCommand
 import com.inscopexlabs.gitana.bbranch.application.TaskStatusLabel
 import com.inscopexlabs.gitana.bbranch.application.TaskTransitionBoundary
 import com.inscopexlabs.gitana.bbranch.application.recovery.CredentialAwareRecoveryCoordinator
 import com.inscopexlabs.gitana.bbranch.application.recovery.CredentialResumeReport
+import com.inscopexlabs.gitana.bbranch.domain.AttemptState
 import com.inscopexlabs.gitana.bbranch.domain.TaskPhase
 import com.inscopexlabs.gitana.bbranch.domain.TaskProfile
+import com.inscopexlabs.gitana.bbranch.domain.TransitionActor
+import com.inscopexlabs.gitana.bbranch.domain.TransitionResult
+import com.inscopexlabs.gitana.bbranch.ui.dashboard.DashboardCounts
+import com.inscopexlabs.gitana.bbranch.ui.dashboard.DashboardFilter
+import com.inscopexlabs.gitana.bbranch.ui.dashboard.DashboardQueryState
+import com.inscopexlabs.gitana.bbranch.ui.dashboard.DashboardSort
+import com.inscopexlabs.gitana.bbranch.ui.dashboard.computeDashboardCounts
+import com.inscopexlabs.gitana.bbranch.ui.dashboard.deriveAttentionReasons
+import com.inscopexlabs.gitana.bbranch.ui.dashboard.filterAndSortDashboardItems
 import com.inscopexlabs.gitana.bbranch.github.CredentialPersistence
 import com.inscopexlabs.gitana.bbranch.github.CredentialStatus
 import com.inscopexlabs.gitana.bbranch.github.GitHubTokenSource
@@ -54,16 +65,17 @@ enum class BuildBranchCredentialNotice {
     TOKEN_REMOVED,
 }
 
-/** Whether a home screen entry opens the setup wizard, a provisioned task workspace, or a legacy task. */
+/** Whether a home screen entry opens the setup wizard, a provisioned task workspace, a dossier operator screen, or a legacy task. */
 enum class HomeTaskKind {
     DRAFT,
     PROVISIONED,
     LEGACY,
+    DOSSIER,
 }
 
 /**
- * Unified home screen item representing either a local setup draft (including a published draft
- * that was never provisioned) or a durable provisioned task.
+ * Unified home screen item representing a local setup draft (including a published draft
+ * that was never provisioned) or a durable task across both profiles.
  */
 data class HomeTaskItem(
     val id: String,
@@ -73,6 +85,12 @@ data class HomeTaskItem(
     val kind: HomeTaskKind,
     val updatedAtMillis: Long,
     val step: SetupStep? = null,
+    val profile: TaskProfile = TaskProfile.SINGLE_BRANCH,
+    val phase: TaskPhase = TaskPhase.DRAFT,
+    val attemptStates: Set<AttemptState> = emptySet(),
+    val attentionReasons: List<String> = emptyList(),
+    val archived: Boolean = false,
+    val canToggleArchive: Boolean = false,
 )
 
 /**
@@ -198,9 +216,54 @@ class BuildBranchViewModel(
 
     /**
      * Unified newest-first list of local setup drafts (including published unprovisioned drafts)
-     * and durable provisioned tasks for the home screen (workflow merge Stage 3).
+     * and durable tasks (including terminal, archived, and dossier tasks) for the dashboard.
      */
     val homeTasks: StateFlow<List<HomeTaskItem>> = _homeTasks.asStateFlow()
+
+    private val dashboardFilterKey = savedStateHandle.getStateFlow(KEY_DASHBOARD_FILTER, DashboardFilter.ALL.wireName)
+    private val dashboardSearchKey = savedStateHandle.getStateFlow(KEY_DASHBOARD_SEARCH, "")
+    private val dashboardSortKey = savedStateHandle.getStateFlow(KEY_DASHBOARD_SORT, DashboardSort.LAST_ACTIVITY.wireName)
+
+    /** Active dashboard filter, search query, and sort mode (spec v2 §10.2, Q15 A). */
+    val dashboardQuery: StateFlow<DashboardQueryState> = combine(
+        dashboardFilterKey,
+        dashboardSearchKey,
+        dashboardSortKey,
+    ) { filterWire, search, sortWire ->
+        DashboardQueryState(
+            filter = DashboardFilter.entries.firstOrNull { it.wireName == filterWire } ?: DashboardFilter.ALL,
+            searchQuery = search,
+            sort = DashboardSort.entries.firstOrNull { it.wireName == sortWire } ?: DashboardSort.LAST_ACTIVITY,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = DashboardQueryState(),
+    )
+
+    /** Live counts across all §10.2 dashboard filters derived from [homeTasks]. */
+    val dashboardCounts: StateFlow<DashboardCounts> = combine(
+        _homeTasks,
+        credentialResumeReport,
+    ) { items, _ ->
+        computeDashboardCounts(items)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = computeDashboardCounts(emptyList()),
+    )
+
+    /** Dashboard tasks after applying the active filter, search query, and sort order. */
+    val filteredHomeTasks: StateFlow<List<HomeTaskItem>> = combine(
+        _homeTasks,
+        dashboardQuery,
+    ) { items, query ->
+        filterAndSortDashboardItems(items, query)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = emptyList(),
+    )
 
     private val _homeError = MutableStateFlow<String?>(null)
     val homeError: StateFlow<String?> = _homeError.asStateFlow()
@@ -256,6 +319,83 @@ class BuildBranchViewModel(
 
     fun dismissHomeNotice() {
         _homeNotice.value = null
+    }
+
+    /** Selects the active §10.2 dashboard filter. */
+    fun onDashboardFilterSelected(filter: DashboardFilter) {
+        savedStateHandle[KEY_DASHBOARD_FILTER] = filter.wireName
+    }
+
+    /** Updates the case-insensitive search query across title, repository, and task ID (Q15 A). */
+    fun onDashboardSearchQueryChanged(query: String) {
+        savedStateHandle[KEY_DASHBOARD_SEARCH] = query
+    }
+
+    /** Selects the dashboard sort mode (Q15 A). */
+    fun onDashboardSortSelected(sort: DashboardSort) {
+        savedStateHandle[KEY_DASHBOARD_SORT] = sort.wireName
+    }
+
+    /** Resets dashboard filter and search back to defaults. */
+    fun clearDashboardFilters() {
+        savedStateHandle[KEY_DASHBOARD_FILTER] = DashboardFilter.ALL.wireName
+        savedStateHandle[KEY_DASHBOARD_SEARCH] = ""
+    }
+
+    /**
+     * Archives a terminal task through [transitionBoundary] (LIF-2, Q16 A).
+     * Hides the task from active views without deleting any local or remote data.
+     */
+    fun archiveTask(taskId: String) {
+        setTaskArchived(taskId = taskId, archived = true)
+    }
+
+    /**
+     * Restores an archived task through [transitionBoundary] (LIF-2, Q16 A).
+     */
+    fun unarchiveTask(taskId: String) {
+        setTaskArchived(taskId = taskId, archived = false)
+    }
+
+    private fun setTaskArchived(taskId: String, archived: Boolean) {
+        val boundary = transitionBoundary ?: run {
+            _homeError.value = "Archive is unavailable without a task transition boundary."
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = runCatching { boundary.getSnapshot(taskId) }.getOrNull()
+            if (snapshot == null) {
+                _homeNotice.value = null
+                _homeError.value = "The task could not be found."
+                reloadHomeItems()
+                return@launch
+            }
+            when (
+                val result = boundary.setArchived(
+                    SetTaskArchivedCommand(
+                        taskId = taskId,
+                        expectedRecordVersion = snapshot.recordVersion,
+                        archived = archived,
+                        actor = TransitionActor.OPERATOR,
+                        reason = if (archived) "Archived from operator dashboard" else "Restored from operator dashboard",
+                    ),
+                )
+            ) {
+                is TransitionResult.Applied -> {
+                    _homeError.value = null
+                    _homeNotice.value = if (archived) {
+                        "Task archived. Nothing was deleted; view it under Archived."
+                    } else {
+                        "Task restored from Archived."
+                    }
+                }
+                is TransitionResult.Rejected -> {
+                    _homeNotice.value = null
+                    _homeError.value = result.error.message
+                }
+            }
+            reloadHomeItems()
+        }
     }
 
     /** Prepares a package export for the local draft identified by [draftId] without mutating it. */
@@ -317,12 +457,18 @@ class BuildBranchViewModel(
         val loadedProvisioned = runCatching {
             provisionedTaskRepository?.listAll().orEmpty()
         }.getOrDefault(emptyList())
+        val allSnapshots = runCatching {
+            transitionBoundary?.listAllTasks().orEmpty()
+        }.getOrDefault(emptyList())
+        val snapshotById = allSnapshots.associateBy { it.taskId }
+        val parkedByTaskId = credentialResumeReport.value?.parkedTasks?.associateBy { it.taskId }.orEmpty()
         val provisionedIds = loadedProvisioned.mapTo(mutableSetOf()) { it.taskId }
 
         // A draft whose id has not been provisioned stays a Draft (even if publishedDigest != null).
         val draftItems = loadedDrafts
             .filter { it.id !in provisionedIds }
             .map { summary ->
+                val snapshot = snapshotById[summary.id]
                 HomeTaskItem(
                     id = summary.id,
                     title = summary.title,
@@ -331,17 +477,42 @@ class BuildBranchViewModel(
                     kind = HomeTaskKind.DRAFT,
                     updatedAtMillis = summary.updatedAtMillis,
                     step = summary.step,
+                    profile = snapshot?.profile ?: TaskProfile.SINGLE_BRANCH,
+                    phase = TaskPhase.DRAFT,
+                    attemptStates = snapshot?.attempts?.mapTo(mutableSetOf()) { it.state }.orEmpty(),
+                    attentionReasons = deriveAttentionReasons(
+                        snapshot = snapshot,
+                        parked = parkedByTaskId[summary.id],
+                    ),
+                    archived = false,
+                    canToggleArchive = false,
                 )
             }
 
         val provisionedItems = loadedProvisioned.map { record ->
+            val snapshot = snapshotById[record.taskId]
+            val phase = snapshot?.phase ?: TaskPhase.fromWire(record.phase) ?: TaskPhase.ACTIVE
             HomeTaskItem(
                 id = record.taskId,
                 title = record.provisioned.title,
                 repository = record.provisioned.repository,
                 statusLabel = record.statusLabel(),
                 kind = HomeTaskKind.PROVISIONED,
-                updatedAtMillis = maxOf(record.updatedAtMillis, record.createdAtMillis),
+                updatedAtMillis = maxOf(
+                    record.updatedAtMillis,
+                    record.createdAtMillis,
+                    snapshot?.updatedAtMillis ?: 0L,
+                ),
+                profile = snapshot?.profile ?: TaskProfile.SINGLE_BRANCH,
+                phase = phase,
+                attemptStates = snapshot?.attempts?.mapTo(mutableSetOf()) { it.state }.orEmpty(),
+                attentionReasons = deriveAttentionReasons(
+                    snapshot = snapshot,
+                    provisioned = record,
+                    parked = parkedByTaskId[record.taskId],
+                ),
+                archived = snapshot?.archived == true,
+                canToggleArchive = snapshot != null && phase.isTerminal,
             )
         }
 
@@ -349,6 +520,8 @@ class BuildBranchViewModel(
         val legacyItems = legacyTask
             ?.takeIf { it.taskId == activeLegacyId }
             ?.let { task ->
+                val snapshot = snapshotById[task.taskId]
+                val phase = snapshot?.phase ?: legacyPhase(task)
                 listOf(
                     HomeTaskItem(
                         id = task.taskId,
@@ -356,7 +529,17 @@ class BuildBranchViewModel(
                         repository = task.repository.fullName,
                         statusLabel = legacyStatusLabel(task),
                         kind = HomeTaskKind.LEGACY,
-                        updatedAtMillis = task.createdAtMillis,
+                        updatedAtMillis = maxOf(task.createdAtMillis, snapshot?.updatedAtMillis ?: 0L),
+                        profile = snapshot?.profile ?: TaskProfile.SINGLE_BRANCH,
+                        phase = phase,
+                        attemptStates = snapshot?.attempts?.mapTo(mutableSetOf()) { it.state }.orEmpty(),
+                        attentionReasons = deriveAttentionReasons(
+                            snapshot = snapshot,
+                            legacyTask = task,
+                            parked = parkedByTaskId[task.taskId],
+                        ),
+                        archived = snapshot?.archived == true,
+                        canToggleArchive = snapshot != null && phase.isTerminal,
                     ),
                 )
             }
@@ -364,12 +547,9 @@ class BuildBranchViewModel(
 
         // A draft is listed from the draft store, so its stored task is not listed a second time.
         val draftIds = loadedDrafts.mapTo(mutableSetOf()) { it.id }
-        val boundaryItems = runCatching {
-            transitionBoundary?.listActiveTasks().orEmpty()
-        }.getOrDefault(emptyList())
+        val boundaryItems = allSnapshots
             .filter { snapshot ->
-                snapshot.profile == TaskProfile.SINGLE_BRANCH &&
-                    snapshot.taskId !in provisionedIds &&
+                snapshot.taskId !in provisionedIds &&
                     snapshot.taskId !in draftIds &&
                     snapshot.taskId != activeLegacyId
             }
@@ -379,8 +559,21 @@ class BuildBranchViewModel(
                     title = snapshot.title,
                     repository = snapshot.repositorySlug,
                     statusLabel = phaseStatusLabel(snapshot.phase),
-                    kind = HomeTaskKind.LEGACY,
+                    kind = if (snapshot.profile == TaskProfile.DOSSIER) {
+                        HomeTaskKind.DOSSIER
+                    } else {
+                        HomeTaskKind.LEGACY
+                    },
                     updatedAtMillis = maxOf(snapshot.updatedAtMillis, snapshot.createdAtMillis),
+                    profile = snapshot.profile,
+                    phase = snapshot.phase,
+                    attemptStates = snapshot.attempts.mapTo(mutableSetOf()) { it.state },
+                    attentionReasons = deriveAttentionReasons(
+                        snapshot = snapshot,
+                        parked = parkedByTaskId[snapshot.taskId],
+                    ),
+                    archived = snapshot.archived,
+                    canToggleArchive = snapshot.phase.isTerminal,
                 )
             }
 
@@ -395,6 +588,17 @@ class BuildBranchViewModel(
         TaskPhase.COLLECTING, TaskPhase.DELIVERING -> TaskStatusLabel.SUBMITTED
         TaskPhase.COMPLETE -> TaskStatusLabel.COMMITTED
         TaskPhase.ABORTED -> TaskStatusLabel.ABORTED
+    }
+
+    private fun legacyPhase(task: BuildBranchTask): TaskPhase = when {
+        task.lifecycle == BuildBranchLifecycle.COMPLETE ||
+            task.lifecycle == BuildBranchLifecycle.COLLECTED ||
+            task.lifecycle == BuildBranchLifecycle.CLEANUP_PENDING ||
+            task.deliveryState == DeliveryState.DELIVERED -> TaskPhase.COMPLETE
+        task.lifecycle == BuildBranchLifecycle.OUTPUT_AVAILABLE ||
+            task.lifecycle == BuildBranchLifecycle.WAITING_FOR_AGENT -> TaskPhase.COLLECTING
+        task.lifecycle == BuildBranchLifecycle.FAILED -> TaskPhase.ABORTED
+        else -> TaskPhase.ACTIVE
     }
 
     private fun legacyStatusLabel(task: BuildBranchTask): TaskStatusLabel = when {
@@ -766,5 +970,14 @@ class BuildBranchViewModel(
 
         /** The key of the expected output file name in the saved state. */
         const val KEY_OUTPUT_FILE_NAME = "bbranch.outputFileName"
+
+        /** Saved dashboard filter key so active filters survive rotation and process death. */
+        const val KEY_DASHBOARD_FILTER = "bbranch.dashboard.filter"
+
+        /** Saved dashboard search query key. */
+        const val KEY_DASHBOARD_SEARCH = "bbranch.dashboard.search"
+
+        /** Saved dashboard sort mode key. */
+        const val KEY_DASHBOARD_SORT = "bbranch.dashboard.sort"
     }
 }

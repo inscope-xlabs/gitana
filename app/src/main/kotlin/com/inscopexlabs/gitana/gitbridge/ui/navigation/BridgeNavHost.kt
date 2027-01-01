@@ -159,6 +159,8 @@ fun BridgeNavHost(
     var operatorTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var operatorRepoOwner by rememberSaveable { mutableStateOf<String?>(null) }
     var operatorRepoName by rememberSaveable { mutableStateOf<String?>(null) }
+    var operatorCreateMode by rememberSaveable { mutableStateOf(false) }
+    var ledgerReturnToOperator by rememberSaveable { mutableStateOf(false) }
 
     // Shared text is routed only to a currently open task, or after explicit task selection.
     var pendingSharedText by remember { mutableStateOf<String?>(null) }
@@ -203,9 +205,15 @@ fun BridgeNavHost(
                 }
             }
             BridgeDestination.BBRANCH_TASK_LEDGER -> {
-                destination = BridgeDestination.BBRANCH_TASK
+                destination = if (ledgerReturnToOperator) {
+                    ledgerReturnToOperator = false
+                    BridgeDestination.BBRANCH_OPERATOR
+                } else {
+                    BridgeDestination.BBRANCH_TASK
+                }
             }
             BridgeDestination.BBRANCH_OPERATOR -> {
+                operatorCreateMode = false
                 destination = BridgeDestination.BBRANCH
             }
             BridgeDestination.RORG_VAULT,
@@ -428,6 +436,13 @@ fun BridgeNavHost(
                             taskPackageImportViewModel.reset()
                             destination = BridgeDestination.BBRANCH_IMPORT
                         },
+                        onStartDossier = {
+                            operatorTaskId = null
+                            operatorRepoOwner = ""
+                            operatorRepoName = ""
+                            operatorCreateMode = true
+                            destination = BridgeDestination.BBRANCH_OPERATOR
+                        },
                         onOpenDraft = { draftId ->
                             setupDraftId = draftId
                             setupEditTaskId = null
@@ -441,6 +456,7 @@ fun BridgeNavHost(
                             operatorTaskId = taskId
                             operatorRepoOwner = owner
                             operatorRepoName = name
+                            operatorCreateMode = false
                             destination = BridgeDestination.BBRANCH_OPERATOR
                         },
                     )
@@ -569,32 +585,67 @@ fun BridgeNavHost(
                         LaunchedEffect(taskId) { ledgerViewModel.reload() }
                         LedgerScreen(
                             viewModel = ledgerViewModel,
-                            onClose = { destination = BridgeDestination.BBRANCH_TASK },
+                            onClose = {
+                                destination = if (ledgerReturnToOperator) {
+                                    ledgerReturnToOperator = false
+                                    BridgeDestination.BBRANCH_OPERATOR
+                                } else {
+                                    BridgeDestination.BBRANCH_TASK
+                                }
+                            },
                         )
                     }
                 }
                 BridgeDestination.BBRANCH_OPERATOR -> {
-                    val taskId = operatorTaskId
-                    val owner = operatorRepoOwner
-                    val name = operatorRepoName
-                    if (taskId.isNullOrBlank() || owner.isNullOrBlank() || name.isNullOrBlank()) {
+                    val taskId = operatorTaskId.orEmpty()
+                    val owner = operatorRepoOwner.orEmpty()
+                    val name = operatorRepoName.orEmpty()
+                    val hasExistingTask = taskId.isNotBlank() && owner.isNotBlank() && name.isNotBlank()
+                    if (!hasExistingTask && !operatorCreateMode) {
                         destination = BridgeDestination.BBRANCH
                     } else {
+                        val vmKey = if (hasExistingTask) "v31-operator-$taskId" else "v31-operator-new"
                         val operatorViewModel: V31ViewModel = viewModel(
-                            key = "v31-operator-$taskId",
+                            key = vmKey,
                             factory = viewModelFactory {
                                 initializer {
                                     V31ViewModel(
                                         workflow = buildBranchGraph.v31.workflow,
                                         repository = RepositoryRef(owner, name),
                                         taskId = taskId,
+                                        transitionBoundary = buildBranchGraph.transitionBoundary,
+                                        credentialRecovery = buildBranchGraph.credentialAwareRecoveryCoordinator,
                                     )
                                 }
                             },
                         )
                         V31OperatorScreen(
                             viewModel = operatorViewModel,
-                            onBack = { destination = BridgeDestination.BBRANCH },
+                            onBack = {
+                                operatorCreateMode = false
+                                destination = BridgeDestination.BBRANCH
+                            },
+                            onDuplicateTask = { id, repoSlug, contractText ->
+                                taskSetupViewModel.copyDossierTask(id, repoSlug, contractText) { draftId ->
+                                    operatorCreateMode = false
+                                    setupEditTaskId = null
+                                    setupDraftId = draftId
+                                    destination = BridgeDestination.BBRANCH_SETUP
+                                }
+                            },
+                            onOpenLedger = { id ->
+                                activeTaskId = id
+                                ledgerReturnToOperator = true
+                                destination = BridgeDestination.BBRANCH_TASK_LEDGER
+                            },
+                            onTaskFrozen = { frozenId, repoSlug ->
+                                val frozenOwner = repoSlug.substringBefore('/', owner)
+                                val frozenName = repoSlug.substringAfter('/', name)
+                                operatorTaskId = frozenId
+                                operatorRepoOwner = frozenOwner
+                                operatorRepoName = frozenName
+                                operatorCreateMode = false
+                            },
                         )
                     }
                 }

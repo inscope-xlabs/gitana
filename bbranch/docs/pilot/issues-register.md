@@ -144,6 +144,7 @@ PIR-015 to PIR-021 were recorded on 2026-12-13 while closing the earlier plans, 
 `V31ViewModel.freeze`, `issueResponse` and `submitResponse` have no caller. `BridgeNavHost` opens the operator screen
 only with a task ID passed up from the original flow's screen.
 **Closes when:** a dossier task is created, frozen, issued and submitted to from the app.
+**Progress (2026-12-30):** P5.2 added the **New dossier** entry on `BuildBranchScreen`, `DossierCreateFreezeCard` / `DossierIssueResponseCard` / `DossierSubmitResponseSection` (without an `agentVerified` control per `UI-3`) on `V31OperatorScreen`, `V31ViewModel.freeze(...)`, and `BridgeNavHost` `operatorCreateMode` / `onTaskFrozen` routing. Verified locally by `WorkspaceSwitchingAndDossierTest.dossierEndToEndFreezeIssueAndSubmitCarriesIdsAndNeverSetsAgentVerified` and `BridgeNavHostLaunchTest` (`13/13`). Remains open pending PR merge, CI, and Phase 5 phone check (Q23 A).
 
 ### PIR-016: No device run
 `bbranch/docs/manual-test-record.md` is an empty template. Unit tests do not show the flows work on a device. P7.3 is
@@ -154,6 +155,7 @@ last in the plan; an earlier run on the current build would find faults sooner, 
 The wizard can copy another guided-setup draft (`copyFromDraft`), without its execution limits, transport or policy
 paths. No action creates a draft from an original-flow or dossier task.
 **Closes when:** UI-9 has a test.
+**Progress (2026-12-30):** P5.2 added `TaskDuplicator` covering `fromDraft` (preserving execution limits, transport overrides, and approved/denied policy paths with fresh IDs), `fromProvisionedRecord`, `fromDossierContract` (BTC 1.2/1.3 with `Json.parse` fallback in `TaskSetupViewModel.copyDossierTask`), and `fromLegacyTask`, plus **Duplicate task** actions in `TaskScreen` and `V31OperatorScreen` wired through `BridgeNavHost`. Verified locally by `TaskDuplicatorTest` (`5/5`). Remains open pending PR merge, CI, and Phase 5 phone check (Q23 A).
 
 ### PIR-018: Archive before deletion
 The guided setup enables deletion after archive verification today. The pilot's rewrite of cleanup (P6.1) had no

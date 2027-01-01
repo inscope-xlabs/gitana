@@ -56,6 +56,12 @@ import com.inscopexlabs.gitana.bbranch.model.BuildBranchTaskView
 import com.inscopexlabs.gitana.bbranch.model.BuildBranchUiState
 import com.inscopexlabs.gitana.bbranch.model.DeliveryState
 import com.inscopexlabs.gitana.bbranch.setup.TaskPackageExportDialog
+import com.inscopexlabs.gitana.bbranch.ui.dashboard.ArchiveTaskDialog
+import com.inscopexlabs.gitana.bbranch.ui.dashboard.DashboardControlsHeader
+import com.inscopexlabs.gitana.bbranch.ui.dashboard.DashboardFilteredEmptyCard
+import com.inscopexlabs.gitana.bbranch.ui.dashboard.DashboardTaskCard
+import com.inscopexlabs.gitana.bbranch.ui.workspace.TokenWaitingBanner
+import com.inscopexlabs.gitana.bbranch.ui.workspace.TokenWaitingBannerState
 
 /**
  * The Build Branch screen.
@@ -77,6 +83,7 @@ fun BuildBranchScreen(
     modifier: Modifier = Modifier,
     onStartSetup: () -> Unit = {},
     onStartImport: () -> Unit = {},
+    onStartDossier: () -> Unit = {},
     onOpenDraft: (String) -> Unit = {},
     onOpenTask: (String) -> Unit = {},
     onOpenOperator: (taskId: String, repositoryOwner: String, repositoryName: String) -> Unit = { _, _, _ -> },
@@ -90,12 +97,17 @@ fun BuildBranchScreen(
     val hasUnsavedTokenInput by viewModel.hasUnsavedTokenInput.collectAsStateWithLifecycle()
     val credentialNotice by viewModel.credentialNotice.collectAsStateWithLifecycle()
     val credentialActionError by viewModel.credentialActionError.collectAsStateWithLifecycle()
+    val credentialResumeReport by viewModel.credentialResumeReport.collectAsStateWithLifecycle()
     val homeTasks by viewModel.homeTasks.collectAsStateWithLifecycle()
+    val filteredHomeTasks by viewModel.filteredHomeTasks.collectAsStateWithLifecycle()
+    val dashboardQuery by viewModel.dashboardQuery.collectAsStateWithLifecycle()
+    val dashboardCounts by viewModel.dashboardCounts.collectAsStateWithLifecycle()
     val homeError by viewModel.homeError.collectAsStateWithLifecycle()
     val homeNotice by viewModel.homeNotice.collectAsStateWithLifecycle()
     val pendingDraftExport by viewModel.pendingDraftExport.collectAsStateWithLifecycle()
     var deleteConfirmationVisible by remember { mutableStateOf(false) }
     var discardCandidate by remember { mutableStateOf<HomeTaskItem?>(null) }
+    var archiveCandidate by remember { mutableStateOf<HomeTaskItem?>(null) }
     var openedLegacyTaskId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(viewModel) {
@@ -231,14 +243,32 @@ fun BuildBranchScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.bbranch_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.bbranch_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = onStartDossier,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("bbranch_start_dossier"),
+                    ) {
+                        Text(stringResource(R.string.bbranch_dashboard_new_dossier))
+                    }
+                }
+                TokenWaitingBannerState.fromReport(credentialResumeReport)?.let { waiting ->
+                    TokenWaitingBanner(waitingState = waiting)
+                }
                 homeNotice?.let { noticeText ->
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -297,13 +327,24 @@ fun BuildBranchScreen(
                 }
             }
 
+            if (homeTasks.isNotEmpty() || !dashboardQuery.isDefault) {
+                DashboardControlsHeader(
+                    query = dashboardQuery,
+                    counts = dashboardCounts,
+                    onSearchQueryChanged = viewModel::onDashboardSearchQueryChanged,
+                    onFilterSelected = viewModel::onDashboardFilterSelected,
+                    onSortSelected = viewModel::onDashboardSortSelected,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .testTag("bbranch_home_list"),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (homeTasks.isEmpty()) {
                     item(key = "home_empty") {
@@ -320,22 +361,35 @@ fun BuildBranchScreen(
                             )
                         }
                     }
+                } else if (filteredHomeTasks.isEmpty()) {
+                    item(key = "home_filtered_empty") {
+                        DashboardFilteredEmptyCard(
+                            onClearFilters = viewModel::clearDashboardFilters,
+                        )
+                    }
                 } else {
                     items(
-                        items = homeTasks,
+                        items = filteredHomeTasks,
                         key = { item -> item.id },
                     ) { item ->
-                        HomeTaskCard(
+                        DashboardTaskCard(
                             item = item,
                             onOpen = {
                                 when (item.kind) {
                                     HomeTaskKind.DRAFT -> onOpenDraft(item.id)
                                     HomeTaskKind.PROVISIONED -> onOpenTask(item.id)
                                     HomeTaskKind.LEGACY -> openedLegacyTaskId = item.id
+                                    HomeTaskKind.DOSSIER -> {
+                                        val owner = item.repository.substringBefore('/', "")
+                                        val repo = item.repository.substringAfter('/', "")
+                                        onOpenOperator(item.id, owner, repo)
+                                    }
                                 }
                             },
                             onRequestExport = { viewModel.requestDraftExport(item.id) },
                             onRequestDiscard = { discardCandidate = item },
+                            onRequestArchive = { archiveCandidate = item },
+                            onRequestUnarchive = { viewModel.unarchiveTask(item.id) },
                         )
                     }
                 }
@@ -348,7 +402,7 @@ fun BuildBranchScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -433,6 +487,19 @@ fun BuildBranchScreen(
         )
     }
 
+    archiveCandidate?.let { task ->
+        val displayTitle = task.title.ifBlank { stringResource(R.string.bbranch_home_untitled) }
+        ArchiveTaskDialog(
+            taskTitle = displayTitle,
+            onConfirm = {
+                val id = task.id
+                archiveCandidate = null
+                viewModel.archiveTask(id)
+            },
+            onDismiss = { archiveCandidate = null },
+        )
+    }
+
     if (deleteConfirmationVisible) {
         val task = (state as? BuildBranchUiState.Success)?.view?.task
         if (task != null) {
@@ -475,109 +542,6 @@ fun BuildBranchScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun HomeTaskCard(
-    item: HomeTaskItem,
-    onOpen: () -> Unit,
-    onRequestExport: () -> Unit,
-    onRequestDiscard: () -> Unit,
-) {
-    val displayTitle = item.title.ifBlank { stringResource(R.string.bbranch_home_untitled) }
-    val displayRepository = item.repository.ifBlank { stringResource(R.string.bbranch_home_repository_unset) }
-    val (containerColor, contentColor) = when (item.statusLabel) {
-        TaskStatusLabel.DRAFT -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
-        TaskStatusLabel.PROVISIONED -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-        TaskStatusLabel.SUBMITTED -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-        TaskStatusLabel.COMMITTED -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-        TaskStatusLabel.ABORTED -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
-    }
-
-    Card(
-        onClick = onOpen,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("bbranch_home_item_" + item.id),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("bbranch_home_title_" + item.id),
-                    )
-                    Text(
-                        text = displayRepository,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("bbranch_home_repo_" + item.id),
-                    )
-                }
-                Surface(
-                    color = containerColor,
-                    contentColor = contentColor,
-                    shape = MaterialTheme.shapes.small,
-                ) {
-                    Text(
-                        text = item.statusLabel.displayName,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("bbranch_home_status_" + item.id),
-                    )
-                }
-            }
-            if (item.kind == HomeTaskKind.DRAFT) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    TextButton(
-                        onClick = onRequestExport,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("bbranch_draft_export_" + item.id),
-                    ) {
-                        Text(text = stringResource(R.string.bbranch_export_task))
-                    }
-                    TextButton(
-                        onClick = onRequestDiscard,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("bbranch_draft_discard_" + item.id),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.bbranch_setup_discard),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun LegacyTokenCard(
