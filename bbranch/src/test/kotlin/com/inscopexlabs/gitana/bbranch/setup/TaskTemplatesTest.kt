@@ -15,6 +15,9 @@ import kotlinx.coroutines.runBlocking
  */
 class TaskTemplatesTest {
 
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
     @Test
     fun `the built in templates are the ones the picker offers`() {
         assertEquals(5, TaskTemplates.builtIn.size)
