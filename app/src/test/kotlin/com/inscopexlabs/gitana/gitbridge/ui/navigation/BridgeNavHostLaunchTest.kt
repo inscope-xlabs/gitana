@@ -471,7 +471,11 @@ class BridgeNavHostLaunchTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Open Edit task from TaskScreen
+        // Open Edit task from TaskScreen, once the task has loaded.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bbranch_task_edit")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("bbranch_task_edit").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithTag("bbranch_setup_screen")
