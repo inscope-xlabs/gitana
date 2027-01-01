@@ -1,0 +1,814 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2027-01-01",
+  "thresholds": {
+    "targetLines": 350,
+    "warnLines": 400,
+    "maxNewFileLines": 600,
+    "warnBytes": 25600,
+    "maxNewFileBytes": 40960,
+    "maxViewModelLines": 500,
+    "maxViewModelConstructorParams": 8
+  },
+  "grandfathered": [
+    {
+      "path": "bridge/relay/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/relay/RelayClient.kt",
+      "maxLines": 1601,
+      "maxBytes": 61372,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/v31/audit/Phase6VerificationTest.kt",
+      "maxLines": 1595,
+      "maxBytes": 77015,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/core/application/BridgeService.kt",
+      "maxLines": 1373,
+      "maxBytes": 65025,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/v31/workflow/V31TransitionAdapter.kt",
+      "maxLines": 1370,
+      "maxBytes": 65903,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "modules/rorg/gateway/src/control-plane.mjs",
+      "maxLines": 1144,
+      "maxBytes": 46882,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/core/session/DraftCommandService.kt",
+      "maxLines": 1082,
+      "maxBytes": 42292,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/application/TaskTransitionBoundary.kt",
+      "maxLines": 1081,
+      "maxBytes": 50113,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/install/InstallationOrchestrator.kt",
+      "maxLines": 1057,
+      "maxBytes": 53877,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/setup/TaskSetupViewModelTest.kt",
+      "maxLines": 1030,
+      "maxBytes": 43914,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "modules/rorg/gateway/test/gateway.test.mjs",
+      "maxLines": 1003,
+      "maxBytes": 41813,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/ui/CredentialVaultScreen.kt",
+      "maxLines": 1001,
+      "maxBytes": 43384,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/core/session/CapabilityRegistry.kt",
+      "maxLines": 997,
+      "maxBytes": 38090,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/ui/BuildBranchViewModel.kt",
+      "maxLines": 983,
+      "maxBytes": 40765,
+      "recordedAt": "2027-01-01",
+      "maxConstructorParams": 10
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/application/GuidedSetupTransitionAdapter.kt",
+      "maxLines": 976,
+      "maxBytes": 45942,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "relay/worker/test/navigation.test.ts",
+      "maxLines": 967,
+      "maxBytes": 35205,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/ui/task/TaskScreen.kt",
+      "maxLines": 960,
+      "maxBytes": 40963,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/delivery/patch/PatchAdmissionService.kt",
+      "maxLines": 955,
+      "maxBytes": 42127,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/core/application/OutcomeReconciliationB9Test.kt",
+      "maxLines": 946,
+      "maxBytes": 47959,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/ui/BuildBranchScreen.kt",
+      "maxLines": 936,
+      "maxBytes": 40426,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/install/ui/RorgInstallScreen.kt",
+      "maxLines": 934,
+      "maxBytes": 47653,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/core/application/RequestPipelineB1Test.kt",
+      "maxLines": 920,
+      "maxBytes": 43514,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/delivery/patch/UnifiedDiffParser.kt",
+      "maxLines": 894,
+      "maxBytes": 36215,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/v31/workflow/V31WorkflowService.kt",
+      "maxLines": 882,
+      "maxBytes": 45197,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/provision/CredentialProvisioningService.kt",
+      "maxLines": 880,
+      "maxBytes": 41504,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/core/application/OutcomeReconciler.kt",
+      "maxLines": 870,
+      "maxBytes": 38904,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/install/ui/RorgInstallViewModel.kt",
+      "maxLines": 843,
+      "maxBytes": 37499,
+      "recordedAt": "2027-01-01",
+      "maxConstructorParams": 6
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/setup/TaskPackage.kt",
+      "maxLines": 829,
+      "maxBytes": 36236,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/ui/workspace/WorkspaceComponents.kt",
+      "maxLines": 792,
+      "maxBytes": 30371,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/core/session/SessionService.kt",
+      "maxLines": 790,
+      "maxBytes": 34675,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/relay/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/relay/RelayEnvelopeMapper.kt",
+      "maxLines": 775,
+      "maxBytes": 29213,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/v31/workflow/V31TransitionBoundaryTest.kt",
+      "maxLines": 764,
+      "maxBytes": 37090,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/application/TaskTransitionBoundaryTest.kt",
+      "maxLines": 757,
+      "maxBytes": 31822,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/ui/task/TaskViewModelTest.kt",
+      "maxLines": 755,
+      "maxBytes": 31998,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/auth/TaskAuthorizationService.kt",
+      "maxLines": 748,
+      "maxBytes": 35195,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "relay/worker/src/device-session.ts",
+      "maxLines": 738,
+      "maxBytes": 25374,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/ui/navigation/BridgeNavHost.kt",
+      "maxLines": 736,
+      "maxBytes": 36240,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/access/client/RorgDataPlaneClient.kt",
+      "maxLines": 725,
+      "maxBytes": 31490,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/domain/TransitionRules.kt",
+      "maxLines": 723,
+      "maxBytes": 30685,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/core/application/DuplicateDetectionB8Test.kt",
+      "maxLines": 716,
+      "maxBytes": 35893,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/test/kotlin/com/inscopexlabs/gitana/rorg/install/InstallationOrchestratorTest.kt",
+      "maxLines": 712,
+      "maxBytes": 33325,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/v31/ui/V31OperatorScreen.kt",
+      "maxLines": 706,
+      "maxBytes": 30148,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/data/migration/LegacyStorageMigratorTest.kt",
+      "maxLines": 705,
+      "maxBytes": 33867,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/di/BridgeGraph.kt",
+      "maxLines": 703,
+      "maxBytes": 33670,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/di/DraftCommandServiceCompositionTest.kt",
+      "maxLines": 681,
+      "maxBytes": 33269,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/application/InMemoryTaskTransitionBoundary.kt",
+      "maxLines": 666,
+      "maxBytes": 34331,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/core/session/RelayNavigationAdapter.kt",
+      "maxLines": 666,
+      "maxBytes": 30085,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/ui/BuildBranchViewModelTest.kt",
+      "maxLines": 664,
+      "maxBytes": 27168,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/github/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/github/OperationContractTest.kt",
+      "maxLines": 663,
+      "maxBytes": 24093,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/v31/freeze/FreezeGate.kt",
+      "maxLines": 653,
+      "maxBytes": 28403,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/di/RelayLocalTransportIsolationTest.kt",
+      "maxLines": 652,
+      "maxBytes": 30780,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/core/application/RequestPipeline.kt",
+      "maxLines": 644,
+      "maxBytes": 29686,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/application/ProvisionedTaskRepository.kt",
+      "maxLines": 640,
+      "maxBytes": 27104,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/core/limits/ResourceLimitsB10Test.kt",
+      "maxLines": 637,
+      "maxBytes": 31643,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/ui/navigation/BridgeNavHostLaunchTest.kt",
+      "maxLines": 636,
+      "maxBytes": 31856,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/core/application/BridgeServiceB0Test.kt",
+      "maxLines": 635,
+      "maxBytes": 25547,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/local/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/local/LocalServer.kt",
+      "maxLines": 616,
+      "maxBytes": 25974,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/di/V31GraphTest.kt",
+      "maxLines": 615,
+      "maxBytes": 28305,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/core/policy/PolicyEngineTest.kt",
+      "maxLines": 608,
+      "maxBytes": 28304,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/v31/delivery/DeliveryTest.kt",
+      "maxLines": 596,
+      "maxBytes": 26807,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/ui/session/SessionFlowScreen.kt",
+      "maxLines": 592,
+      "maxBytes": 24822,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/install/store/GatewayRegistrationStore.kt",
+      "maxLines": 592,
+      "maxBytes": 24250,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/github/BBranchGitHubClient.kt",
+      "maxLines": 582,
+      "maxBytes": 23778,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/github/FakeGitHubPort.kt",
+      "maxLines": 581,
+      "maxBytes": 23464,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "relay/worker/test/registry-lifecycle.test.ts",
+      "maxLines": 574,
+      "maxBytes": 21277,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/setup/GuidedSetupRestartPersistenceTest.kt",
+      "maxLines": 573,
+      "maxBytes": 25692,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/ui/dashboard/DashboardControls.kt",
+      "maxLines": 571,
+      "maxBytes": 24827,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/v31/transfer/TransferExecutor.kt",
+      "maxLines": 570,
+      "maxBytes": 23795,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/v31/delivery/DeliveryGate.kt",
+      "maxLines": 568,
+      "maxBytes": 26292,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/ui/setup/SetupViewModel.kt",
+      "maxLines": 561,
+      "maxBytes": 22435,
+      "recordedAt": "2027-01-01",
+      "maxConstructorParams": 2
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/workflow/OriginalFlowTransitionAdapter.kt",
+      "maxLines": 558,
+      "maxBytes": 24328,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/setup/RepositoryHistoryStore.kt",
+      "maxLines": 555,
+      "maxBytes": 22531,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/workflow/BuildBranchCoordinatorTest.kt",
+      "maxLines": 555,
+      "maxBytes": 24885,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/approval/ApprovalCoordinatorB6Test.kt",
+      "maxLines": 551,
+      "maxBytes": 24578,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/access/model/AgentAccessModels.kt",
+      "maxLines": 546,
+      "maxBytes": 19776,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/provision/ContractProvisionerTest.kt",
+      "maxLines": 544,
+      "maxBytes": 23340,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/data/migration/LegacyTaskAndContractImporter.kt",
+      "maxLines": 537,
+      "maxBytes": 26230,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/v31/yaml/StrictYaml.kt",
+      "maxLines": 536,
+      "maxBytes": 22667,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/workflow/BuildBranchCoordinator.kt",
+      "maxLines": 536,
+      "maxBytes": 24689,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/provision/ContractProvisioner.kt",
+      "maxLines": 535,
+      "maxBytes": 23498,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/test/kotlin/com/inscopexlabs/gitana/rorg/provision/CredentialProvisioningServiceTest.kt",
+      "maxLines": 528,
+      "maxBytes": 23601,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/contract/BuildTaskContract.kt",
+      "maxLines": 525,
+      "maxBytes": 21906,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "relay/worker/test/durable-object-lifecycle.test.ts",
+      "maxLines": 521,
+      "maxBytes": 20516,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/delivery/patch/PatchApplicationService.kt",
+      "maxLines": 516,
+      "maxBytes": 21699,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/test/kotlin/com/inscopexlabs/gitana/rorg/auth/TaskAuthorizationServiceTest.kt",
+      "maxLines": 516,
+      "maxBytes": 23163,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/provision/OperationJournal.kt",
+      "maxLines": 514,
+      "maxBytes": 20799,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/ui/BuildBranchScreenTest.kt",
+      "maxLines": 508,
+      "maxBytes": 23503,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "relay/worker/test/helpers.ts",
+      "maxLines": 505,
+      "maxBytes": 16280,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/repo/CredentialRepository.kt",
+      "maxLines": 504,
+      "maxBytes": 20679,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/data/migration/LegacyArtifactAndOperationImporter.kt",
+      "maxLines": 496,
+      "maxBytes": 23509,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/v31/delivery/DeliveryManager.kt",
+      "maxLines": 490,
+      "maxBytes": 20130,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/di/BuildBranchGraph.kt",
+      "maxLines": 484,
+      "maxBytes": 21899,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/v31/transfer/TransferTest.kt",
+      "maxLines": 483,
+      "maxBytes": 20148,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/storage/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/storage/request/RoomRequestStoreTest.kt",
+      "maxLines": 479,
+      "maxBytes": 18558,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/contract/BuildBranchContract.kt",
+      "maxLines": 476,
+      "maxBytes": 22044,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "modules/rorg/gateway/test/security-phase9.test.mjs",
+      "maxLines": 473,
+      "maxBytes": 18502,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/github/SecureTokenStore.kt",
+      "maxLines": 471,
+      "maxBytes": 19065,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/setup/TaskSetupScreenTest.kt",
+      "maxLines": 470,
+      "maxBytes": 22696,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/data/repository/TrustedRecordProjectionTest.kt",
+      "maxLines": 468,
+      "maxBytes": 21561,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/v31/workflow/V31ConcurrencyAndDurableLockTest.kt",
+      "maxLines": 464,
+      "maxBytes": 22986,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/core/session/DraftCommandServiceHappyPathTest.kt",
+      "maxLines": 462,
+      "maxBytes": 22649,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/ui/dashboard/DashboardViewModelAndScreenTest.kt",
+      "maxLines": 461,
+      "maxBytes": 20223,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/github/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/github/client/GitHubHttpClient.kt",
+      "maxLines": 451,
+      "maxBytes": 18846,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/setup/TaskPackageTest.kt",
+      "maxLines": 449,
+      "maxBytes": 18928,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/data/repository/TrustedRecordEntityProjectionApplier.kt",
+      "maxLines": 447,
+      "maxBytes": 20929,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/install/cloudflare/CloudflareDeploymentClient.kt",
+      "maxLines": 446,
+      "maxBytes": 18729,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/application/recovery/CredentialAwareRecoveryCoordinator.kt",
+      "maxLines": 445,
+      "maxBytes": 19843,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/delivery/patch/PatchIntakeSection.kt",
+      "maxLines": 443,
+      "maxBytes": 18609,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/v31/schema/JsonSchema.kt",
+      "maxLines": 443,
+      "maxBytes": 17011,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/auth/client/GatewayGrantClient.kt",
+      "maxLines": 437,
+      "maxBytes": 18364,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/application/recovery/OperationReconciler.kt",
+      "maxLines": 436,
+      "maxBytes": 20200,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/application/recovery/TaskRecoveryCoordinator.kt",
+      "maxLines": 436,
+      "maxBytes": 22600,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/di/CapabilityRegistryCompositionS2Test.kt",
+      "maxLines": 434,
+      "maxBytes": 23193,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/test/kotlin/com/inscopexlabs/gitana/rorg/repo/CredentialRepositoryTest.kt",
+      "maxLines": 431,
+      "maxBytes": 18661,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "relay/worker/src/broker.ts",
+      "maxLines": 430,
+      "maxBytes": 17931,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/store/CredentialStore.kt",
+      "maxLines": 428,
+      "maxBytes": 17127,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/approval/ApprovalSummary.kt",
+      "maxLines": 425,
+      "maxBytes": 19741,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/application/recovery/TaskRecoveryCoordinatorTest.kt",
+      "maxLines": 425,
+      "maxBytes": 21820,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/core/application/WriteSerializationB7Test.kt",
+      "maxLines": 425,
+      "maxBytes": 20152,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/data/migration/LegacyStorageMigrator.kt",
+      "maxLines": 424,
+      "maxBytes": 20230,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "rorg/src/test/kotlin/com/inscopexlabs/gitana/rorg/install/ui/RorgInstallViewModelTest.kt",
+      "maxLines": 423,
+      "maxBytes": 20237,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/test/kotlin/com/inscopexlabs/gitana/bbranch/ui/task/TaskScreenTest.kt",
+      "maxLines": 417,
+      "maxBytes": 18396,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "task/contract/src/main/kotlin/com/inscopexlabs/gitana/task/contract/messaging/MessageValidator.kt",
+      "maxLines": 417,
+      "maxBytes": 15672,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/ui/setup/ChannelQualificationSection.kt",
+      "maxLines": 416,
+      "maxBytes": 17542,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/data/database/Entities.kt",
+      "maxLines": 416,
+      "maxBytes": 16222,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/ui/credentials/CredentialsScreen.kt",
+      "maxLines": 415,
+      "maxBytes": 19474,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "app/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/ui/session/SessionFlowViewModel.kt",
+      "maxLines": 413,
+      "maxBytes": 16756,
+      "recordedAt": "2027-01-01",
+      "maxConstructorParams": 2
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/setup/TaskSetupScreen.kt",
+      "maxLines": 407,
+      "maxBytes": 18752,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/core/session/NavigationPanelBuilder.kt",
+      "maxLines": 406,
+      "maxBytes": 18247,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/core/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/core/session/DraftCommandServiceConcurrencyTest.kt",
+      "maxLines": 405,
+      "maxBytes": 17625,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bridge/local/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/local/mapping/LocalEnvelopeMapper.kt",
+      "maxLines": 405,
+      "maxBytes": 17465,
+      "recordedAt": "2027-01-01"
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/ui/task/TaskViewModel.kt",
+      "maxLines": 359,
+      "maxBytes": 22684,
+      "recordedAt": "2027-01-01",
+      "maxConstructorParams": 21
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/setup/TaskSetupViewModel.kt",
+      "maxLines": 327,
+      "maxBytes": 19678,
+      "recordedAt": "2027-01-01",
+      "maxConstructorParams": 19
+    }
+  ],
+  "waivers": []
+}

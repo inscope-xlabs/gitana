@@ -217,4 +217,4 @@ Consistent with `docs/Coding Standards.md` and `docs/agent-classes-and-routes.md
 
 ---
 
-*Note on verification:* This policy document records the verified metrics of `TaskSetupViewModel.kt` (1,967 lines, 81,578 bytes, 18 constructor dependencies) and the current plugin/workflow state inspected on 2027-01-01. A full repository-wide baseline scan, Detekt setup, and CI ratchet workflow have not yet been authored or executed.
+*Note on verification:* Phase 0 guardrails are active as of 2027-01-01 via `scripts/check-file-sizes.py`, `config/file-size-baseline.json` (132 grandfathered entries across 789 scanned source files, including `TaskViewModel.kt` at 1,994 lines / 21 constructor params and `TaskSetupViewModel.kt` at 1,957 lines / 19 constructor params), and `.github/workflows/file-size-ratchet.yml`. Detekt plugin wiring in `build.gradle.kts` is deferred until compatibility with Kotlin `2.4.21` / AGP `9.1.1` is confirmed.

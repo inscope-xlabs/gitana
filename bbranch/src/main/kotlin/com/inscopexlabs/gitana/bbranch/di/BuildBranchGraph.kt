@@ -453,6 +453,7 @@ class BuildBranchGraph(
         transitionBoundary = transitionBoundary,
         inputStore = taskInputs,
         handoffAccess = handoffAccess(),
+        credentialRecovery = credentialAwareRecoveryCoordinator,
     )
 
     /** Automatic repository access, or null when the host has no gateway support. */

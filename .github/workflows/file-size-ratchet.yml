@@ -1,0 +1,38 @@
+name: File Size Ratchet
+
+# Dedicated blocking check implementing docs/file-size-and-modularity-policy.md
+# (FSZ-001 through FSZ-005 and FSZ-010). Separate from android-debug-apk.yml so
+# regressions fail immediately rather than being masked by continue-on-error lint.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: file-size-ratchet-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ratchet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run ratchet self-test
+        run: python3 scripts/check-file-sizes.py --self-test
+
+      - name: Enforce source file size baseline
+        run: python3 scripts/check-file-sizes.py
