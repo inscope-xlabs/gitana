@@ -18,7 +18,7 @@
      - *Account* → *D1*: **Edit**
      - *Account* → *Account Settings*: **Read**
 3. **GitHub Fine-Grained Personal Access Token (Private Repos Only)** (`D-RORG-02`, `CR-RORG-004`):
-   - Public repositories are read **anonymously** by default and do **not** require a token (tokens for public repositories are rejected by the verifier).
+   - Public repositories need the gateway read token (section 3.1). It is a Worker Secret, not a per-repository credential.
    - For each private repository, create a **fine-grained** PAT (`github_pat_*`; classic `ghp_*` tokens are rejected):
      - *Repository access*: **Only select repositories** → select **one** private repository.
      - *Permissions*: *Contents*: **Read-only** (leave all write permissions at *No access*; ensure *Issues* are enabled on the repository so the write probe receives an explicit `403` permission refusal instead of `410`).
@@ -57,6 +57,15 @@ Open **Setup → RORG Installation** in Gitana. The `InstallationOrchestrator` r
 
 ---
 
+### 3.1 Gateway GitHub read token (required, ADD-RORG-004)
+
+Set it **before** deploying the new gateway code. The in-app installer does not set it yet, and a code-only redeploy keeps it.
+
+1. In GitHub, create a fine-grained token with **Repository access: Public repositories** (read only) and an expiry date.
+2. In the Cloudflare dashboard open the Worker → **Settings** → **Variables and Secrets**, and add a secret named `RORG_GITHUB_READ_TOKEN`. (Or run `wrangler secret put RORG_GITHUB_READ_TOKEN`.)
+
+Do not grant it private repositories; those use their own per-repository credential.
+
 ## 4. Redeploying an Existing Gateway (Including `pat-verifier.mjs`)
 
 Any gateway deployed **before** 2026-12-29 does not run the updated `pat-verifier.mjs` until redeployed:
@@ -91,7 +100,8 @@ Any gateway deployed **before** 2026-12-29 does not run the updated `pat-verifie
 | `409 ALREADY_REGISTERED` on fresh install | Worker already exists without a matching local registration | Stop; verify you did not target an existing gateway. Delete the orphan Worker/D1 in Cloudflare Dashboard before retrying. |
 | `403 PAT_VALIDATION_FAILED` (`HTTP 410` on `/issues`) | Issues are disabled on the target private repository | Enable **Issues** in the repository's GitHub settings and retry (`GitHubPatReadOnlyVerifier.kt`). |
 | `403 PAT_VALIDATION_FAILED` (lists other private repos) | PAT reaches more than one private repository (`CR-RORG-004`) | Re-scope the fine-grained PAT to **Only select repositories** → the single target private repository. |
-| `429 RATE_LIMITED` on public repository reads | Shared Cloudflare Worker egress IP hit GitHub's anonymous `60 req/hr` limit (`RIR-013`) | Retry shortly. Note that the current verifier rejects PATs for public repos. |
+| `429 RATE_LIMITED` | GitHub token quota or the 60/min per-grant limit | Wait for `Retry-After`. |
+| `503 GATEWAY_TOKEN_UNAVAILABLE` | `RORG_GITHUB_READ_TOKEN` is missing, expired or revoked | Set it again (section 3.1). |
 | `404 NOT_FOUND` right after granting access | Wrong visibility toggle or typo in allowed path (`RIR-030`) | Verify **Private repository** toggle matches GitHub visibility and every path spelling exists at the pinned branch head. |
 | Free-tier limits | Cloudflare Workers free plan allows `10 ms` CPU and `50` subrequests per request (`RIR-008`) | Snapshots are deferred (`501 SNAPSHOT_DEFERRED`). Fetch individual files (`1 MiB` JSON / `5 MiB` raw cap) and paginated directories (`max 100` entries). |
 

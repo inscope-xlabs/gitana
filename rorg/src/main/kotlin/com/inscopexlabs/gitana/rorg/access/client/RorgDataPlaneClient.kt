@@ -39,9 +39,9 @@ import java.util.concurrent.TimeUnit
  *
  * Security invariants:
  * - HTTPS-only origin and link URL validation; redirects disabled.
- * - `GET` only; no mutating HTTP methods exist on this client.
+ * - `GET` only; this client has no mutating methods.
  * - Client-side canonical path validation (blocks `..`, `\`, NUL, `%252e`, leading `/`).
- * - Bounded raw reads (max 5 MiB per `P1.2` §4.3).
+ * - Raw reads capped at 5 MiB (`P1.2` §4.3).
  * - Enforces `X-RORG-Content-Trust: untrusted` whenever present and always stamps
  *   returned models as untrusted.
  * - Redacts grant tokens, link tokens, `/v1/l/<REDACTED>/`, and PATs from all errors.
@@ -206,7 +206,7 @@ open class RorgDataPlaneClient(
             ?: return invalidRequest("Invalid or unsafe file path.")
         return executeLinkFile(
             linkBaseUrl = linkBaseUrl,
-            subPathAndQuery = "/file?path=${encodeQuery(normPath)}&format=json",
+            subPathAndQuery = "/file?path=${encodeQuery(normPath)}&format=json&max_chars=all",
         )
     }
 

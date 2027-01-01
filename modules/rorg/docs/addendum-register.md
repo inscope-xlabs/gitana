@@ -44,6 +44,14 @@ Proposed or approved additions outside the authoritative plan [rorg-v1.md](../ro
 3. All other terms of ADD-RORG-002 item 1 stand: read-only, revocable, pinned to one commit and approved paths, revoked when the task ends, never committed and never in a publicly readable task README.
 4. The usage pages on the task branch describe how to use a link and hold no link.
 
+### ADD-RORG-004: Gateway read token and agent resilience
+
+**Status:** Requested by the owner, 2027-01-01. Approved on merge. Where this differs from the plan or earlier addenda, this governs.
+
+1. Every GitHub call is authenticated. A private grant uses its own credential; all other calls use the Worker Secret `RORG_GITHUB_READ_TOKEN`. Without it those calls fail closed.
+2. The gateway token serves public repositories only. The gateway checks visibility (cached for up to 5 minutes) and answers `NOT_FOUND` for a private repository.
+3. Link reads ignore `Authorization` headers, page large files, offer usage help and readable errors, and tolerate harmless path variants. Scope, pinning, expiry and read-only rules are unchanged.
+
 ## History
 
 | Date | Change |
@@ -52,3 +60,4 @@ Proposed or approved additions outside the authoritative plan [rorg-v1.md](../ro
 | 2026-12-25 | ADD-RORG-001 added and approved. |
 | 2026-12-25 | ADD-RORG-002 added and approved. |
 | 2027-01-01 | ADD-RORG-003 added and approved. |
+| 2027-01-01 | ADD-RORG-004 added. |

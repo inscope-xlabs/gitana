@@ -43,6 +43,7 @@ abstract class SyncRorgGatewayAssetsTask : DefaultTask() {
       "src/gateway.mjs",
       "src/control-plane.mjs",
       "src/data-plane.mjs",
+      "src/data-plane-text.mjs",
       "src/github-adapter.mjs",
       "src/pat-verifier.mjs",
       "src/crypto.mjs",
