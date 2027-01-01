@@ -2,6 +2,9 @@ package com.inscopexlabs.gitana.bbranch.rorg
 
 import com.inscopexlabs.gitana.bbranch.contract.BuildTaskContract
 import com.inscopexlabs.gitana.bbranch.contract.Json
+import com.inscopexlabs.gitana.bbranch.contract.asObject
+import com.inscopexlabs.gitana.bbranch.contract.obj
+import com.inscopexlabs.gitana.bbranch.contract.string
 import com.inscopexlabs.gitana.bbranch.provision.ProvisionedTask
 import java.io.File
 import java.time.Instant
