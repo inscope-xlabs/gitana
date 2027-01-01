@@ -140,7 +140,7 @@ export async function handleDataPlane({
     return errorResponse({ status: 403, code: ERROR_CODES.ROUTE_MISMATCH, message: 'Grant token routeMode does not match endpoint.', requestId });
   }
   if (routeMode === 'link' && grant.ttlSeconds > LIMITS.LINK_TTL_MAX_SECONDS) {
-    return errorResponse({ status: 403, code: ERROR_CODES.GRANT_EXPIRED, message: 'Link grant exceeds 15-minute maximum TTL.', requestId });
+    return errorResponse({ status: 403, code: ERROR_CODES.GRANT_EXPIRED, message: 'Link grant exceeds the maximum TTL.', requestId });
   }
 
   // --- Step 5: status & expiry ---

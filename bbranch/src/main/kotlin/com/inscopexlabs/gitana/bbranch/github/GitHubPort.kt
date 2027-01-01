@@ -222,6 +222,7 @@ data class GitHubRepositoryInfo(
     val name: String,
     val defaultBranch: String,
     val headSha: String,
+    val isPrivate: Boolean = false,
 )
 
 /**

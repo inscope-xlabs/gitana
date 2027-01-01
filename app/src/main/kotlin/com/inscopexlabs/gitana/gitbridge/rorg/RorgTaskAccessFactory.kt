@@ -2,6 +2,9 @@ package com.inscopexlabs.gitana.gitbridge.rorg
 
 import android.content.Context
 import com.inscopexlabs.gitana.bbranch.di.BuildBranchGraph
+import com.inscopexlabs.gitana.bbranch.rorg.BbranchAccessResult
+import com.inscopexlabs.gitana.bbranch.rorg.BbranchRorgConfig
+import com.inscopexlabs.gitana.bbranch.rorg.RepositoryAccessPort
 import com.inscopexlabs.gitana.rorg.access.AgentAccessDeliveryService
 import com.inscopexlabs.gitana.rorg.access.model.AccessDeliveryOutcome
 import com.inscopexlabs.gitana.rorg.auth.TaskAuthorizationService
@@ -17,6 +20,30 @@ import com.inscopexlabs.gitana.rorg.provision.CredentialProvisioningService
 import com.inscopexlabs.gitana.rorg.store.CredentialStore
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+
+/**
+ * The port Build Branch uses to add access to handoffs. The encrypted store is opened on first
+ * use, so building the graph never depends on it.
+ */
+fun createRorgRepositoryAccessPort(context: Context): RepositoryAccessPort {
+    val app = context.applicationContext
+    val delegate by lazy {
+        RorgBackedRepositoryAccessPort(RorgRepositoryAccessClient(GatewayRegistrationStore(app)))
+    }
+    return object : RepositoryAccessPort {
+        override suspend fun authorize(
+            taskId: String,
+            canonicalRepoId: String,
+            baseSha: String,
+            ref: String?,
+            defaultPaths: List<String>,
+            config: BbranchRorgConfig,
+        ): BbranchAccessResult =
+            delegate.authorize(taskId, canonicalRepoId, baseSha, ref, defaultPaths, config)
+
+        override suspend fun revokeForTask(taskId: String) = delegate.revokeForTask(taskId)
+    }
+}
 
 /** Builds [RorgTaskAccess] from the encrypted RORG stores and the Build Branch graph. */
 fun createRorgTaskAccess(context: Context, bbranch: BuildBranchGraph): RorgTaskAccess {

@@ -15,7 +15,7 @@ import com.inscopexlabs.gitana.rorg.auth.model.GrantRouteMode
  * - `grantToken`, `linkToken`, `linkBaseUrl`, and PATs are redacted in `toString()`,
  *   error messages, and [AgentHandoffInstructions.safeAuditSummary].
  * - `RORG-PASTE` bundles never contain tokens or URLs.
- * - `RORG-LINK` handoffs enforce `D-RORG-12` (<= 900 s TTL, chat-only, never public README,
+ * - `RORG-LINK` handoffs enforce `D-RORG-12` (<= 86_400 s TTL, chat-only, never public README,
  *   revoke on task end).
  */
 
@@ -74,7 +74,7 @@ enum class AccessRoute(val wireValue: String) {
     /** `/v1/repo/...` with `Authorization: Bearer <grant_token>` header. */
     RORG_DIRECT("direct"),
 
-    /** `/v1/l/{link_token}/...` HTTPS GET link (`D-RORG-12`, max 15 min, chat-only). */
+    /** `/v1/l/{link_token}/...` HTTPS GET link (`D-RORG-12`, max 24 h, chat-only). */
     RORG_LINK("link"),
 
     /** File-based text/attachment bundle prepared by Gitana (no token sent to agent). */
@@ -410,7 +410,7 @@ sealed class AgentHandoffInstructions {
 
     /**
      * Class B (`RORG-LINK`) handoff enforcing `D-RORG-12` / `ADD-RORG-002`:
-     * max 15-minute (900 s) TTL, chat-only delivery, never placed in a public README,
+     * max 24-hour TTL (ADD-RORG-003), chat-only delivery, never placed in a public README,
      * and revoked immediately at task end.
      */
     class LinkHandoff(

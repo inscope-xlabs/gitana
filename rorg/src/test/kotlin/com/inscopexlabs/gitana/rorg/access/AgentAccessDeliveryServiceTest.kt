@@ -25,7 +25,7 @@ import org.junit.Test
  * Tests for [AgentAccessDeliveryService] (`P8.3`, `P8.4`):
  * - Class C `RORG-PASTE` token-free bundling, untrusted framing, `allowedPaths`, byte caps,
  *   binary rejection, and grant-token leak refusal.
- * - Class B `RORG-LINK` `D-RORG-12` enforcement (<= 900 s TTL, chat-only, never public README,
+ * - Class B `RORG-LINK` `D-RORG-12` enforcement (<= 86_400 s TTL, chat-only, never public README,
  *   revoke on task end).
  * - Deferred snapshot signalling (`SNAPSHOT_DEFERRED`).
  * - Redacted `toString()` and `safeAuditSummary()`.
@@ -270,7 +270,7 @@ class AgentAccessDeliveryServiceTest {
     fun `enforces D-RORG-12 on RORG-LINK handoff and redacts secrets in handoff summaries`() {
         val service = AgentAccessDeliveryService()
 
-        val tooLong = service.buildLinkHandoff(linkGrant(), ttlSeconds = 901) as AccessDeliveryOutcome.Failed
+        val tooLong = service.buildLinkHandoff(linkGrant(), ttlSeconds = 86_401) as AccessDeliveryOutcome.Failed
         assertEquals(DataPlaneErrorKind.INVALID_REQUEST, tooLong.error.kind)
 
         val publicReadme = service.buildLinkHandoff(linkGrant(), ttlSeconds = 900, forPublicReadme = true) as AccessDeliveryOutcome.Failed

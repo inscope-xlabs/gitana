@@ -45,7 +45,7 @@ enum class GrantRouteMode(val wireValue: String) {
     companion object {
         const val DIRECT_MAX_TTL_SECONDS = 86_400
         const val DIRECT_DEFAULT_TTL_SECONDS = 3_600
-        const val LINK_MAX_TTL_SECONDS = 900
+        const val LINK_MAX_TTL_SECONDS = 86_400
         const val LINK_DEFAULT_TTL_SECONDS = 900
 
         fun fromWire(raw: String): GrantRouteMode? =

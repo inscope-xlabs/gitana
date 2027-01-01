@@ -394,7 +394,7 @@ describe('RORG Gateway Core v1 — grants, data plane, and security invariants',
     assert.equal(withWrite.status, 400);
     assert.equal((await withWrite.json()).error.code, 'WRITE_NOT_PERMITTED');
 
-    // Reject Class B link TTL > 900 s (D-RORG-12)
+    // Reject Class B link TTL > 24 h (D-RORG-12, ADD-RORG-003)
     const longLink = await h.signedAdmin('POST', '/v1/admin/grants', {
       taskId: 'task_1',
       repository: { provider: 'github', owner: 'inscopexlabs', repo: 'gitana' },
@@ -403,7 +403,7 @@ describe('RORG Gateway Core v1 — grants, data plane, and security invariants',
       baseSha: BASE_SHA,
       allowedPaths: ['src'],
       routeMode: 'link',
-      ttlSeconds: 901,
+      ttlSeconds: 86_401,
     });
     assert.equal(longLink.status, 400);
 
@@ -847,7 +847,7 @@ describe('RORG Gateway Core v1 — Phase 6 task-scoped authorization', () => {
       baseSha: BASE_SHA,
       allowedPaths: ['README.md'],
       routeMode: 'link',
-      ttlSeconds: 901,
+      ttlSeconds: 86_401,
     });
     assert.equal(badLinkTtl.status, 400);
 

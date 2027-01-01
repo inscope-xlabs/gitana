@@ -423,5 +423,12 @@
     <string name="bbranch_export_share">Share</string>
     <string name="bbranch_export_notice_copied">Task package copied to the clipboard.</string>
     <string name="bbranch_export_notice_shared">Task package shared.</string>
+    <string name="bbranch_task_access_switch">Repository access in handoff (read only)</string>
+    <string name="bbranch_task_access_on">On. A link that ends with the task is added when you copy or share.</string>
+    <string name="bbranch_task_access_off">Off. The handoff carries no repository link.</string>
+    <string name="bbranch_task_access_added">Link added. It ends %1$s.</string>
+    <string name="bbranch_task_access_shortened">Link added for 15 minutes only, ending %1$s. Redeploy the gateway to match the task length.</string>
+    <string name="bbranch_task_access_time_over">No link added: the time limit of this task has passed.</string>
+    <string name="bbranch_task_access_unavailable">No link added: %1$s</string>
 </resources>
 

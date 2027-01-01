@@ -53,6 +53,7 @@ class ContractProvisioner(
         files[taskDirectory + "/task.json"] = TaskFileRenderer.renderTaskJson(contract)
         files[taskDirectory + "/TASK.md"] = TaskFileRenderer.renderTaskMarkdown(contract)
         files[taskDirectory + "/" + TaskFileRenderer.AGENTS_FILE_NAME] = TaskFileRenderer.renderAgentsMarkdown()
+        TaskFileRenderer.renderAccessPages().forEach { (path, content) -> files[taskDirectory + "/" + path] = content }
         contract.inputs.forEach { input ->
             val content = inputs[input.path] ?: return@forEach
             files[taskDirectory + "/inputs/" + input.path] = content
@@ -129,6 +130,7 @@ class ContractProvisioner(
         files[taskDirectory + "/task.json"] = TaskFileRenderer.renderTaskJson(contract)
         files[taskDirectory + "/TASK.md"] = TaskFileRenderer.renderTaskMarkdown(contract)
         files[taskDirectory + "/" + TaskFileRenderer.AGENTS_FILE_NAME] = TaskFileRenderer.renderAgentsMarkdown()
+        TaskFileRenderer.renderAccessPages().forEach { (path, content) -> files[taskDirectory + "/" + path] = content }
         contract.inputs.forEach { input ->
             val targetPath = taskDirectory + "/inputs/" + input.path
             val content = inputs[input.path]

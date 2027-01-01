@@ -35,6 +35,22 @@ object TaskFileRenderer {
     }
 
     /**
+     * The usage pages of read-only repository access, by their path below the task folder.
+     * They hold no task value and never the link.
+     */
+    fun renderAccessPages(): Map<String, String> = linkedMapOf(
+        "rorg/README.md" to resourceText("bbranch-task-rorg-readme.md"),
+        "rorg/requests.md" to resourceText("bbranch-task-rorg-requests.md"),
+        "rorg/errors.md" to resourceText("bbranch-task-rorg-errors.md"),
+    )
+
+    private fun resourceText(name: String): String {
+        val stream = TaskFileRenderer::class.java.classLoader?.getResourceAsStream(name)
+        checkNotNull(stream) { "The task page $name is missing from the module resources." }
+        return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
+
+    /**
      * The copy of the contract that is written on the branch.
      *
      * The copy is the canonical document, so that the digest of the copy is the digest of

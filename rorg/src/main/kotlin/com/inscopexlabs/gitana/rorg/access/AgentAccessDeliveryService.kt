@@ -28,7 +28,7 @@ import java.security.MessageDigest
  * - Class C (`RORG-PASTE`): Gitana fetches authorized text files with a `RORG-DIRECT`
  *   grant (never sent to the agent), enforces byte caps, frames content as untrusted,
  *   and refuses snapshots (`SNAPSHOT_DEFERRED`).
- * - Class B (`RORG-LINK`): enforces `D-RORG-12` (<= 900 s TTL, chat-only, never in a
+ * - Class B (`RORG-LINK`): enforces `D-RORG-12` (<= 86_400 s TTL, chat-only, never in a
  *   public README, revoke on task end).
  * - Snapshots (`P8.3`): always returns `Unsupported(SNAPSHOT_DEFERRED)` (`D-RORG-03` B).
  * - Zero PAT/token leakage into `RORG-PASTE` bundles, errors, or audit summaries.
@@ -248,7 +248,7 @@ class AgentAccessDeliveryService(
 
     /**
      * Build a Class B (`RORG-LINK`) handoff enforcing the `D-RORG-12` / `ADD-RORG-002`
-     * constraints: max 15-minute (900 s) TTL, chat-only delivery, never placed in a
+     * constraints: max 24-hour TTL (ADD-RORG-003), chat-only delivery, never placed in a
      * public task README, and revoked at task end.
      */
     fun buildLinkHandoff(

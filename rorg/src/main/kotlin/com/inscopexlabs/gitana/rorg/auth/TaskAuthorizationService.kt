@@ -35,7 +35,7 @@ import java.nio.charset.StandardCharsets
  * - Explicit or unambiguous inherited credential selection (`P1.3` §5.3); public
  *   repositories use anonymous `mode = "none"`.
  * - Strict `baseSha` (40-hex lowercase), canonical `allowedPaths`, and `routeMode` TTL
- *   limits (`<= 900 s` for `link`, `<= 86_400 s` for `direct`, `D-RORG-12`).
+ *   limits (`<= 86_400 s` for `link`, `<= 86_400 s` for `direct`, `D-RORG-12`).
  * - Complete grant lifecycle (validate, suspend, resume, revoke, bulk task lifecycle,
  *   offline `revocationPendingSync` retry, and zero-secret metadata persistence).
  * - Transient control-key reads always zeroed in `finally`.
