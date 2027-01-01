@@ -235,6 +235,7 @@ class FileTemplateStore(
             name = root.string("name").orEmpty(),
             title = root.string("title").orEmpty(),
             objective = root.string("objective").orEmpty(),
+            description = root.string("description").orEmpty(),
             deliverables = root.array("deliverables")?.mapNotNull { item ->
                 val deliverable = item.asObject() ?: return@mapNotNull null
                 DraftDeliverable(
@@ -248,6 +249,26 @@ class FileTemplateStore(
                 )
             }.orEmpty(),
             successCriteria = root.array("success_criteria")?.mapNotNull { it.asString() }.orEmpty(),
+            inputs = root.array("inputs")?.mapNotNull { item ->
+                val input = item.asObject() ?: return@mapNotNull null
+                val path = input.string("path").orEmpty()
+                if (path.isBlank()) return@mapNotNull null
+                DraftInput(
+                    id = input.string("id")?.takeIf { it.isNotEmpty() } ?: path,
+                    path = path,
+                    content = input.string("content").orEmpty(),
+                    digest = input.string("digest")?.takeIf { it.isNotEmpty() },
+                )
+            }.orEmpty(),
+            approvedWritePaths = root.array("approved_write_paths")
+                ?.mapNotNull { it.asString()?.takeIf { s -> s.isNotBlank() } }
+                .orEmpty(),
+            deniedPaths = root.array("denied_paths")
+                ?.mapNotNull { it.asString()?.takeIf { s -> s.isNotBlank() } }
+                .orEmpty(),
+            deliveryTransport = root.string("delivery_transport")
+                ?.takeIf { it.isNotBlank() }
+                ?: "unified_diff_v1",
             builtIn = false,
         )
     }.getOrNull()
@@ -257,6 +278,7 @@ class FileTemplateStore(
         "name" to template.name.toJson(),
         "title" to template.title.toJson(),
         "objective" to template.objective.toJson(),
+        "description" to template.description.toJson(),
         "deliverables" to jsonArray(
             template.deliverables.map { deliverable ->
                 jsonObject(
@@ -271,6 +293,19 @@ class FileTemplateStore(
             },
         ),
         "success_criteria" to template.successCriteria.toJson(),
+        "inputs" to jsonArray(
+            template.inputs.map { input ->
+                jsonObject(
+                    "id" to input.id.toJson(),
+                    "path" to input.path.toJson(),
+                    "content" to input.content.toJson(),
+                    "digest" to (input.digest ?: "").toJson(),
+                )
+            },
+        ),
+        "approved_write_paths" to template.approvedWritePaths.toJson(),
+        "denied_paths" to template.deniedPaths.toJson(),
+        "delivery_transport" to template.deliveryTransport.toJson(),
     )
 
     private fun templateDirectory(): File = File(rootDirectory, "templates")
