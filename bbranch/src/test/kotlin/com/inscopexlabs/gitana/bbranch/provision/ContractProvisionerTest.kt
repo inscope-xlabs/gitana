@@ -343,7 +343,7 @@ class ContractProvisionerTest {
         val resumedTask = secondRun.provision(contract)
 
         assertEquals(1, provider.calls.count { it == "createBranch" })
-        assertEquals(4, provider.calls.count { it == "writeFile" })
+        assertEquals(7, provider.calls.count { it == "writeFile" })
         assertTrue(resumedTask.branchHeadSha != intermediateHead)
         assertTrue(provider.files.containsKey("bbranch/task-abc123|.bbranch/tasks/task-abc123/TASK.md"))
         assertTrue(resumedJournal.isDone("provision-task-abc123-branch"))
@@ -375,7 +375,7 @@ class ContractProvisionerTest {
 
         assertEquals("bbranch/task-abc123", task.branch)
         assertEquals(1, provider.calls.count { it == "createBranch" })
-        assertEquals(4, provider.calls.count { it == "writeFile" })
+        assertEquals(7, provider.calls.count { it == "writeFile" })
     }
 
     @Test
