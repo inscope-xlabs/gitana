@@ -2,8 +2,12 @@ package com.inscopexlabs.gitana.bbranch.setup
 
 import com.inscopexlabs.gitana.bbranch.contract.ContractValidator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import kotlinx.coroutines.runBlocking
 
 /**
  * Standard 2, Stage 5: the templates of the wizard are covered, so that a template always
@@ -74,5 +78,49 @@ class TaskTemplatesTest {
         assertTrue(template != null)
         assertTrue(template!!.deliverables.isEmpty())
         assertTrue(template.successCriteria.isEmpty())
+    }
+
+    @Test
+    fun `FileTemplateStore round trips service type fields`() = runBlocking {
+        val store = FileTemplateStore(temporaryFolder.root)
+        val original = TaskTemplate(
+            id = "service-upgrade",
+            name = "Service task upgrade",
+            title = "Advance one register item",
+            objective = "Execute the next plan item and update the register.",
+            description = "One item only; unified diff delivery; keep required deliverables.",
+            deliverables = listOf(
+                DraftDeliverable(
+                    path = "service-tasks/runs/service-task-upgrade/register.md",
+                    required = true,
+                    description = "Progress register",
+                    mediaType = "text/markdown",
+                    encoding = "utf-8",
+                ),
+            ),
+            successCriteria = listOf("The selected item is advanced.", "A run report is present."),
+            inputs = listOf(
+                DraftInput(id = "run-config", path = "run-config.md", content = "series: service-task-upgrade"),
+            ),
+            approvedWritePaths = listOf("service-tasks/runs/service-task-upgrade/", "bbranch/src/"),
+            deniedPaths = listOf(".git/", ".bbranch/"),
+            deliveryTransport = "unified_diff_v1",
+            builtIn = false,
+        )
+
+        store.save(original)
+        val listed = store.list()
+        assertEquals(1, listed.size)
+        val loaded = listed.single()
+
+        assertEquals(original.id, loaded.id)
+        assertEquals(original.description, loaded.description)
+        assertEquals(original.successCriteria, loaded.successCriteria)
+        assertEquals(1, loaded.inputs.size)
+        assertEquals("run-config.md", loaded.inputs[0].path)
+        assertEquals(original.approvedWritePaths, loaded.approvedWritePaths)
+        assertEquals(original.deniedPaths, loaded.deniedPaths)
+        assertEquals("unified_diff_v1", loaded.deliveryTransport)
+        assertFalse(loaded.builtIn)
     }
 }

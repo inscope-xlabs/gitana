@@ -209,8 +209,13 @@ data class DraftSummary(
  * @property name the name the operator sees.
  * @property title the title the template suggests.
  * @property objective the objective the template suggests.
+ * @property description the guided description the template suggests (requirements, constraints, context).
  * @property deliverables the files the template declares.
  * @property successCriteria the checklist the template suggests.
+ * @property inputs the small input files the template declares (paths and optional placeholder content).
+ * @property approvedWritePaths the approved write paths the template pre-fills.
+ * @property deniedPaths the denied paths the template pre-fills.
+ * @property deliveryTransport the only delivery transport the template allows; service types use unified_diff_v1.
  * @property builtIn true when the template ships with Gitana.
  */
 data class TaskTemplate(
@@ -218,7 +223,12 @@ data class TaskTemplate(
     val name: String,
     val title: String,
     val objective: String,
+    val description: String = "",
     val deliverables: List<DraftDeliverable>,
     val successCriteria: List<String>,
+    val inputs: List<DraftInput> = emptyList(),
+    val approvedWritePaths: List<String> = emptyList(),
+    val deniedPaths: List<String> = emptyList(),
+    val deliveryTransport: String = "unified_diff_v1",
     val builtIn: Boolean = true,
 )
