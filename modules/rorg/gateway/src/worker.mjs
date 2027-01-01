@@ -6,6 +6,8 @@
  *   - RORG_KEK_V1                   : 256-bit base64url AES-256-GCM Key Encryption Key
  *   - RORG_BOOTSTRAP_TOKEN_HASH     : lowercase hex SHA-256 of one-time bootstrap token
  *   - RORG_EXPECTED_CF_ACCOUNT_HASH : lowercase hex SHA-256 of owner's CF account ID
+ *   - RORG_GITHUB_READ_TOKEN        : fine-grained PAT, public repositories, read-only;
+ *                                     used for every GitHub call without a grant PAT
  *
  * Required D1 binding (free tier, strongly consistent):
  *   - RORG_DB                       : D1 database initialized with `migrations/0001_init.sql`
@@ -14,9 +16,20 @@
 import { createD1Store } from './adapters/cloudflare-d1-store.mjs';
 import { base64UrlToBytes } from './crypto.mjs';
 import { createRorgGateway } from './gateway.mjs';
+import { createGitHubReadOnlyAdapter } from './github-adapter.mjs';
 import { createGitHubPatVerifier } from './pat-verifier.mjs';
 import { errorResponse } from './response.mjs';
 import { ERROR_CODES } from './types.mjs';
+
+// One adapter per isolate, so the public-repository check is cached across requests.
+let cached = null;
+
+function providerFor(gatewayToken) {
+  if (!cached || cached.gatewayToken !== gatewayToken) {
+    cached = { gatewayToken, provider: createGitHubReadOnlyAdapter({ gatewayToken, requireToken: true }) };
+  }
+  return cached.provider;
+}
 
 export default {
   async fetch(request, env) {
@@ -44,6 +57,7 @@ export default {
         bootstrapTokenHash,
         expectedAccountHash,
       },
+      provider: providerFor(env.RORG_GITHUB_READ_TOKEN?.trim() || null),
       patTransferVerifier: createGitHubPatVerifier(),
     });
 

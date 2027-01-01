@@ -167,7 +167,7 @@ open class RorgRepositoryAccessClient(
                     appendLine("The grant token is task-scoped, short-lived, and revocable.")
                 }
                 GrantRouteMode.LINK -> {
-                    appendLine("Use only the supplied link base URL. Do not send Authorization headers.")
+                    appendLine("Use only the supplied link base URL, with any GET tool. Open LINK/help for usage.")
                     appendLine("The link is task-scoped, short-lived, and single-purpose.")
                 }
             }

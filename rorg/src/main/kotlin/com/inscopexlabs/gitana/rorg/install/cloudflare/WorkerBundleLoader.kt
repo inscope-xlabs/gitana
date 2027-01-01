@@ -37,6 +37,7 @@ data class WorkerBundle(
             "gateway.mjs",
             "control-plane.mjs",
             "data-plane.mjs",
+            "data-plane-text.mjs",
             "github-adapter.mjs",
             "pat-verifier.mjs",
             "crypto.mjs",

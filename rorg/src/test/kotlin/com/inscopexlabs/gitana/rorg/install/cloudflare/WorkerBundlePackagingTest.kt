@@ -27,7 +27,7 @@ class WorkerBundlePackagingTest {
     @Test
     fun `packaged module list includes all production modules and excludes test or memory store`() {
         val gatewayRoot = resolveGatewayRoot()
-        assertEquals(11, WorkerBundle.MODULE_RELATIVE_PATHS.size)
+        assertEquals(12, WorkerBundle.MODULE_RELATIVE_PATHS.size)
         for (rel in WorkerBundle.MODULE_RELATIVE_PATHS) {
             assertFalse("memory-store.mjs must never be packaged", rel.contains("memory-store"))
             assertFalse("test files must never be packaged", rel.contains("test/"))

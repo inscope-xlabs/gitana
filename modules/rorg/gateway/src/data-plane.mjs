@@ -27,6 +27,7 @@ import {
   redactLinkTokenInPath,
 } from './validation.mjs';
 import { ProviderError } from './github-adapter.mjs';
+import { clampInt, pageText, tidyPath, usageText } from './data-plane-text.mjs';
 
 const MUTATING_OVERRIDE_HEADER = 'X-HTTP-Method-Override';
 
@@ -96,14 +97,8 @@ export async function handleDataPlane({
     }
     rawToken = authHeader.slice('Bearer '.length).trim();
   } else {
-    if (request.headers.get('Authorization')) {
-      return errorResponse({
-        status: 401,
-        code: ERROR_CODES.GRANT_INVALID,
-        message: 'Do not send Authorization headers on RORG-LINK URLs.',
-        requestId,
-      });
-    }
+    // Fetch tools may add their own headers. The link token is the only
+    // credential on this plane; an Authorization header is ignored.
     rawToken = linkToken?.trim() ?? '';
   }
 
@@ -212,21 +207,140 @@ export async function handleDataPlane({
 
   const repo = parseCanonicalRepo(grant.canonicalRepoId);
 
+  // Base that agents can open as-is. Link URLs go only to the holder of the link.
+  const base = routeMode === 'link' ? `${url.origin}/v1/l/${rawToken}` : `${url.origin}/v1/repo`;
+  const urlFor = (endpoint, params = {}) => {
+    const query = Object.entries(params)
+      .filter(([, v]) => v !== undefined && v !== null && v !== '')
+      .map(([k, v]) => `${k}=${encodeURIComponent(v).replace(/%2F/g, '/')}`)
+      .join('&');
+    return `${base}/${endpoint}${query ? `?${query}` : ''}`;
+  };
+  // Some fetch tools hide the body of a non-2xx response. `soft_errors=1`
+  // returns the same error envelope with HTTP 200 so the agent can read it.
+  const softErrors = url.searchParams.get('soft_errors') === '1';
+  const carried = softErrors ? { soft_errors: '1' } : {};
+  const fail = ({ status, code, message, retryable = false, hint, extraHeaders }) =>
+    errorResponse({
+      status: softErrors ? 200 : status,
+      code,
+      message,
+      requestId,
+      retryable,
+      details: { httpStatus: status, ...(hint ? { hint } : {}) },
+      extraHeaders,
+    });
+  const scope = {
+    taskId: grant.taskId,
+    grantId: grant.grantId,
+    credentialId: grant.credentialId,
+    canonicalRepoId: grant.canonicalRepoId,
+    baseSha: grant.baseSha,
+  };
+
+  async function serveTree(dirPath) {
+    if (!isDirNavigable(dirPath, grant.allowedPaths)) {
+      await audit({ ...scope, eventType: 'data.tree.denied', outcome: 'deny', httpStatus: 403, path: dirPath, errorCode: ERROR_CODES.PATH_FORBIDDEN });
+      return fail({ status: 403, code: ERROR_CODES.PATH_FORBIDDEN, message: 'Requested directory is outside grant allowedPaths.', hint: `Readable paths: ${grant.allowedPaths.join(', ')}` });
+    }
+
+    const rawEntries = await provider.listDirectory(repo, dirPath, grant.baseSha, { pat });
+    // Filter entries strictly so sibling names outside allowedPaths are never leaked (P1.2 §4.4).
+    const permitted = rawEntries.filter((e) =>
+      isPathAllowed(e.path, grant.allowedPaths) ||
+      (e.type === 'dir' && isDirNavigable(e.path, grant.allowedPaths)),
+    );
+
+    const defaultLimit = routeMode === 'link' ? LIMITS.TREE_MAX_LIMIT : LIMITS.TREE_DEFAULT_LIMIT;
+    const limit = clampInt(url.searchParams.get('limit'), defaultLimit, 1, LIMITS.TREE_MAX_LIMIT);
+    const offset = clampInt(url.searchParams.get('cursor'), 0, 0, Number.MAX_SAFE_INTEGER);
+    const slice = permitted.slice(offset, offset + limit);
+    const nextCursor = offset + slice.length < permitted.length ? String(offset + slice.length) : null;
+
+    await audit({ ...scope, eventType: 'data.tree.read', outcome: 'allow', httpStatus: 200, path: dirPath });
+    return jsonResponse(
+      {
+        canonicalRepoId: grant.canonicalRepoId,
+        baseSha: grant.baseSha,
+        type: 'directory',
+        path: dirPath,
+        entries: slice,
+        nextCursor,
+        truncated: nextCursor !== null,
+        next: nextCursor === null ? null : urlFor('tree', { path: dirPath, cursor: nextCursor, limit, ...carried }),
+        contentTrust: 'untrusted',
+      },
+      { requestId, untrustedContent: true },
+    ).response;
+  }
+
+  async function serveFile(filePath) {
+    const format = url.searchParams.get('format') ?? 'json';
+    if (!['json', 'raw', 'text'].includes(format)) {
+      return fail({ status: 400, code: ERROR_CODES.INVALID_REQUEST, message: 'format must be "json", "text" or "raw".' });
+    }
+
+    if (format === 'raw') {
+      const streamed = await provider.getFileRawStream(repo, filePath, grant.baseSha, { pat });
+      await audit({ ...scope, eventType: 'data.file.read', outcome: 'allow', httpStatus: 200, path: filePath });
+      return bytesResponse(method, requestId, grant.baseSha, streamed.blobSha, streamed.body, streamed.sizeBytes);
+    }
+
+    // Link reads are paged by default; direct reads only when asked.
+    const maxParam = url.searchParams.get('max_chars');
+    const paged = maxParam !== 'all' && (routeMode === 'link' || format === 'text'
+      || ['max_chars', 'offset', 'start_line'].some((p) => url.searchParams.has(p)));
+    const fileJson = await provider.getFileJson(repo, filePath, grant.baseSha, {
+      pat,
+      maxBytes: paged ? LIMITS.MAX_FILE_RAW_BYTES : LIMITS.MAX_FILE_JSON_BYTES,
+    });
+    await audit({ ...scope, eventType: 'data.file.read', outcome: 'allow', httpStatus: 200, path: filePath });
+    if (fileJson.binary) {
+      return bytesResponse(method, requestId, grant.baseSha, fileJson.blobSha, fileJson.bytes, fileJson.bytes.byteLength);
+    }
+    if (!paged) return jsonResponse(fileJson, { requestId, untrustedContent: true }).response;
+
+    const maxChars = clampInt(maxParam, LIMITS.PAGE_DEFAULT_CHARS, LIMITS.PAGE_MIN_CHARS, LIMITS.PAGE_MAX_CHARS);
+    const page = pageText(fileJson.content, {
+      maxChars,
+      offset: url.searchParams.get('offset'),
+      startLine: url.searchParams.get('start_line'),
+    });
+    const next = page.nextOffset === null ? null : urlFor('file', {
+      path: filePath,
+      offset: page.nextOffset,
+      max_chars: maxParam === null ? null : maxChars,
+      format: format === 'json' ? null : format,
+      ...carried,
+    });
+
+    if (format === 'text') {
+      const headers = baseSecurityHeaders(requestId, { untrustedContent: true });
+      headers.set('Content-Type', 'text/plain; charset=utf-8');
+      const banner = `[RORG ${filePath} | lines ${page.startLine}-${page.endLine} of ${page.totalLines} | ${next ? `NEXT: ${next}` : 'END OF FILE'}]`;
+      return new Response(`${banner}\n${page.content}`, { status: 200, headers });
+    }
+    return jsonResponse({ ...fileJson, ...page, truncated: next !== null, next }, { requestId, untrustedContent: true }).response;
+  }
+
   try {
     // /snapshot -> ALWAYS 501 SNAPSHOT_DEFERRED (D-RORG-03 B, ADD-RORG-002)
     if (subPath === '/snapshot') {
-      await audit({ eventType: 'data.snapshot_deferred', outcome: 'deny', httpStatus: 501, taskId: grant.taskId, grantId: grant.grantId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha, errorCode: ERROR_CODES.SNAPSHOT_DEFERRED });
-      return errorResponse({
-        status: 501,
-        code: ERROR_CODES.SNAPSHOT_DEFERRED,
-        message: 'Repository snapshots are deferred in RORG v1 (D-RORG-03). Use /file or /tree.',
-        requestId,
-      });
+      await audit({ ...scope, eventType: 'data.snapshot_deferred', outcome: 'deny', httpStatus: 501, errorCode: ERROR_CODES.SNAPSHOT_DEFERRED });
+      return maybeHead(method, fail({ status: 501, code: ERROR_CODES.SNAPSHOT_DEFERRED, message: 'Repository snapshots are deferred in RORG v1 (D-RORG-03). Use /file or /tree.' }));
+    }
+
+    // Usage page: the link itself, or /help
+    if (subPath === '/' || subPath === '/help') {
+      await audit({ ...scope, eventType: 'data.help.read', outcome: 'allow', httpStatus: 200 });
+      const headers = baseSecurityHeaders(requestId);
+      headers.set('Content-Type', 'text/plain; charset=utf-8');
+      return maybeHead(method, new Response(usageText({ grant, routeMode, urlFor }), { status: 200, headers }));
     }
 
     // /info
     if (subPath === '/info') {
-      await audit({ eventType: 'data.info.read', outcome: 'allow', httpStatus: 200, taskId: grant.taskId, grantId: grant.grantId, credentialId: grant.credentialId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha });
+      await audit({ ...scope, eventType: 'data.info.read', outcome: 'allow', httpStatus: 200 });
       return maybeHead(
         method,
         jsonResponse(
@@ -238,6 +352,7 @@ export async function handleDataPlane({
             permissions: grant.permissions,
             expiresAt: grant.expiresAt,
             routeMode: grant.routeMode,
+            help: urlFor('help'),
             contentTrust: 'untrusted',
           },
           { requestId, untrustedContent: true },
@@ -248,7 +363,7 @@ export async function handleDataPlane({
     // /branches (direct plane only per P1.2 §3.5)
     if (subPath === '/branches' && routeMode === 'direct') {
       const data = await provider.listBranches(repo, { pat });
-      await audit({ eventType: 'data.branches.read', outcome: 'allow', httpStatus: 200, taskId: grant.taskId, grantId: grant.grantId, credentialId: grant.credentialId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha });
+      await audit({ ...scope, eventType: 'data.branches.read', outcome: 'allow', httpStatus: 200 });
       return maybeHead(
         method,
         jsonResponse(
@@ -263,14 +378,14 @@ export async function handleDataPlane({
     if (commitMatch && routeMode === 'direct') {
       const requestedSha = commitMatch[1];
       if (!isValidCommitSha(requestedSha)) {
-        return errorResponse({ status: 400, code: ERROR_CODES.INVALID_REQUEST, message: 'Commit SHA must be 40-char lowercase hex.', requestId });
+        return fail({ status: 400, code: ERROR_CODES.INVALID_REQUEST, message: 'Commit SHA must be 40-char lowercase hex.' });
       }
       if (!constantTimeEqual(requestedSha, grant.baseSha)) {
-        await audit({ eventType: 'data.sha_mismatch', outcome: 'deny', httpStatus: 403, taskId: grant.taskId, grantId: grant.grantId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha, errorCode: ERROR_CODES.SHA_MISMATCH });
-        return errorResponse({ status: 403, code: ERROR_CODES.SHA_MISMATCH, message: 'Requested commit SHA differs from the grant baseSha.', requestId });
+        await audit({ ...scope, eventType: 'data.sha_mismatch', outcome: 'deny', httpStatus: 403, errorCode: ERROR_CODES.SHA_MISMATCH });
+        return fail({ status: 403, code: ERROR_CODES.SHA_MISMATCH, message: 'Requested commit SHA differs from the grant baseSha.' });
       }
       const commit = await provider.resolveCommit(repo, grant.baseSha, { pat });
-      await audit({ eventType: 'data.commit.read', outcome: 'allow', httpStatus: 200, taskId: grant.taskId, grantId: grant.grantId, credentialId: grant.credentialId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha });
+      await audit({ ...scope, eventType: 'data.commit.read', outcome: 'allow', httpStatus: 200 });
       return maybeHead(
         method,
         jsonResponse(
@@ -280,94 +395,41 @@ export async function handleDataPlane({
       );
     }
 
-    // /tree?path=&cursor=&limit=
-    if (subPath === '/tree') {
-      const rawPath = url.searchParams.get('path') ?? '';
-      const norm = normalizeRepoPath(rawPath, { allowEmpty: true });
+    // /tree?path=&cursor=&limit=  and  /file?path=&format=&offset=&start_line=&max_chars=
+    if (subPath === '/tree' || subPath === '/file') {
+      const isTree = subPath === '/tree';
+      const norm = normalizeRepoPath(tidyPath(url.searchParams.get('path') ?? ''), { allowEmpty: isTree });
       if (!norm.ok) {
-        return errorResponse({ status: 400, code: ERROR_CODES.INVALID_REQUEST, message: norm.reason, requestId });
+        return maybeHead(method, fail({ status: 400, code: ERROR_CODES.INVALID_REQUEST, message: norm.reason, hint: `See ${urlFor('help')}` }));
       }
-      if (!isDirNavigable(norm.path, grant.allowedPaths)) {
-        await audit({ eventType: 'data.tree.denied', outcome: 'deny', httpStatus: 403, taskId: grant.taskId, grantId: grant.grantId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha, path: norm.path, errorCode: ERROR_CODES.PATH_FORBIDDEN });
-        return errorResponse({ status: 403, code: ERROR_CODES.PATH_FORBIDDEN, message: 'Requested directory is outside grant allowedPaths.', requestId });
-      }
+      if (isTree) return maybeHead(method, await serveTree(norm.path));
 
-      const rawEntries = await provider.listDirectory(repo, norm.path, grant.baseSha, { pat });
-      // Filter entries strictly so sibling names outside allowedPaths are never leaked (P1.2 §4.4).
-      const permitted = rawEntries.filter((e) =>
-        isPathAllowed(e.path, grant.allowedPaths) ||
-        (e.type === 'dir' && isDirNavigable(e.path, grant.allowedPaths)),
-      );
-
-      const limitParam = Number(url.searchParams.get('limit') ?? String(LIMITS.TREE_DEFAULT_LIMIT));
-      const limit = Math.min(Math.max(1, Number.isFinite(limitParam) ? Math.floor(limitParam) : LIMITS.TREE_DEFAULT_LIMIT), LIMITS.TREE_MAX_LIMIT);
-      const offsetParam = Number(url.searchParams.get('cursor') ?? '0');
-      const offset = Number.isInteger(offsetParam) && offsetParam >= 0 ? offsetParam : 0;
-      const slice = permitted.slice(offset, offset + limit);
-      const nextCursor = offset + slice.length < permitted.length ? String(offset + slice.length) : null;
-
-      await audit({ eventType: 'data.tree.read', outcome: 'allow', httpStatus: 200, taskId: grant.taskId, grantId: grant.grantId, credentialId: grant.credentialId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha, path: norm.path });
-      return maybeHead(
-        method,
-        jsonResponse(
-          {
-            canonicalRepoId: grant.canonicalRepoId,
-            baseSha: grant.baseSha,
-            path: norm.path,
-            entries: slice,
-            nextCursor,
-            truncated: nextCursor !== null,
-            contentTrust: 'untrusted',
-          },
-          { requestId, untrustedContent: true },
-        ).response,
-      );
-    }
-
-    // /file?path=<canonical>&format=json|raw
-    if (subPath === '/file') {
-      const rawPath = url.searchParams.get('path') ?? '';
-      const norm = normalizeRepoPath(rawPath, { allowEmpty: false });
-      if (!norm.ok) {
-        return errorResponse({ status: 400, code: ERROR_CODES.INVALID_REQUEST, message: norm.reason, requestId });
-      }
       if (!isPathAllowed(norm.path, grant.allowedPaths)) {
-        await audit({ eventType: 'data.file.denied', outcome: 'deny', httpStatus: 403, taskId: grant.taskId, grantId: grant.grantId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha, path: norm.path, errorCode: ERROR_CODES.PATH_FORBIDDEN });
-        return errorResponse({ status: 403, code: ERROR_CODES.PATH_FORBIDDEN, message: 'Requested path is outside the grant\'s permitted scope.', requestId });
+        await audit({ ...scope, eventType: 'data.file.denied', outcome: 'deny', httpStatus: 403, path: norm.path, errorCode: ERROR_CODES.PATH_FORBIDDEN });
+        return maybeHead(method, fail({ status: 403, code: ERROR_CODES.PATH_FORBIDDEN, message: 'Requested path is outside the grant\'s permitted scope.', hint: `Readable paths: ${grant.allowedPaths.join(', ')}` }));
       }
-
-      const format = url.searchParams.get('format') ?? 'json';
-      if (format !== 'json' && format !== 'raw') {
-        return errorResponse({ status: 400, code: ERROR_CODES.INVALID_REQUEST, message: 'format must be "json" or "raw".', requestId });
+      try {
+        return maybeHead(method, await serveFile(norm.path));
+      } catch (err) {
+        // A folder opened as a file: a link reader gets the listing it wanted.
+        if (err?.isDirectory && routeMode === 'link') return maybeHead(method, await serveTree(norm.path));
+        throw err;
       }
-
-      if (format === 'raw') {
-        const streamed = await provider.getFileRawStream(repo, norm.path, grant.baseSha, { pat });
-        await audit({ eventType: 'data.file.read', outcome: 'allow', httpStatus: 200, taskId: grant.taskId, grantId: grant.grantId, credentialId: grant.credentialId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha, path: norm.path });
-        return bytesResponse(method, requestId, grant.baseSha, streamed.blobSha, streamed.body, streamed.sizeBytes);
-      }
-
-      const fileJson = await provider.getFileJson(repo, norm.path, grant.baseSha, { pat });
-      await audit({ eventType: 'data.file.read', outcome: 'allow', httpStatus: 200, taskId: grant.taskId, grantId: grant.grantId, credentialId: grant.credentialId, canonicalRepoId: grant.canonicalRepoId, baseSha: grant.baseSha, path: norm.path });
-      if (fileJson.binary) {
-        return bytesResponse(method, requestId, grant.baseSha, fileJson.blobSha, fileJson.bytes, fileJson.bytes.byteLength);
-      }
-      return maybeHead(method, jsonResponse(fileJson, { requestId, untrustedContent: true }).response);
     }
 
-    return errorResponse({ status: 404, code: ERROR_CODES.NOT_FOUND, message: 'Unknown data-plane endpoint.', requestId });
+    return maybeHead(method, fail({ status: 404, code: ERROR_CODES.NOT_FOUND, message: 'Unknown data-plane endpoint.', hint: `See ${urlFor('help')}` }));
   } catch (err) {
-    if (err instanceof ProviderError) {
-      return errorResponse({
-        status: err.status,
-        code: err.code,
-        message: err.message,
-        requestId,
-        retryable: err.retryable,
-        extraHeaders: err.retryAfter ? { 'Retry-After': err.retryAfter } : {},
-      });
-    }
-    return errorResponse({ status: 502, code: ERROR_CODES.UPSTREAM_ERROR, message: 'Upstream repository error.', requestId });
+    const known = err instanceof ProviderError;
+    const status = known ? err.status : 502;
+    const code = known ? err.code : ERROR_CODES.UPSTREAM_ERROR;
+    await audit({ ...scope, eventType: 'data.upstream_error', outcome: 'deny', httpStatus: status, errorCode: code });
+    return maybeHead(method, fail({
+      status,
+      code,
+      message: known ? err.message : 'Upstream repository error.',
+      retryable: known ? err.retryable : true,
+      extraHeaders: known && err.retryAfter ? { 'Retry-After': err.retryAfter } : {},
+    }));
   }
 }
 

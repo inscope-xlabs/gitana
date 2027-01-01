@@ -34,7 +34,10 @@ Higher-capability agents may downgrade to a more restricted route with identical
   3. Delivered in **ordinary chat only** — **never** placed in a publicly readable task README.
   4. Revoked immediately at task end.
   5. Redacted from logs, errors, and audit records (`/v1/l/<REDACTED>/`).
-- `Authorization` headers are forbidden on `/v1/l/*` requests.
+- The link token is the only credential. An `Authorization` header sent by an agent's tool is ignored (ADD-RORG-004).
+- `LINK` or `LINK/help` returns plain-text usage with ready-made addresses.
+- `/file` returns pages of 20,000 characters by default (`max_chars`, `offset`, `start_line`, `max_chars=all`, `format=text`); follow `next` while `truncated` is true.
+- `soft_errors=1` returns the error envelope with HTTP 200, for tools that hide error bodies.
 
 ### 2.3 `RORG-PASTE` (`P8.4`, Class C)
 - Implemented in `AgentAccessDeliveryService.buildPasteBundle`; in the app, **Repository access → Paste mode**. The fetching grant is revoked straight afterwards.
@@ -83,6 +86,6 @@ All repository metadata, trees, commits, branches, and file bodies returned by R
 
 - **Separate token copy (`RorgAccessDialog`):** For `RORG-DIRECT`, the bearer grant token is never embedded in the handoff prompt text; copy instructions and access token separately via the sensitive clipboard buttons.
 - **Private repositories (`RIR-006` / `CR-RORG-004`):** The read-only fine-grained PAT verifier (`GitHubPatReadOnlyVerifier.kt` + `pat-verifier.mjs`) is implemented and packaged in the APK. Private-repository flows require redeploying any gateway created before 2026-12-29 and provisioning a single-private-repo read-only token (with *Issues* enabled on the repository).
-- **Public repository rate limits (`RIR-013`):** Public repos are fetched anonymously. During the 2026-12-28 live Cloudflare test, one read hit GitHub's anonymous `60 req/hr/IP` rate limit before a later read succeeded. Because the verifier accepts tokens only for private repositories, retrying is the current workaround.
+- **Public repository rate limits (`RIR-013`):** From ADD-RORG-004, public reads use the gateway's `RORG_GITHUB_READ_TOKEN` (5,000 requests per hour) instead of the anonymous 60 per hour per IP. Live confirmation is pending redeployment.
 - **Pre-grant checks (`RIR-030`):** The access dialog does not yet verify repository visibility or path existence before minting a grant. Double-check the **Private repository** toggle and exact path spellings to avoid `NOT_FOUND` errors at read time.
 - **Live test status:** Public `RORG-LINK` (info, file read, out-of-scope deny, revoke) and `RORG-PASTE` (matching SHA-256) passed on 2026-12-28 (`6 ms` Worker CPU for one small file). Private-repository end-to-end reads, `RORG-DIRECT` with a token, GitBridge sessions, and automatic task-end revocation remain to be exercised live (see [`rorg-v1-release-readiness-report.md`](rorg-v1-release-readiness-report.md)).

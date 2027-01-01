@@ -145,9 +145,17 @@ Mirrors read-only file/tree/info endpoints under `/v1/l/{link_token}/`:
 
 Restrictions enforced on `/v1/l/*`:
 - Rejects any grant whose `routeMode != "link"` (`403 ROUTE_MISMATCH`).
-- Rejects any grant whose original TTL exceeded `900 s` or whose `expiresAt` has passed.
+- Rejects any grant whose original TTL exceeded `86400 s` or whose `expiresAt` has passed.
 - Returns `Content-Disposition: attachment` for `format=raw` and strips dangerous rendering headers.
-- Never echoes `{link_token}` in response bodies, headers, redirects, or audit logs.
+- Ignores any `Authorization` header (ADD-RORG-004).
+- Returns link URLs (`next`, `help`) only to the holder of the link; never writes `{link_token}` to audit logs.
+
+Added by ADD-RORG-004:
+- `GET /v1/l/{link_token}` and `/help` (also `/v1/repo/help`): plain-text usage.
+- `/file`: `format=json|text|raw`; `max_chars` (500–200000, or `all`), `offset`, `start_line`. Link reads are paged at 20000 characters by default; direct reads only when a paging option is given. Paged responses add `offset`, `totalChars`, `startLine`, `endLine`, `totalLines`, `nextOffset`, `next`; `sha256` is of the whole file. Paging serves files up to 5 MiB.
+- A folder requested through `/file` on a link returns its listing (`type: "directory"`).
+- `soft_errors=1` returns errors with HTTP 200 and `error.details.httpStatus`.
+- New codes: `503 GATEWAY_TOKEN_UNAVAILABLE`, `500 INTERNAL_ERROR`.
 
 ---
 

@@ -564,11 +564,11 @@ describe('RORG Gateway Core v1 — grants, data plane, and security invariants',
     const linkToken = grant.linkBaseUrl.split('/v1/l/')[1];
     assert.equal(grant.grantToken, undefined);
 
-    // Authorization header forbidden on RORG-LINK
+    // Authorization header ignored on RORG-LINK
     const mixed = await h.gateway.fetch(new Request(`${grant.linkBaseUrl}/info`, {
       headers: { Authorization: 'Bearer anything' },
     }));
-    assert.equal(mixed.status, 401);
+    assert.equal(mixed.status, 200);
 
     // Read public file anonymously (upstream Authorization must be null)
     const fileRes = await h.gateway.fetch(new Request(`${grant.linkBaseUrl}/file?path=README.md`));

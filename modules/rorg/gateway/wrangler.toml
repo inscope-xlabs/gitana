@@ -1,5 +1,6 @@
 # RORG Gateway Core v1 — Cloudflare Workers Free-Tier Template (P3.3)
 # Never commit real secret values or account IDs to this file.
+# RORG_GITHUB_READ_TOKEN is required: a read-only token for public repositories.
 # Upload secrets exclusively via Cloudflare Worker Secrets (`wrangler secret put`
 # or the RORG Installation Module in Phase 4).
 

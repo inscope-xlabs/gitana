@@ -56,7 +56,7 @@
     {
       "path": "modules/rorg/gateway/test/gateway.test.mjs",
       "maxLines": 1003,
-      "maxBytes": 41813,
+      "maxBytes": 41811,
       "recordedAt": "2027-01-01"
     },
     {
@@ -195,7 +195,7 @@
     {
       "path": "rorg/src/main/kotlin/com/inscopexlabs/gitana/rorg/access/client/RorgDataPlaneClient.kt",
       "maxLines": 725,
-      "maxBytes": 31490,
+      "maxBytes": 31488,
       "recordedAt": "2027-01-01"
     },
     {

@@ -21,6 +21,7 @@ import { sha256Hex } from './crypto.mjs';
 
 const GITHUB_API_BASE = 'https://api.github.com';
 const GITHUB_API_VERSION = '2022-11-28';
+const PUBLIC_CHECK_TTL_MS = 5 * 60_000;
 
 export class ProviderError extends Error {
   constructor(status, code, message, { retryable = false, retryAfter = null } = {}) {
@@ -36,8 +37,50 @@ export class ProviderError extends Error {
 export function createGitHubReadOnlyAdapter({
   fetchImpl = globalThis.fetch.bind(globalThis),
   timeoutMs = LIMITS.UPSTREAM_TIMEOUT_MS,
+  gatewayToken = null,
+  requireToken = false,
+  clock = () => Date.now(),
 } = {}) {
-  async function githubGet(path, { pat = null, accept = 'application/vnd.github+json' } = {}) {
+  /** Repositories recently confirmed public, so the gateway token may read them. */
+  const publicUntil = new Map();
+
+  /**
+   * A grant's own PAT wins. Every other call uses the gateway read token, and
+   * only for public repositories: that token must never widen what a grant reads.
+   */
+  async function githubGet(path, { pat = null, accept } = {}) {
+    if (pat) return send(path, { token: pat, accept });
+    if (!gatewayToken) {
+      if (requireToken) {
+        throw new ProviderError(503, ERROR_CODES.GATEWAY_TOKEN_UNAVAILABLE,
+          'The gateway has no GitHub read token. The operator must set the RORG_GITHUB_READ_TOKEN Worker secret.');
+      }
+      return send(path, { token: null, accept });
+    }
+    const base = path.split('?')[0].split('/').slice(0, 4).join('/'); // /repos/{owner}/{repo}
+    if (!(publicUntil.get(base) > clock())) {
+      const probe = await send(base, { token: gatewayToken, gatewayOwned: true });
+      const info = await probe.clone().json();
+      if (info.private !== false) {
+        throw new ProviderError(404, ERROR_CODES.NOT_FOUND, 'Repository resource not found.');
+      }
+      publicUntil.set(base, clock() + PUBLIC_CHECK_TTL_MS);
+      if (path === base) return probe;
+    }
+    return send(path, { token: gatewayToken, accept, gatewayOwned: true });
+  }
+
+  /** GETs are idempotent, so one transient failure is retried. */
+  async function send(path, options) {
+    try {
+      return await sendOnce(path, options);
+    } catch (err) {
+      if (!(err instanceof ProviderError) || !err.retryable || err.status === 429) throw err;
+      return sendOnce(path, options);
+    }
+  }
+
+  async function sendOnce(path, { token, accept = 'application/vnd.github+json', gatewayOwned = false }) {
     if (!path.startsWith('/repos/')) {
       throw new ProviderError(403, ERROR_CODES.WRITE_NOT_PERMITTED, 'Upstream path outside allowlist.');
     }
@@ -46,8 +89,8 @@ export function createGitHubReadOnlyAdapter({
       'X-GitHub-Api-Version': GITHUB_API_VERSION,
       'User-Agent': 'gitana-rorg-gateway/1.0',
     });
-    if (pat) {
-      headers.set('Authorization', `Bearer ${pat}`);
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
     }
 
     const controller = new AbortController();
@@ -74,6 +117,10 @@ export function createGitHubReadOnlyAdapter({
     }
 
     if (!response.ok) {
+      if (gatewayOwned && response.status === 401) {
+        throw new ProviderError(503, ERROR_CODES.GATEWAY_TOKEN_UNAVAILABLE,
+          'GitHub rejected the gateway read token. The operator must replace RORG_GITHUB_READ_TOKEN.');
+      }
       mapGitHubError(response);
     }
     return response;
@@ -219,22 +266,27 @@ export function createGitHubReadOnlyAdapter({
     /**
      * Retrieve single file metadata & JSON body (capped at `MAX_FILE_JSON_BYTES`).
      */
-    async getFileJson(repo, filePath, baseSha, { pat = null } = {}) {
+    async getFileJson(repo, filePath, baseSha, { pat = null, maxBytes = LIMITS.MAX_FILE_JSON_BYTES } = {}) {
       const metaResp = await githubGet(
         `/repos/${repo.owner}/${repo.repo}/contents/${encodeRepoPath(filePath)}?ref=${encodeURIComponent(baseSha)}`,
         { pat },
       );
       const meta = await metaResp.json();
-      if (Array.isArray(meta) || meta.type !== 'file') {
+      if (Array.isArray(meta)) {
+        const err = new ProviderError(400, ERROR_CODES.INVALID_REQUEST, 'Requested path is a directory. Use /tree to list it.');
+        err.isDirectory = true;
+        throw err;
+      }
+      if (meta.type !== 'file') {
         throw new ProviderError(400, ERROR_CODES.INVALID_REQUEST, 'Requested path is not a file.');
       }
       await assertNotSymlink(repo, filePath, meta.sha, baseSha, pat);
       const sizeBytes = typeof meta.size === 'number' ? meta.size : 0;
-      if (sizeBytes > LIMITS.MAX_FILE_JSON_BYTES) {
+      if (sizeBytes > maxBytes) {
         throw new ProviderError(
           413,
           ERROR_CODES.PAYLOAD_TOO_LARGE,
-          'File exceeds 1 MiB JSON cap; use format=raw (max 5 MiB) or narrow scope.',
+          'File is too large: whole-file JSON is capped at 1 MiB; page it with max_chars (up to 5 MiB).',
         );
       }
 
@@ -250,8 +302,8 @@ export function createGitHubReadOnlyAdapter({
           { pat, accept: 'application/vnd.github.raw+json' },
         );
         const buf = await blobResp.arrayBuffer();
-        if (buf.byteLength > LIMITS.MAX_FILE_JSON_BYTES) {
-          throw new ProviderError(413, ERROR_CODES.PAYLOAD_TOO_LARGE, 'File exceeds 1 MiB JSON cap.');
+        if (buf.byteLength > maxBytes) {
+          throw new ProviderError(413, ERROR_CODES.PAYLOAD_TOO_LARGE, 'File is too large to serve.');
         }
         rawBytes = new Uint8Array(buf);
       }
