@@ -30,12 +30,6 @@
       "recordedAt": "2027-01-01"
     },
     {
-      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/v31/workflow/V31TransitionAdapter.kt",
-      "maxLines": 1370,
-      "maxBytes": 65903,
-      "recordedAt": "2027-01-01"
-    },
-    {
       "path": "modules/rorg/gateway/src/control-plane.mjs",
       "maxLines": 1144,
       "maxBytes": 46882,
@@ -45,12 +39,6 @@
       "path": "bridge/core/src/main/kotlin/com/inscopexlabs/gitana/gitbridge/core/session/DraftCommandService.kt",
       "maxLines": 1082,
       "maxBytes": 42292,
-      "recordedAt": "2027-01-01"
-    },
-    {
-      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/application/TaskTransitionBoundary.kt",
-      "maxLines": 1081,
-      "maxBytes": 50113,
       "recordedAt": "2027-01-01"
     },
     {
@@ -84,28 +72,9 @@
       "recordedAt": "2027-01-01"
     },
     {
-      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/ui/BuildBranchViewModel.kt",
-      "maxLines": 983,
-      "maxBytes": 40765,
-      "recordedAt": "2027-01-01",
-      "maxConstructorParams": 10
-    },
-    {
-      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/application/GuidedSetupTransitionAdapter.kt",
-      "maxLines": 976,
-      "maxBytes": 45942,
-      "recordedAt": "2027-01-01"
-    },
-    {
       "path": "relay/worker/test/navigation.test.ts",
       "maxLines": 967,
       "maxBytes": 35205,
-      "recordedAt": "2027-01-01"
-    },
-    {
-      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/ui/task/TaskScreen.kt",
-      "maxLines": 960,
-      "maxBytes": 40963,
       "recordedAt": "2027-01-01"
     },
     {
@@ -118,12 +87,6 @@
       "path": "bridge/core/src/test/kotlin/com/inscopexlabs/gitana/gitbridge/core/application/OutcomeReconciliationB9Test.kt",
       "maxLines": 946,
       "maxBytes": 47959,
-      "recordedAt": "2027-01-01"
-    },
-    {
-      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/ui/BuildBranchScreen.kt",
-      "maxLines": 936,
-      "maxBytes": 40426,
       "recordedAt": "2027-01-01"
     },
     {
@@ -808,6 +771,13 @@
       "maxBytes": 19678,
       "recordedAt": "2027-01-01",
       "maxConstructorParams": 19
+    },
+    {
+      "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/ui/BuildBranchViewModel.kt",
+      "maxLines": 270,
+      "maxBytes": 13226,
+      "recordedAt": "2027-01-01",
+      "maxConstructorParams": 10
     }
   ],
   "waivers": []
