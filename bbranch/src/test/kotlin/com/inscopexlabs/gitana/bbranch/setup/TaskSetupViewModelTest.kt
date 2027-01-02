@@ -576,6 +576,74 @@ class TaskSetupViewModelTest {
     }
 
     @Test
+    fun `a task created from a saved service type needs no retyping`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onTitleChanged("Plan run")
+        viewModel.onObjectiveChanged("Advance one item.")
+        viewModel.onDescriptionChanged("Follow the procedure.")
+        viewModel.onSuccessCriterionAdded("The report is complete.")
+        viewModel.onDeliverableAdded("service-tasks/register.md")
+        viewModel.onInputAdded("run-config.md", "series: upgrade")
+        viewModel.onApprovedWritePathsChanged("service-tasks/register.md\nbbranch/src/")
+        viewModel.onDeniedPathsChanged(".git/\n.bbranch/")
+        viewModel.saveAsServiceType("Plan run")
+        val saved = drafts.load(viewModel.uiState.value.draft.id)!!
+
+        val second = viewModel()
+        second.start(null)
+        second.applyTemplate("service-plan-run")
+        val draft = second.uiState.value.draft
+
+        assertEquals(saved.title, draft.title)
+        assertEquals(saved.objective, draft.objective)
+        assertEquals(saved.description, draft.description)
+        assertEquals(saved.successCriteria, draft.successCriteria)
+        assertEquals(saved.deliverables, draft.deliverables)
+        assertEquals(saved.inputs, draft.inputs)
+        assertEquals(saved.approvedWritePaths, draft.approvedWritePaths)
+        assertEquals(saved.deniedPaths, draft.deniedPaths)
+        assertEquals(
+            listOf(Transport.UNIFIED_DIFF_V1),
+            TaskSetupContractBuilder.transport(draft).allowed,
+        )
+    }
+
+    @Test
+    fun `leaving a service type takes back its paths, inputs and delivery`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.onInputAdded("run-config.md", "series: upgrade")
+        viewModel.onApprovedWritePathsChanged("bbranch/src/")
+        viewModel.saveAsServiceType("Plan run")
+        viewModel.applyTemplate("service-plan-run")
+
+        viewModel.applyTemplate(TaskTemplates.SINGLE_DOCUMENT.id)
+
+        val draft = viewModel.uiState.value.draft
+        assertTrue(draft.inputs.isEmpty())
+        assertTrue(draft.approvedWritePaths.isEmpty())
+        assertEquals(AgentCapability.UNSURE, draft.capability)
+    }
+
+    @Test
+    fun `an ordinary saved template leaves the inputs, paths and capability alone`() = runTest {
+        val viewModel = viewModel()
+        viewModel.start(null)
+        viewModel.saveAsTemplate("Plain")
+        viewModel.onInputAdded("notes.txt", "keep me")
+        viewModel.onApprovedWritePathsChanged("docs/")
+        viewModel.onCapabilityChanged(AgentCapability.TEXT_ONLY)
+
+        viewModel.applyTemplate("saved-plain")
+
+        val draft = viewModel.uiState.value.draft
+        assertEquals(listOf("notes.txt"), draft.inputs.map { it.path })
+        assertEquals(listOf("docs/"), draft.approvedWritePaths)
+        assertEquals(AgentCapability.TEXT_ONLY, draft.capability)
+    }
+
+    @Test
     fun `a template that the operator saves comes back`() = runTest {
         val viewModel = viewModel()
         viewModel.start(null)

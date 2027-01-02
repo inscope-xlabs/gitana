@@ -217,6 +217,8 @@ data class DraftSummary(
  * @property deniedPaths the denied paths the template pre-fills.
  * @property deliveryTransport the only delivery transport the template allows; service types use unified_diff_v1.
  * @property builtIn true when the template ships with Gitana.
+ * @property serviceType true for a saved service task type: applying it also sets the
+ *   description, the inputs, the paths and unified diff only delivery.
  */
 data class TaskTemplate(
     val id: String,
@@ -231,4 +233,5 @@ data class TaskTemplate(
     val deniedPaths: List<String> = emptyList(),
     val deliveryTransport: String = "unified_diff_v1",
     val builtIn: Boolean = true,
+    val serviceType: Boolean = false,
 )

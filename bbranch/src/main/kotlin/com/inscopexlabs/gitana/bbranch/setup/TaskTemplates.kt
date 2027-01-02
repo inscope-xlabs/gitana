@@ -270,6 +270,7 @@ class FileTemplateStore(
                 ?.takeIf { it.isNotBlank() }
                 ?: "unified_diff_v1",
             builtIn = false,
+            serviceType = root.bool("service_type") ?: false,
         )
     }.getOrNull()
 
@@ -306,6 +307,7 @@ class FileTemplateStore(
         "approved_write_paths" to template.approvedWritePaths.toJson(),
         "denied_paths" to template.deniedPaths.toJson(),
         "delivery_transport" to template.deliveryTransport.toJson(),
+        "service_type" to template.serviceType.toJson(),
     )
 
     private fun templateDirectory(): File = File(rootDirectory, "templates")

@@ -30,7 +30,7 @@ Status: Not started, Partial, Done, Blocked, Needs decision
 | 1.1 | 1 | Keep inputs for copies | none | none | Done | Code and tests in the pull request from branch fix/bbranch-protect-work | 2026-12-31 |
 | 1.2 | 1 | Protect unmerged work | none | D1, D2 | Done | Code and tests in the pull request from branch fix/bbranch-protect-work | 2026-12-31 |
 | 2.1 | 2 | Service task type: model and storage | 1.1 | none | Done | Extended TaskTemplate with description, inputs, approvedWritePaths, deniedPaths; FileTemplateStore round-trips them; unit tests added | 2026-12-31 |
-| 2.2 | 2 | Service task type: create and save in setup | 2.1 | none | Not started | | 2026-12-30 |
+| 2.2 | 2 | Service task type: create and save in setup | 2.1 | none | Done | Save as service task type and apply in TaskSetupViewModel and TaskStep; tests added, not run; Build Debug APK must pass before merge | 2027-01-02 |
 | 2.3 | 2 | Contract flag for open file sets | none | D3 | Not started | | 2026-12-30 |
 | 2.4 | 2 | Matching instructions for open file sets | 2.3 | none | Not started | | 2026-12-30 |
 | 2.5 | 2 | Next run button | 1.1, 1.2, 2.3 | none | Not started | | 2026-12-30 |

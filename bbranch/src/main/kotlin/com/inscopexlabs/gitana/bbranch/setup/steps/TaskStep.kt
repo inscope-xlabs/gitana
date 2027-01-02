@@ -47,6 +47,7 @@ fun TaskStep(
     onInputAdded: (String, String) -> Unit,
     onInputRemoved: (String) -> Unit,
     onSaveAsTemplate: (String) -> Unit,
+    onSaveAsServiceType: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var criterion by remember { mutableStateOf("") }
@@ -244,6 +245,20 @@ fun TaskStep(
             ) {
                 Text(stringResource(R.string.bbranch_setup_save_template))
             }
+            Text(
+                text = stringResource(R.string.bbranch_setup_service_type_help),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = {
+                    onSaveAsServiceType(templateName)
+                    templateName = ""
+                },
+                modifier = Modifier.testTag("bbranch_setup_save_service_type_button"),
+            ) {
+                Text(stringResource(R.string.bbranch_setup_save_service_type))
+            }
         }
     }
 }
@@ -258,5 +273,9 @@ private fun templateNameOf(template: TaskTemplate): String = when (template.id) 
     "multi-file-feature" -> stringResource(R.string.bbranch_setup_template_multi_file_feature)
     "data-or-config" -> stringResource(R.string.bbranch_setup_template_data_or_config)
     "blank" -> stringResource(R.string.bbranch_setup_template_blank)
-    else -> template.name
+    else -> if (template.serviceType) {
+        stringResource(R.string.bbranch_setup_service_type_name, template.name)
+    } else {
+        template.name
+    }
 }

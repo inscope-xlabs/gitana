@@ -232,6 +232,7 @@ fun TaskSetupScreen(
                 onInputAdded = viewModel::onInputAdded,
                 onInputRemoved = viewModel::onInputRemoved,
                 onSaveAsTemplate = viewModel::saveAsTemplate,
+                onSaveAsServiceType = viewModel::saveAsServiceType,
             )
 
             SetupStep.DELIVERABLES -> DeliverablesStep(

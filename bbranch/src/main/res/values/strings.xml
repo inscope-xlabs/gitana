@@ -135,6 +135,9 @@
     <string name="bbranch_setup_input_remove">Remove input</string>
     <string name="bbranch_setup_save_template">Save as template</string>
     <string name="bbranch_setup_template_name">Name of the template</string>
+    <string name="bbranch_setup_save_service_type">Save as service task type</string>
+    <string name="bbranch_setup_service_type_help">A service task type also keeps the description, inputs and paths, and delivers by unified diff only.</string>
+    <string name="bbranch_setup_service_type_name">Service task: %1$s</string>
 
     <string name="bbranch_setup_deliverables_heading">Files the task has to deliver</string>
     <string name="bbranch_setup_deliverables_help">Every file needs its own path. The type, the validator and the encoding are inferred and can be changed.</string>

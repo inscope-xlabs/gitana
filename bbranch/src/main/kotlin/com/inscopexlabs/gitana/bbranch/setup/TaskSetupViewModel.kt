@@ -607,8 +607,10 @@ class TaskSetupViewModel(
         val template = TaskTemplates.find(templateId)
             ?: _state.value.templates.firstOrNull { it.id == templateId }
             ?: return
-        update { draft ->
-            draft.copy(
+        val previous = _state.value.templates.firstOrNull { it.id == _state.value.draft.templateId }
+        update { current ->
+            val draft = withoutServiceType(current, previous)
+            val applied = draft.copy(
                 templateId = template.id,
                 title = draft.title.ifBlank { template.title },
                 objective = template.objective,
@@ -619,8 +621,45 @@ class TaskSetupViewModel(
                     )
                 },
             )
+            if (template.serviceType) withServiceType(applied, template) else applied
         }
         _state.value = _state.value.copy(notice = SetupNotice.TEMPLATE_APPLIED)
+    }
+
+    /** Sets everything a service task type holds beyond an ordinary template. */
+    private fun withServiceType(draft: TaskSetupDraft, type: TaskTemplate): TaskSetupDraft = draft.copy(
+        description = type.description,
+        inputs = type.inputs.map { it.copy(digest = TaskSetupContractBuilder.digestOf(it.content)) },
+        approvedWritePaths = type.approvedWritePaths,
+        deniedPaths = type.deniedPaths,
+        capability = AgentCapability.PATCH_ONLY,
+        transportAllowed = emptyList(),
+        transportPreferred = "",
+        transportFallbackOrder = emptyList(),
+    )
+
+    /**
+     * Takes back what the previous service task type set and the operator left unchanged, so
+     * that its write paths and inputs do not carry over to another template.
+     */
+    private fun withoutServiceType(draft: TaskSetupDraft, previous: TaskTemplate?): TaskSetupDraft {
+        if (previous == null || !previous.serviceType) return draft
+        val inputs = previous.inputs.map { it.path to it.content }
+        return draft.copy(
+            description = if (draft.description == previous.description) "" else draft.description,
+            inputs = if (draft.inputs.map { it.path to it.content } == inputs) emptyList() else draft.inputs,
+            approvedWritePaths = if (draft.approvedWritePaths == previous.approvedWritePaths) {
+                emptyList()
+            } else {
+                draft.approvedWritePaths
+            },
+            deniedPaths = if (draft.deniedPaths == previous.deniedPaths) emptyList() else draft.deniedPaths,
+            capability = if (draft.capability == AgentCapability.PATCH_ONLY) {
+                AgentCapability.UNSURE
+            } else {
+                draft.capability
+            },
+        )
     }
 
     fun copyFromDraft(draftId: String) {
@@ -1416,15 +1455,47 @@ class TaskSetupViewModel(
                 successCriteria = _state.value.draft.successCriteria,
                 builtIn = false,
             )
-            runCatching { templateStore.save(template) }
-                .onSuccess {
-                    _state.value = _state.value.copy(notice = SetupNotice.TEMPLATE_SAVED)
-                    refreshLists()
-                }
-                .onFailure { failure ->
-                    report(SetupFailure("TEMPLATE_NOT_SAVED", "The template could not be saved: " + failure.message))
-                }
+            store(template)
         }
+    }
+
+    /**
+     * Saves the draft as a service task type: objective, description, success criteria,
+     * deliverables, inputs and paths, delivered by unified diff only.
+     */
+    fun saveAsServiceType(name: String) {
+        val value = name.trim()
+        if (value.isEmpty()) {
+            report(SetupFailure("TEMPLATE_NAME_MISSING", "Give the template a name before saving it."))
+            return
+        }
+        val draft = _state.value.draft
+        val template = TaskTemplate(
+            id = "service-" + value.lowercase().replace(" ", "-"),
+            name = value,
+            title = draft.title,
+            objective = draft.objective,
+            description = draft.description,
+            deliverables = draft.deliverables,
+            successCriteria = draft.successCriteria,
+            inputs = draft.inputs,
+            approvedWritePaths = draft.approvedWritePaths,
+            deniedPaths = draft.deniedPaths,
+            builtIn = false,
+            serviceType = true,
+        )
+        viewModelScope.launch { store(template) }
+    }
+
+    private suspend fun store(template: TaskTemplate) {
+        runCatching { templateStore.save(template) }
+            .onSuccess {
+                _state.value = _state.value.copy(notice = SetupNotice.TEMPLATE_SAVED)
+                refreshLists()
+            }
+            .onFailure { failure ->
+                report(SetupFailure("TEMPLATE_NOT_SAVED", "The template could not be saved: " + failure.message))
+            }
     }
 
     fun deleteDraft() {

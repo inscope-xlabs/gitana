@@ -109,6 +109,7 @@ class TaskTemplatesTest {
             deniedPaths = listOf(".git/", ".bbranch/"),
             deliveryTransport = "unified_diff_v1",
             builtIn = false,
+            serviceType = true,
         )
 
         store.save(original)
@@ -125,5 +126,16 @@ class TaskTemplatesTest {
         assertEquals(original.deniedPaths, loaded.deniedPaths)
         assertEquals("unified_diff_v1", loaded.deliveryTransport)
         assertFalse(loaded.builtIn)
+        assertTrue(loaded.serviceType)
+    }
+
+    @Test
+    fun `a template saved without the service type flag loads as an ordinary template`() = runBlocking {
+        val directory = temporaryFolder.newFolder("templates")
+        java.io.File(directory, "saved-old.json").writeText("""{"id":"saved-old","name":"Old"}""")
+
+        val loaded = FileTemplateStore(temporaryFolder.root).list().single()
+
+        assertFalse(loaded.serviceType)
     }
 }
