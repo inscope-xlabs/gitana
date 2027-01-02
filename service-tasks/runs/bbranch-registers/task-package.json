@@ -4,7 +4,7 @@
   "tasks": [
     {
       "repository": "inscope-xlabs/gitana",
-      "title": "Plan run: service-task-registers",
+      "title": "Plan run: bbranch-registers",
       "objective": "Advance the plan named in inputs/run-config.md by one register item.",
       "description": "Follow service-tasks/plan-run/PROCEDURE.md. Read inputs/run-config.md on the task branch for the plan and series folder. The listed deliverables are required. You may also change other files inside the approved write paths when the selected item needs them. Deliver by unified_diff_v1.",
       "success_criteria": [
@@ -14,12 +14,12 @@
       ],
       "deliverables": [
         {
-          "path": "service-tasks/runs/service-task-registers/register.md",
+          "path": "service-tasks/runs/bbranch-registers/register.md",
           "required": true,
           "description": "Progress register"
         },
         {
-          "path": "service-tasks/runs/service-task-registers/reports/run-001.md",
+          "path": "service-tasks/runs/bbranch-registers/reports/run-001.md",
           "required": true,
           "description": "Report for this run"
         }
@@ -27,7 +27,7 @@
       "inputs": [
         {
           "path": "run-config.md",
-          "content": "# Run configuration\n\n- series: service-task-registers\n- series_folder: service-tasks/runs/service-task-registers/\n- plan: service-tasks/runs/service-task-registers/plan.md\n- standards: docs/Coding Standards.md\n- run: see the report deliverable in the contract\n"
+          "content": "# Run configuration\n\n- series: bbranch-registers\n- series_folder: service-tasks/runs/bbranch-registers/\n- plan: service-tasks/runs/bbranch-registers/plan.md\n- standards: docs/Coding Standards.md\n- run: see the report deliverable in the contract\n"
         }
       ],
       "agent_capability": "patch"

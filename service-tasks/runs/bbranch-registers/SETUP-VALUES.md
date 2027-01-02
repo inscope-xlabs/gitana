@@ -4,8 +4,8 @@ Enter these in **Advanced settings**. Later copies keep them.
 
 Approved write paths:
 ```
-service-tasks/runs/service-task-registers/register.md
-service-tasks/runs/service-task-registers/reports/
+service-tasks/runs/bbranch-registers/register.md
+service-tasks/runs/bbranch-registers/reports/
 bbranch/src/
 bbranch/docs/
 ```

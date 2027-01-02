@@ -1,18 +1,20 @@
-### Gitana Build Branch — Auto Service Task Register Implementation Outline
+### Gitana Build Branch — Register Implementation Outline
 
-Implementation scaffold · v1 · 2 January 2027
+Implementation scaffold · v1.1 · 2 January 2027
 
 Scaffolding scope only
 
 ### 1\. Implementation objective
 
-Scaffold the register subsystem for Gitana Build Branch Auto Service Task.
+Scaffold the register subsystem of Gitana Build Branch.
 
-The objective is to establish the persistent data structures, schemas, ownership boundaries, interfaces and basic validation mechanisms required to support future service-task orchestration.
+The registers serve every Build Branch task. Auto Service Task is one feature of Build Branch and one consumer of the registers, not their owner.
 
-This is a register implementation outline, not a complete Auto Service Task implementation.
+The objective is to establish the persistent data structures, schemas, ownership boundaries, interfaces and basic validation mechanisms, and to give every provisioned task its initial register records.
 
-The agent should create the register infrastructure without implementing the Service Task Controller, agent dispatch engine, scheduling engine or automated execution lifecycle.
+This is a register implementation outline, not a complete orchestration implementation.
+
+The agent should create the register infrastructure without implementing a task controller, agent dispatch engine, scheduling engine or automated execution lifecycle.
 
 The registers must nevertheless be designed to accommodate those future components without requiring a fundamental data-model redesign.
 
@@ -23,7 +25,7 @@ Implement six logically independent registers.
 | ID     | Register              | Primary responsibility                                              |
 | ------ | --------------------- | ------------------------------------------------------------------- |
 | REG-01 | Binding Plan Register | Defines the immutable execution baseline and work-item definitions. |
-| REG-02 | Execution Register    | Records service-task execution instances and their histories.       |
+| REG-02 | Execution Register    | Records task execution instances and their histories.               |
 | REG-03 | Claim Register        | Records work-item ownership, leases and fencing generations.        |
 | REG-04 | Completion Register   | Tracks work-item lifecycle and completion status.                   |
 | REG-05 | Decision Register     | Records operator decisions, approvals and overrides.                |
@@ -58,13 +60,14 @@ flowchart TD
 
 ### REG-01 — Binding Plan Register
 
-Purpose: Maintain the authoritative, versioned definition of a service task's work programme.
+Purpose: Maintain the authoritative, versioned definition of a task's work programme. For an ordinary task, the frozen contract is the source and the task is the single work item.
 
 Proposed record:
 
 ```yaml
 binding_plan_id: string
-service_task_id: string
+task_id: string
+series_id: string   # optional; groups the tasks of one Auto Service Task series
 version: integer
 status: DRAFT | ACTIVE | SUPERSEDED | CLOSED
 
@@ -116,17 +119,19 @@ Requirements:
 
 * Phase gates must be explicitly represented.
 
-* Delivery methods must use the four canonical identifiers.
+* Delivery methods must use the four canonical identifiers: `git_push`, `surface_link_v3`, `unified_diff_v1` and `structured_text_v1`.
+
+* `surface_link_v3` is not implemented yet. The models and schemas must accept the identifier, and validation must reject an activated plan that relies on it.
 
 ### REG-02 — Execution Register
 
-Purpose: Record every individual execution of an Auto Service Task.
+Purpose: Record every individual execution of a Build Branch task.
 
 Proposed record:
 
 ```yaml
 execution_id: string
-service_task_id: string
+task_id: string
 execution_number: integer
 
 binding_plan_id: string
@@ -165,7 +170,7 @@ Requirements:
 
 * Every execution receives a globally unique ID.
 
-* Execution numbers must be sequential within a service task.
+* Execution numbers must be sequential within a task.
 
 * Historical executions must remain retrievable.
 
@@ -187,7 +192,7 @@ Proposed record:
 
 ```yaml
 claim_id: string
-service_task_id: string
+task_id: string
 execution_id: string
 work_item_id: string
 
@@ -239,7 +244,7 @@ Purpose: Maintain the authoritative lifecycle state of every work item.
 Proposed record:
 
 ```yaml
-service_task_id: string
+task_id: string
 binding_plan_version: integer
 
 work_items:
@@ -288,13 +293,13 @@ Requirements:
 
 ### REG-05 — Decision Register
 
-Purpose: Preserve authoritative operator decisions affecting service-task execution.
+Purpose: Preserve authoritative operator decisions affecting task execution.
 
 Proposed record:
 
 ```yaml
 decision_id: string
-service_task_id: string
+task_id: string
 execution_id: string
 
 decision_type:
@@ -352,7 +357,7 @@ Proposed record:
 
 ```yaml
 evidence_id: string
-service_task_id: string
+task_id: string
 execution_id: string
 work_item_id: string
 
@@ -508,56 +513,68 @@ bbranch/
     ├── main/
     │   ├── kotlin/
     │   │   └── com/inscopexlabs/gitana/bbranch/
-    │   │       └── servicetask/
-    │   │           └── registers/
-    │   │               ├── api/
-    │   │               │   ├── Register.kt
-    │   │               │   ├── VersionedRegister.kt
-    │   │               │   └── RegisterTransaction.kt
-    │   │               │
-    │   │               ├── model/
-    │   │               │   ├── BindingPlanRecord.kt
-    │   │               │   ├── ExecutionRecord.kt
-    │   │               │   ├── ClaimRecord.kt
-    │   │               │   ├── CompletionRecord.kt
-    │   │               │   ├── DecisionRecord.kt
-    │   │               │   └── EvidenceRecord.kt
-    │   │               │
-    │   │               ├── schema/
-    │   │               │   ├── RegisterSchema.kt
-    │   │               │   └── SchemaVersion.kt
-    │   │               │
-    │   │               ├── validation/
-    │   │               │   ├── RegisterValidator.kt
-    │   │               │   ├── StateTransitionValidator.kt
-    │   │               │   └── DependencyValidator.kt
-    │   │               │
-    │   │               ├── storage/
-    │   │               │   ├── RegisterStorage.kt
-    │   │               │   ├── RegisterTransaction.kt
-    │   │               │   └── RegisterIntegrityChecker.kt
-    │   │               │
-    │   │               └── implementation/
-    │   │                   ├── BindingPlanRegister.kt
-    │   │                   ├── ExecutionRegister.kt
-    │   │                   ├── ClaimRegister.kt
-    │   │                   ├── CompletionRegister.kt
-    │   │                   ├── DecisionRegister.kt
-    │   │                   └── EvidenceRegister.kt
+    │   │       └── registers/
+    │   │           ├── api/
+    │   │           │   ├── Register.kt
+    │   │           │   ├── VersionedRegister.kt
+    │   │           │   └── RegisterTransaction.kt
+    │   │           │
+    │   │           ├── model/
+    │   │           │   ├── BindingPlanRecord.kt
+    │   │           │   ├── ExecutionRecord.kt
+    │   │           │   ├── ClaimRecord.kt
+    │   │           │   ├── CompletionRecord.kt
+    │   │           │   ├── DecisionRecord.kt
+    │   │           │   └── EvidenceRecord.kt
+    │   │           │
+    │   │           ├── schema/
+    │   │           │   ├── RegisterSchema.kt
+    │   │           │   └── SchemaVersion.kt
+    │   │           │
+    │   │           ├── validation/
+    │   │           │   ├── RegisterValidator.kt
+    │   │           │   ├── StateTransitionValidator.kt
+    │   │           │   └── DependencyValidator.kt
+    │   │           │
+    │   │           ├── storage/
+    │   │           │   ├── RegisterStorage.kt
+    │   │           │   └── RegisterIntegrityChecker.kt
+    │   │           │
+    │   │           └── implementation/
+    │   │               ├── BindingPlanRegister.kt
+    │   │               ├── ExecutionRegister.kt
+    │   │               ├── ClaimRegister.kt
+    │   │               ├── CompletionRegister.kt
+    │   │               ├── DecisionRegister.kt
+    │   │               └── EvidenceRegister.kt
     │   │
     │   └── resources/
-    │       └── servicetask/
-    │           └── registers/
-    │               └── schemas/
+    │       └── registers/
+    │           └── schemas/
     │
     └── test/
         └── kotlin/
             └── com/inscopexlabs/gitana/bbranch/
-                └── servicetask/
-                    └── registers/
+                └── registers/
 ```
 
 The agent must inspect the existing module before creating directories, avoid duplicating existing abstractions and follow the repository's actual package and coding conventions.
+
+### Register files for every task
+
+Registers are individual, machine-readable files: one JSON file per record, under `.bbranch/tasks/<task_id>/registers/<register>/<record_id>.json`.
+
+* Only the app writes them, through the register interfaces. Agents never write under `.bbranch/`, and that rule does not change.
+
+* Provisioning any task writes its first binding plan record and its completion record, in state `NOT_STARTED`.
+
+* A contract revision writes a new binding plan version and leaves earlier ones unchanged.
+
+* The other four registers receive records when their events are implemented. This scaffold does not produce them.
+
+* Tasks provisioned before this change have no register files and must keep working.
+
+* Keep the provisioning logic in a new file; existing large files must not grow.
 
 ### 7\. Initial scaffold deliverables
 
@@ -575,12 +592,13 @@ The implementing agent should produce:
 | D8  | Integrity checker            | Cross-register consistency checks     |
 | D9  | Unit tests                   | Model, schema and validation coverage |
 | D10 | Register documentation       | Ownership, schemas and usage          |
+| D11 | Register files at provisioning | Initial records for every task        |
 
 ### 8\. Explicit implementation exclusions
 
 To keep the scaffold focused, do not implement:
 
-* Service Task Controller.
+* Task controller, including the Service Task Controller.
 
 * Automatic agent invocation.
 
@@ -628,12 +646,14 @@ The interfaces must accommodate these future capabilities without pretending the
 
 * Unit tests cover normal and failure cases.
 
+* Provisioning any task writes its initial register files, and they pass validation.
+
 * Existing Build Branch functionality remains unaffected.
 
 * No orchestration functionality is falsely represented as implemented.
 
-Implementation boundary: Deliver a compilable, tested register subsystem with clearly defined extension points. Do not expand this task into implementation of the entire Auto Service Task feature.
+Implementation boundary: Deliver a compilable, tested register subsystem with clearly defined extension points. Do not expand this task into implementation of orchestration or of the Auto Service Task feature.
 
-My architectural preference: Treat these six registers as the foundational data layer of Auto Service Task. They should become reusable infrastructure rather than tightly coupled files that only the initial service-task implementation understands.
+My architectural preference: Treat these six registers as the foundational data layer of Build Branch. They should become reusable infrastructure rather than tightly coupled files that only one feature understands.
 
 This will make subsequent implementation of orchestration, distributed execution, recovery and multi-agent coordination considerably easier.
