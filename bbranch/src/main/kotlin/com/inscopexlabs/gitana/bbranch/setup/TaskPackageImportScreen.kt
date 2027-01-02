@@ -153,20 +153,6 @@ fun TaskPackageImportScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            OutlinedButton(
-                onClick = {
-                    viewModel.reset()
-                    building = true
-                },
-                enabled = !state.busy,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("bbranch_import_open_builder"),
-            ) {
-                Text(stringResource(R.string.bbranch_builder_open))
-            }
-
             if (state.busy) {
                 LinearProgressIndicator(
                     modifier = Modifier
@@ -289,6 +275,20 @@ fun TaskPackageImportScreen(
                         Text(stringResource(R.string.bbranch_import_clear))
                     }
                 }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    viewModel.reset()
+                    building = true
+                },
+                enabled = !state.busy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("bbranch_import_open_builder"),
+            ) {
+                Text(stringResource(R.string.bbranch_builder_open))
             }
         }
 
