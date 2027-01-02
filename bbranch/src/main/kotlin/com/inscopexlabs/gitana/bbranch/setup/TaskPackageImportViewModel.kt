@@ -149,6 +149,43 @@ class TaskPackageImportViewModel(
         )
     }
 
+    /** Copies a prompt of the task builder. */
+    fun copyPrompt(prompt: () -> String) {
+        val text = runCatching(prompt).getOrNull()
+        val copied = text != null && clipboard.copy(text)
+        _state.value = _state.value.copy(
+            notice = if (copied) ImportNotice.PROMPT_COPIED else null,
+            localError = if (copied) null else ImportLocalError.CLIPBOARD_COPY_FAILED,
+            errorMessage = null,
+        )
+    }
+
+    /** The clipboard text, for a field of the task builder; reports an empty clipboard. */
+    fun clipboardText(): String? {
+        val text = clipboardReader.read()?.takeIf { it.isNotBlank() }
+        _state.value = _state.value.copy(
+            notice = null,
+            localError = if (text == null) ImportLocalError.CLIPBOARD_EMPTY else null,
+            errorMessage = null,
+        )
+        return text
+    }
+
+    /** Imports the package only when it holds exactly one task. */
+    fun createSingleTask() {
+        val parsed = TaskPackage.parse(_state.value.inputText)
+        val count = (parsed as? TaskPackageParseResult.Success)?.taskPackage?.tasks?.size
+        if (count != null && count != 1) {
+            _state.value = _state.value.copy(
+                notice = null,
+                localError = null,
+                errorMessage = "The package holds $count tasks. Create Single Task needs exactly one.",
+            )
+            return
+        }
+        importPackage()
+    }
+
     /**
      * Parses, validates, and saves every task in the package as a new [TaskSetupDraft] (all or none).
      */

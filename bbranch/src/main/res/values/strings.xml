@@ -530,5 +530,21 @@
     <string name="bbranch_dossier_branches_heading">Branches</string>
     <string name="bbranch_dossier_validation_heading">Validation</string>
     <string name="bbranch_dossier_history_heading">History</string>
+
+    <!-- Task builder: from a chat to a task -->
+    <string name="bbranch_builder_open">Build a task from a chat</string>
+    <string name="bbranch_builder_title">Task builder</string>
+    <string name="bbranch_builder_step_brief">1. Paste this prompt into the chat where you discussed the assignment.</string>
+    <string name="bbranch_builder_copy_brief">Copy first prompt</string>
+    <string name="bbranch_builder_step_items">2. Paste the three items it returns. Save the fourth as outline.md.</string>
+    <string name="bbranch_builder_field_title">Title</string>
+    <string name="bbranch_builder_field_objective">Objective</string>
+    <string name="bbranch_builder_field_description">Description</string>
+    <string name="bbranch_builder_step_template">3. Give this prompt to an agent that can read the repository, with outline.md attached.</string>
+    <string name="bbranch_builder_copy_template">Copy merged prompt</string>
+    <string name="bbranch_builder_step_package">4. Paste the JSON it returns.</string>
+    <string name="bbranch_builder_field_package">Task package JSON</string>
+    <string name="bbranch_builder_create">Create Single Task</string>
+    <string name="bbranch_builder_copied">Copied to the clipboard.</string>
 </resources>
 
