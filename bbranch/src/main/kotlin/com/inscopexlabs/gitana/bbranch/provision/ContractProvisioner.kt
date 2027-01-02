@@ -19,9 +19,8 @@ import com.inscopexlabs.gitana.bbranch.task.TaskIdentityGenerator
  * attached inputs onto it, and reads every file back to prove that the branch carries
  * what it should (addendum, stage 3).
  *
- * Every external step carries an operation id in the journal, so that a retry asks the
- * journal whether the step already succeeded instead of doing it twice. The token of the
- * operator is never written, never logged and never part of a file.
+ * Every external step has an operation id in the journal, so a retry asks whether it
+ * already succeeded. The operator's token is never written, logged or put in a file.
  *
  * Standard 1, Stage 3: a failure of the provider is reported as a failure of the
  * provisioning, with the reason in plain language.
@@ -86,7 +85,7 @@ class ContractProvisioner(
                     state = "pending",
                 )
             },
-            prompt = AgentHandoffPromptBuilder.buildForContract(contract, currentHeadSha),
+            prompt = AgentHandoffPromptBuilder.buildForContract(contract, currentHeadSha, inputFiles = files),
             state = ProvisioningState.PROVISIONED,
             branchHeadSha = currentHeadSha,
         )
@@ -191,7 +190,7 @@ class ContractProvisioner(
                 )
             },
             prompt = AgentHandoffPromptBuilder.buildForContract(
-                contract = contract,
+                contract = contract, inputFiles = files,
                 baseCommitSha = currentHeadSha,
                 contractRevision = revision,
                 supersededDigest = previousDigestVoided,

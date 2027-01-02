@@ -447,8 +447,8 @@
     },
     {
       "path": "bbranch/src/main/kotlin/com/inscopexlabs/gitana/bbranch/provision/ContractProvisioner.kt",
-      "maxLines": 535,
-      "maxBytes": 23498,
+      "maxLines": 534,
+      "maxBytes": 23463,
       "recordedAt": "2027-01-01"
     },
     {

@@ -1,6 +1,7 @@
 package com.inscopexlabs.gitana.bbranch.provision
 
 import com.inscopexlabs.gitana.bbranch.contract.ContractFixtures
+import com.inscopexlabs.gitana.bbranch.contract.InputBlock
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -162,5 +163,45 @@ class AgentHandoffPromptBuilderTest {
 
         val initialPrompt = AgentHandoffPromptBuilder.buildForTextAgent(contract)
         assertTrue(!initialPrompt.contains("VOID"))
+    }
+
+    @Test
+    fun `every handoff says where an input is and carries its content`() {
+        val contract = ContractFixtures.valid().copy(
+            inputs = listOf(InputBlock(id = "input-1", path = "notes.txt", mediaType = "text/plain")),
+        )
+        val path = ".bbranch/tasks/task-abc123/inputs/notes.txt"
+        val files = mapOf(path to "use the blue theme")
+
+        listOf(
+            AgentHandoffPromptBuilder.buildForGitAgent(contract, inputFiles = files),
+            AgentHandoffPromptBuilder.buildForTextAgent(contract, inputFiles = files),
+            AgentHandoffPromptBuilder.buildForPatchAgent(contract, inputFiles = files),
+            AgentHandoffPromptBuilder.buildForContract(contract, inputFiles = files),
+        ).forEach { prompt ->
+            assertTrue(prompt.contains(path))
+            assertTrue(prompt.contains("use the blue theme"))
+        }
+    }
+
+    @Test
+    fun `an empty or oversized input is named as such`() {
+        val contract = ContractFixtures.valid().copy(
+            inputs = listOf(
+                InputBlock(id = "input-1", path = "empty.txt", mediaType = "text/plain"),
+                InputBlock(id = "input-2", path = "big.txt", mediaType = "text/plain"),
+            ),
+        )
+        val directory = ".bbranch/tasks/task-abc123/inputs/"
+        val big = "x".repeat(HandoffInputs.MAX_INLINE_CHARS + 1)
+
+        val prompt = AgentHandoffPromptBuilder.buildForTextAgent(
+            contract,
+            inputFiles = mapOf(directory + "empty.txt" to "", directory + "big.txt" to big),
+        )
+
+        assertTrue(prompt.contains("This input is empty"))
+        assertTrue(prompt.contains("Too long to copy here"))
+        assertTrue(!prompt.contains(big))
     }
 }
