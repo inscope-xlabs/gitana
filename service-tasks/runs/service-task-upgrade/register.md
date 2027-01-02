@@ -8,11 +8,11 @@ Reseed requested: no
 |----|----------|--------------------|--------------------------|
 | D1 | Deleting an unmerged branch | Allow only after an explicit second confirmation | Accepted |
 | D2 | How is 'merged' determined? | A merged pull request whose head is the run's branch head | Accepted |
-| D3 | How is the open file set recorded? | New contract version; absent means today's behaviour | Open |
-| D4 | Merge method | Squash | Open |
-| D5 | Merge when checks fail or are missing | Block on failure; allow with confirmation when the repository has no checks | Open |
-| D6 | How does the app know a register change is legal? | Template fixes the table format; the app compares rows before and after | Open |
-| D7 | Read access default | On for every new task, operator can turn it off | Open |
+| D3 | How is the open file set recorded? | New contract version; absent means today's behaviour | Accepted |
+| D4 | Merge method | Squash | Accepted |
+| D5 | Merge when checks fail or are missing | Block on failure; allow with confirmation when the repository has no checks | Accepted |
+| D6 | How does the app know a register change is legal? | Template fixes the table format; the app compares rows before and after | Accepted |
+| D7 | Read access default | On for every new task, operator can turn it off | Accepted |
 
 ## Phase gates (operator changes State)
 | Phase | Exit tests | State (Open / Passed) |

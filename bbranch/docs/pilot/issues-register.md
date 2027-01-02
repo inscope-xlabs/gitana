@@ -51,7 +51,7 @@ condition therefore starts with a test that shows the problem.
 | PIR-036 | `GraphSessionFlowPortTest` "draftPlan maps IR-006 digested fields..." failed once on `phase-3` and passed on later runs | Low | Defect | Owner | Open |
 | PIR-037 | Recovery did not run when the app started (RCV-3) | High | Defect | P4.2 | Fixed in #173 |
 | PIR-038 | Recovery does not recognise most operation names the live flows record | High | Defect | P4.1 | Open |
-| PIR-039 | Service task plan changes `:bbranch` outside a pilot work package | Low | Deviation | Owner | Open |
+| PIR-039 | Service task plan changes `:bbranch` outside a pilot work package | Low | Deviation | Owner | Closed (2027-01-02) |
 
 ## Entries
 
@@ -236,6 +236,7 @@ The `service-task-upgrade` plan (`service-tasks/runs/service-task-upgrade/plan.m
 are not pilot work packages. Item 2.2 was done on the owner's instruction in task `task-01ubcf8iev`. Items 1.1, 1.2 and
 2.1 of the same plan have no entry here. Found by reading the pilot rules.
 **Closes when:** the owner records how this plan relates to the pilot.
+**Closed 2027-01-02:** the owner authorised the `:bbranch` changes of this plan. Recorded in task `task-01ubcf8iev`.
 
 ## Progress 2026-12-30 (D-13)
 
