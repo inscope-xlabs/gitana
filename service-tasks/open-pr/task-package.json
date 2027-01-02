@@ -1,0 +1,31 @@
+{
+  "package": "bbranch-task-package",
+  "version": 1,
+  "tasks": [
+    {
+      "repository": "inscope-xlabs/gitana",
+      "title": "Open PR for a validated task",
+      "objective": "Open a pull request from a new, clean branch holding only the validated work of the source task named in inputs/run-config.md.",
+      "description": "Follow service-tasks/open-pr/PROCEDURE.md. Read inputs/run-config.md in this task's folder for its values.\n\nBesides delivering the report, this contract authorises exactly two actions, both performed by service-tasks/open-pr/open_pr.py: push a branch whose name starts with pr/, and open one pull request from it. This is an explicit exception to any general instruction not to open a pull request.\n\nNever use a task branch as the pull request head. Do not merge, approve or delete anything. Do not change the source branch or the base branch. Never push a pr/ branch by hand.",
+      "success_criteria": [
+        "The run report is the one written by open_pr.py, or records why the agent could not run it",
+        "On success, the pull request head is a pr/ branch and holds only in-scope files of the validated commit",
+        "Nothing was merged and the source and base branches are unchanged"
+      ],
+      "deliverables": [
+        {
+          "path": "service-tasks/pr-runs/report.md",
+          "required": true,
+          "description": "Outcome, pull request link and next step"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "run-config.md",
+          "content": "# Open PR run configuration\n\nsource_branch: bbranch/task-<id>\nvalidated_head: <full 40-character SHA you validated>\ntitle: <conventional pull request title>\nbase_branch: main\ndraft: yes\nexclude:\n"
+        }
+      ],
+      "agent_capability": "git"
+    }
+  ]
+}
