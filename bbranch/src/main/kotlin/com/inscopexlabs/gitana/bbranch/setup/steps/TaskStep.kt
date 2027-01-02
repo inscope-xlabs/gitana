@@ -183,7 +183,11 @@ fun TaskStep(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        text = stringResource(R.string.bbranch_setup_inputs_help),
+                        text = if (input.content.isBlank()) {
+                            stringResource(R.string.bbranch_setup_input_empty)
+                        } else {
+                            stringResource(R.string.bbranch_setup_input_preview, input.content.length, input.content.take(200))
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -219,6 +223,7 @@ fun TaskStep(
                     inputPath = ""
                     inputContent = ""
                 },
+                enabled = inputPath.isNotBlank() && inputContent.isNotBlank(),
                 modifier = Modifier.testTag("bbranch_setup_input_add"),
             ) {
                 Text(stringResource(R.string.bbranch_setup_input_add))

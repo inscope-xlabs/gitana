@@ -128,11 +128,13 @@
     <string name="bbranch_setup_criteria_add">Add criterion</string>
     <string name="bbranch_setup_criteria_remove">Remove</string>
     <string name="bbranch_setup_inputs_heading">Attach inputs (optional)</string>
-    <string name="bbranch_setup_inputs_help">Small text files the agent may read. They are treated as data, not as instructions.</string>
+    <string name="bbranch_setup_inputs_help">Small text files the agent may read. They are treated as data, not as instructions. Paste the text of the file itself: a link is not opened.</string>
     <string name="bbranch_setup_input_path">Name of the input</string>
     <string name="bbranch_setup_input_content">Content of the input</string>
     <string name="bbranch_setup_input_add">Attach input</string>
     <string name="bbranch_setup_input_remove">Remove input</string>
+    <string name="bbranch_setup_input_empty">Empty: this input has no content.</string>
+    <string name="bbranch_setup_input_preview">%1$d characters: %2$s</string>
     <string name="bbranch_setup_save_template">Save as template</string>
     <string name="bbranch_setup_template_name">Name of the template</string>
 
