@@ -27,6 +27,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +56,7 @@ fun TaskPackageImportScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var building by rememberSaveable { mutableStateOf(false) }
 
     BackHandler {
         viewModel.reset()
@@ -90,6 +94,18 @@ fun TaskPackageImportScreen(
         } else {
             viewModel.onFileReadFailed()
         }
+    }
+
+    if (building) {
+        TaskTemplateBuilderScreen(
+            viewModel = viewModel,
+            onClose = {
+                viewModel.reset()
+                building = false
+            },
+            modifier = modifier,
+        )
+        return
     }
 
     Column(
@@ -137,6 +153,20 @@ fun TaskPackageImportScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            OutlinedButton(
+                onClick = {
+                    viewModel.reset()
+                    building = true
+                },
+                enabled = !state.busy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("bbranch_import_open_builder"),
+            ) {
+                Text(stringResource(R.string.bbranch_builder_open))
+            }
+
             if (state.busy) {
                 LinearProgressIndicator(
                     modifier = Modifier
